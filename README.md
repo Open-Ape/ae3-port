@@ -1,0 +1,67 @@
+<p align="center"><img src="docs/images/open-ape-logo.png" alt="Open-Ape" width="160"></p>
+
+# Open-Ape
+
+[![Build and test](https://github.com/Open-Ape/open-ape/actions/workflows/build.yml/badge.svg)](https://github.com/Open-Ape/open-ape/actions/workflows/build.yml)
+[![Discord](https://img.shields.io/badge/Discord-join%20us-5865F2?logo=discord&logoColor=white)](https://discord.gg/NeUzz78wzC)
+
+A native PC port of **Ape Escape 3** (PlayStation 2, 2005), in early development.
+
+> **There is nothing to play yet, and no download.** This repository is public so that everybody can follow and join the
+> work. You will need your own copy of the game; no game file is part of this repository, and none may be added.
+
+The port runs the game's own code: the C and C++ source recovered by the matching decompilation
+[ae3-decomp](https://github.com/Open-Ape/ae3-decomp), compiled for 64-bit Windows, with a renderer of its own. It does not
+imitate the console's processor, and it needs no BIOS. Two projects have shown that this way works:
+[OpenGOAL](https://github.com/open-goal/jak-project) and [OpenRAC](https://github.com/OpenRAC/OpenRAC).
+
+## State
+
+Stage 1 of 6 has begun.
+
+| Stage | What works then |
+|---|---|
+| **1. Test board** (now) | The recovered functions give the same result on the PC as the original code on the console, function by function. The renderer draws two recorded pictures |
+| 2. Title screen | The game starts from your disc image and reaches its main menu |
+| 3. Walking around | Tutorial and hub, playable, with sound |
+| 4. The whole game | Every stage, boss, vehicle and mini-game, with movies and saves |
+| 5. First release | Launcher and the American version, for Windows |
+| 6. The other versions | European and Japanese |
+
+There are no dates. They would be guesses until stage 1 has given numbers.
+
+## What is here
+
+| | |
+|---|---|
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the port works and how its parts fit together. Start here |
+| [docs/original-mistakes.md](docs/original-mistakes.md) | Mistakes of the original game that were found while its code was recovered |
+| [`host/`](host/README.md) | Portable services: disc and archive reading, memory card, pad, timing. Builds and is tested on its own |
+| `tools/gamebuild/`, `game/`, `runtime/`, `renderer/`, `testboard/` | In work, see the architecture |
+| `launcher/` | In work: the window that finds your disc image and starts the game |
+
+## Build what is there
+
+```powershell
+git clone https://github.com/Open-Ape/open-ape.git
+cd open-ape
+cmake -S host -B build/host -A x64
+cmake --build build/host --config Release
+ctest --test-dir build/host -C Release --output-on-failure
+```
+
+You need Visual Studio 2022 or newer with C++, CMake 3.20 or newer and Python 3.9 or newer.
+
+## Taking part
+
+Questions, ideas and help are welcome on [Discord](https://discord.gg/NeUzz78wzC). For the port, the most useful things at
+the moment are readable names and types in [ae3-decomp](https://github.com/Open-Ape/ae3-decomp): each one ends up here too.
+Read [LEGAL.md](LEGAL.md) before you send anything.
+
+## License
+
+GNU General Public License v3.0 ([LICENSE](LICENSE)). Parts from other projects keep their own licenses, see
+[CREDITS.md](CREDITS.md).
+
+Open-Ape is an unofficial fan project. It is not affiliated with or endorsed by Sony Interactive Entertainment. Ape Escape
+and PlayStation are its trademarks, used here only to identify the game and the console.

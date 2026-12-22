@@ -1,0 +1,16 @@
+name: Build and test
+
+# Builds what can be built without a game disc.
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S host -B build/host -A x64
+      - run: cmake --build build/host --config Release
+      - run: ctest --test-dir build/host -C Release --output-on-failure

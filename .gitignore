@@ -1,0 +1,35 @@
+# Build output
+/build/
+build/
+out/
+*.exe
+*.dll
+*.pdb
+*.obj
+*.o
+*.lib
+*.bc
+*.ll
+/launcher/obj/
+/launcher/bin/
+__pycache__/
+*.pyc
+.vs/
+.vscode/
+
+# Never commit: anything from the disc or a console, and recordings (they hold the game's memory)
+*.iso
+*.ISO
+*.bin
+*.cue
+*.elf
+*.irx
+*.rom0
+*.rom1
+*.ps2
+*.psu
+SCUS_*
+SCES_*
+SCPS_*
+/recordings/
+/captures/

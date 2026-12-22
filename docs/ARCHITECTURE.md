@@ -1,6 +1,6 @@
 # Architecture
 
-Open-Ape runs Ape Escape 3's own code on Windows. The code is the C and C++ source of the matching decompilation
+ae3-port runs Ape Escape 3's own code on Windows. The code is the C and C++ source of the matching decompilation
 ([ae3-decomp](https://github.com/Open-Ape/ae3-decomp)), compiled for the PC. Where the game talked to PlayStation 2
 hardware, code of this repository takes over. Nothing imitates the console's processor. The player brings the disc.
 
@@ -29,7 +29,9 @@ one of them has a bug.
 | `host/` | Portable services: disc, pad, memory card, timing | C++20 |
 | `renderer/` | Draws the game's lists | C++20, Direct3D 11 |
 | `testboard/` | Runs single functions against recordings of the original and shows what is the same | C++20, Python |
-| `launcher/` | The window the player starts | C# (WinForms) |
+
+The window the player starts is not here: [Open-Ape](https://github.com/Open-Ape/open-ape), the launcher for all ports of
+Ape Escape games, is a project of its own.
 
 `decomp.lock` names the commit of the decompilation that is built. The decompilation is read, never edited. A mistake in it
 is corrected there, if all versions still match; otherwise the correction goes into `game/fixes/`.

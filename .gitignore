@@ -10,8 +10,6 @@ out/
 *.lib
 *.bc
 *.ll
-/launcher/obj/
-/launcher/bin/
 __pycache__/
 *.pyc
 .vs/

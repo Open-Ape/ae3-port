@@ -1,9 +1,11 @@
 <p align="center"><img src="docs/images/open-ape-logo.png" alt="Open-Ape" width="160"></p>
 
-# ae3-port
+<h1 align="center">ae3-port</h1>
 
-[![Build and test](https://github.com/Open-Ape/ae3-port/actions/workflows/build.yml/badge.svg)](https://github.com/Open-Ape/ae3-port/actions/workflows/build.yml)
-[![Discord](https://img.shields.io/badge/Discord-join%20us-5865F2?logo=discord&logoColor=white)](https://discord.gg/NeUzz78wzC)
+<p align="center">
+<a href="https://github.com/Open-Ape/ae3-port/actions/workflows/build.yml"><img src="https://github.com/Open-Ape/ae3-port/actions/workflows/build.yml/badge.svg" alt="Build and test"></a>
+<a href="https://discord.gg/NeUzz78wzC"><img src="https://img.shields.io/badge/Discord-join%20us-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
+</p>
 
 A native PC port of **Ape Escape 3** (PlayStation 2, 2005), in early development. Part of
 [Open-Ape](https://github.com/Open-Ape).

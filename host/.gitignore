@@ -1,0 +1,27 @@
+/build*/
+/out/
+/.vs/
+__pycache__/
+*.pyc
+CMakeUserPresets.json
+
+# Never track player inputs or recorder output.
+baserom/
+assets/
+bios/
+saves/
+cards/
+fncheck/
+captures/
+pages.bin
+pages.idx
+fncheck_log.txt
+*.iso
+*.bin
+*.rom
+*.elf
+*.ps2
+*.mcd
+*.sav
+SCUS_*
+SCES_*

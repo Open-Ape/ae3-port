@@ -60,8 +60,7 @@ two worlds goes through one place in `runtime/`, which also saves the registers 
 Input: the commit in `decomp.lock`. No game file is needed to build the image.
 
 1. **Text.** A short list of rules rewrites what a modern compiler cannot read: `long` (64 bits on the PS2), register
-   pins, `<?` and `>?`, old constraint letters, `try` and `catch(...)` blocks that only clean up. Each rule has a test. A
-   file that needs more gets a patch in `game/fixes/`.
+   pins, `<?` and `>?`, old constraint letters. Each rule has a test. A file that needs more gets a patch in `game/fixes/`.
 2. **Compile to LLVM's intermediate form (IR),** target `x86_64-linux-gnux32`: 64-bit registers, 4-byte pointers, the
    calling convention of Linux. No optimisation yet.
 3. **Collect.** Every definition with its type, every global, every name with its PS2 address (from the decompilation's
@@ -73,7 +72,10 @@ Input: the commit in `decomp.lock`. No game file is needed to build the image.
      by argument, integers and pointers in one row, floats in another, 128-bit values in the first row. It also covers
      results that travel through a hidden pointer. A register that the caller never set is passed as 0 and reported.
    - *Data lives in one place.* A variable, table, string or class table that has a PS2 address is taken from there, also
-     if the source spells it out. The image holds only what has no address.
+     if the source spells it out. The image holds only what has no address. All of it is one outside object plus an offset
+     for the compiler, because names in the sources overlap and it must not assume otherwise.
+   - *Exceptions.* The game's code cleans up when one passes through, but in 25 minutes of recorded play none was thrown.
+     The clean-up is taken out; a function that does throw stops the program with its name.
    - *PS2 instructions.* Each `asm` statement and each function that was built into the old compiler becomes a call into
      `game/ee/` (section 6).
    - *Float arithmetic* becomes calls into `game/ee/` in the exact build, and stays as it is in the fast build.

@@ -1,0 +1,852 @@
+// The window, its swap chain, the player and the times of the fields, without data of the game and without a visible window:
+// it stays hidden, on a desktop of its own that no screen shows.
+//   window_test [card, warp if nothing is said] [shown: also really open the window, on that desktop only] [only the tests
+//   with this in their name]
+#include "check.h"
+#include "device.h"
+#include "player.h"
+
+#include <d3d12.h>
+#include <d3d11on12.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <random>
+#include <string>
+#include <utility>
+
+#pragma comment(lib, "d3d12") // for a lost device, only here
+
+using namespace renderer;
+
+namespace {
+
+constexpr std::uint16_t width = 640, height = 448;
+std::string card = "warp";
+
+// Four quarters of different colours. Blue tells the field.
+class MadeUp final : public Source {
+public:
+    explicit MadeUp(std::size_t length) : length_(length) {}
+    void start(Memory& memory) override { std::ranges::fill(memory.bytes(), std::uint8_t{0x55}), at_ = 0, ++starts; }
+    std::optional<Display> next(Backend& backend) override {
+        if (at_ == length_) return {};
+        ++at_;
+        State state;
+        state.frame = {0, width / 64, Format::C32, 0};
+        state.depth = {128, Format::Z24, DepthTest::always, false};
+        state.scissor = {0, 0, width - 1, height - 1};
+        std::vector<Vertex> corners;
+        std::vector<std::uint32_t> order;
+        for (int i = 0; i < 4; ++i)
+            for (int end = 0; end < 2; ++end) {
+                Vertex v;
+                v.x = static_cast<std::uint16_t>((i % 2 + end) * width / 2 * 16), v.y = static_cast<std::uint16_t>((i / 2 + end) * height / 2 * 16);
+                v.r = i % 2 ? 250 : 50, v.g = i / 2 ? 240 : 40, v.b = blue(), v.a = 0x80;
+                order.push_back(static_cast<std::uint32_t>(corners.size())), corners.push_back(v);
+            }
+        backend.draw({Kind::sprites, Path::list, state, corners, order});
+        if (middle) {
+            std::exchange(middle, {})();
+            backend.draw({Kind::sprites, Path::list, state, corners, order});
+        }
+        return Display{{0, width / 64, Format::C32, 0, 0, width, height}, false};
+    }
+    std::size_t position() const override { return at_; }
+    [[nodiscard]] std::uint8_t blue() const { return static_cast<std::uint8_t>(at_ % 200 + 20); }
+    int starts = 0;
+    std::function<void()> middle; // called once, in the middle of the next list
+
+private:
+    std::size_t length_, at_ = 0;
+};
+
+// The whole back buffer: black borders, and inside of them the picture of the present field, the right way round.
+void check_picture(ID3D11Device* device, const Presenter::Surface& surface, const Window& window, std::uint8_t blue) {
+    D3D11_TEXTURE2D_DESC desc;
+    surface.texture->GetDesc(&desc);
+    CHECK(desc.Width == window.width() && desc.Height == window.height());
+    RECT inside{};
+    GetClientRect(window.handle(), &inside);
+    CHECK(desc.Width == UINT(inside.right) && desc.Height == UINT(inside.bottom));
+    const auto& p = surface.picture;
+    CHECK(p.width == desc.Width || p.height == desc.Height);
+    CHECK(std::abs(int(p.width) * 3 - int(p.height) * 4) <= 4);
+    CHECK(std::abs(int(desc.Width - p.width) - 2 * int(p.x)) <= 1 && std::abs(int(desc.Height - p.height) - 2 * int(p.y)) <= 1);
+
+    desc.Usage = D3D11_USAGE_STAGING, desc.BindFlags = 0, desc.MiscFlags = 0, desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> copy;
+    ComPtr<ID3D11DeviceContext> context;
+    succeed(device->CreateTexture2D(&desc, nullptr, &copy), "CreateTexture2D");
+    device->GetImmediateContext(&context);
+    context->CopyResource(copy.Get(), surface.texture);
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    succeed(context->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &mapped), "Map");
+    std::size_t wrong = 0;
+    for (UINT y = 0; y < desc.Height; ++y) {
+        const auto* row = static_cast<const std::uint8_t*>(mapped.pData) + std::size_t{y} * mapped.RowPitch;
+        for (UINT x = 0; x < desc.Width; ++x) {
+            const auto* c = row + x * 4;
+            if (x < p.x || y < p.y || x >= p.x + p.width || y >= p.y + p.height) {
+                wrong += c[0] || c[1] || c[2];
+                continue;
+            }
+            // Where the quarters meet, filtering mixes them.
+            const double across = (x - p.x + 0.5) / p.width - 0.5, down = (y - p.y + 0.5) / p.height - 0.5;
+            if (std::abs(across) > 2.0 / width + 1.0 / p.width) wrong += c[0] != (across > 0 ? 250 : 50);
+            if (std::abs(down) > 2.0 / height + 1.0 / p.height) wrong += c[1] != (down > 0 ? 240 : 40);
+            wrong += c[2] != blue;
+        }
+    }
+    context->Unmap(copy.Get(), 0);
+    if (wrong) throw std::runtime_error(std::to_string(wrong) + " wrong colours in a surface of " + std::to_string(desc.Width) + " x " + std::to_string(desc.Height));
+}
+
+void window_and_player(ComPtr<ID3D11Device> first, ComPtr<ID3D11Device> second, bool hidden) {
+    MadeUp source(100'000);
+    Window::Options options;
+    options.title = L"window_test", options.width = 640, options.height = 480, options.hidden = hidden;
+    int made = 0;
+    Player player(source, [&] { return made++ % 2 ? second : first; }, options);
+    std::size_t checked = 0;
+    bool lose = false, check = true;
+    player.finished = [&](const Presenter::Surface& surface) {
+        if (std::exchange(lose, false)) throw DeviceLost("only a test");
+        if (check) check_picture((made % 2 ? first : second).Get(), surface, player.window(), source.blue()), ++checked;
+    };
+    auto& window = player.window();
+    const auto handle = window.handle();
+    const auto start = Presenter::now();
+    const auto done = [&](const char* what) { std::printf("  %5.1f s: %s\n", Presenter::now() - start, what); };
+    // While other programs keep the PC busy, fields are left out on purpose. Then the counts of a stretch prove nothing.
+    double last = start, longest = 0;
+    const auto mark = [&] { const double t = Presenter::now(); longest = std::max(longest, t - std::exchange(last, t)); };
+    const auto counts = [&](const char* what, bool right) {
+        if (!right && longest > 0.08) std::printf("  NOT JUDGED: %s: the PC was busy, with a stop of %.0f ms\n", what, longest * 1000);
+        else if (!right) throw std::runtime_error(what);
+    };
+    const auto turns = [&](int n) { while (n--) CHECK(player.turn()); };
+    const auto press = [&](WPARAM key) { PostMessageW(handle, WM_KEYDOWN, key, 1), turns(2); };
+    // Every change of the size must have drawn at once, inside of the message.
+    const auto resize = [&](int w, int h) {
+        const auto before = checked;
+        SetWindowPos(handle, nullptr, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        CHECK(checked > before);
+    };
+    turns(5);
+    CHECK(checked >= 3);
+    CHECK((IsWindowVisible(handle) != 0) == !hidden);
+    CHECK(AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(handle), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2));
+    CHECK(!GetClassLongPtrW(handle, GCLP_HBRBACKGROUND));
+
+    done("first pictures");
+    for (const auto& [w, h] : {std::pair{1000, 500}, {500, 900}, {1301, 1003}, {300, 200}, {817, 640}}) resize(w, h), turns(2);
+
+    done("sizes");
+    // The loop of Windows while the frame is dragged: fields go on, and no size is left out.
+    SendMessageW(handle, WM_ENTERSIZEMOVE, 0, 0);
+    auto fields = player.fields();
+    const double began = Presenter::now();
+    mark(), longest = 0;
+    for (int i = 0; i < 40; ++i) {
+        mark();
+        resize(500 + i * 7, 400 + i * 5);
+        MSG next; // no turn(): Windows has the loop
+        // One only: with a slow card the timer has something new after each picture.
+        if (PeekMessageW(&next, handle, 0, 0, PM_REMOVE)) DispatchMessageW(&next);
+        Sleep(5);
+    }
+    fields = player.fields() - fields;
+    const double should = (Presenter::now() - began) / Pacer::field;
+    SendMessageW(handle, WM_EXITSIZEMOVE, 0, 0);
+    std::printf("  while resizing: %llu fields, %.1f were due\n", static_cast<unsigned long long>(fields), should);
+    counts("fields while resizing", std::abs(static_cast<double>(fields) - should) < 3);
+
+    done("loop of Windows");
+    // Alt+Enter, twice; a held key must not switch to and fro.
+    RECT before{}, now{};
+    GetWindowRect(handle, &before);
+    MONITORINFO screen{};
+    screen.cbSize = sizeof screen;
+    GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &screen);
+    PostMessageW(handle, WM_SYSKEYDOWN, VK_RETURN, 1 << 29);
+    PostMessageW(handle, WM_SYSKEYDOWN, VK_RETURN, 1 << 29 | 1 << 30);
+    turns(3);
+    GetWindowRect(handle, &now);
+    CHECK(window.full_screen() && EqualRect(&now, &screen.rcMonitor));
+    CHECK(window.width() == UINT(now.right - now.left) && window.height() == UINT(now.bottom - now.top));
+    PostMessageW(handle, WM_SYSKEYDOWN, VK_RETURN, 1 << 29);
+    turns(3);
+    GetWindowRect(handle, &now);
+    CHECK(!window.full_screen() && EqualRect(&now, &before));
+    CHECK((IsWindowVisible(handle) != 0) == !hidden);
+
+    if (!hidden) { // from the maximized window and back to it
+        ShowWindow(handle, SW_MAXIMIZE);
+        turns(2);
+        for (const bool full : {true, false}) {
+            window.set_full_screen(full);
+            turns(2);
+            GetWindowRect(handle, &now);
+            CHECK(full ? EqualRect(&now, &screen.rcMonitor) : IsZoomed(handle));
+        }
+        ShowWindow(handle, SW_RESTORE);
+        turns(2);
+        GetWindowRect(handle, &now);
+        CHECK(EqualRect(&now, &before));
+    }
+    done("full screen");
+    // To a screen of another density: the window takes the place that Windows proposes.
+    RECT proposed{before.left + 10, before.top + 10, before.left + 910, before.top + 710};
+    SendMessageW(handle, WM_DPICHANGED, MAKEWPARAM(144, 144), reinterpret_cast<LPARAM>(&proposed));
+    GetWindowRect(handle, &now);
+    CHECK(EqualRect(&now, &proposed));
+    turns(2);
+
+    done("density");
+    // Really to every screen there is, in the window and filling it.
+    std::vector<RECT> screens;
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR, HDC, RECT* r, LPARAM to) -> BOOL {
+        return reinterpret_cast<std::vector<RECT>*>(to)->push_back(*r), TRUE;
+    }, reinterpret_cast<LPARAM>(&screens));
+    for (const auto& r : screens) {
+        SetWindowPos(handle, nullptr, r.left + 50, r.top + 50, 700, 600, SWP_NOZORDER | SWP_NOACTIVATE);
+        turns(2);
+        window.set_full_screen(true);
+        turns(2);
+        GetWindowRect(handle, &now);
+        CHECK(EqualRect(&now, &r));
+        window.set_full_screen(false);
+        turns(2);
+    }
+    std::printf("  moved to %zu screens\n", screens.size());
+
+    done("screens");
+    // Every factor. It keeps the picture, also when nothing is drawn afterwards.
+    press(VK_SPACE);
+    CHECK(player.paused());
+    fields = player.fields();
+    for (unsigned factor = 1; factor <= 8; ++factor) {
+        const auto count = checked;
+        press('0' + factor);
+        CHECK(player.factor() == factor && (checked > count || factor == 3));
+    }
+    CHECK(player.fields() == fields);
+    press(VK_RIGHT);
+    CHECK(player.fields() == fields + 1);
+    const auto position = source.position();
+    press(VK_LEFT);
+    CHECK(source.position() == position - 1 && player.paused());
+    press('2');
+    press(VK_SPACE);
+    CHECK(!player.paused());
+
+    done("factors and steps");
+    // A lost device, while playing and while paused.
+    const auto once = made;
+    lose = true;
+    turns(4);
+    CHECK(made == once + 1);
+    press(VK_SPACE);
+    check = false; // what only the first card had is gone, and nothing draws it again while it is paused
+    lose = true;
+    InvalidateRect(handle, nullptr, FALSE);
+    SendMessageW(handle, WM_PAINT, 0, 0);
+    CHECK(made == once + 2);
+    turns(2);
+    press(VK_SPACE);
+
+    done("lost device");
+    if (hidden) SendMessageW(handle, WM_SIZE, SIZE_MINIMIZED, 0); // on its own: really minimizing would show the window
+    else ShowWindow(handle, SW_MINIMIZE);
+    CHECK(window.minimized());
+    const auto pictures = player.pictures();
+    turns(5);
+    CHECK(player.pictures() == pictures);
+    if (hidden) SendMessageW(handle, WM_SIZE, SIZE_RESTORED, MAKELPARAM(window.width(), window.height()));
+    else ShowWindow(handle, SW_RESTORE);
+
+    done("minimized");
+    // The times, on the screen the window is on now.
+    check = false;
+    turns(10);
+    FILETIME unused, kernel, user;
+    const auto spent = [&] {
+        GetThreadTimes(GetCurrentThread(), &unused, &unused, &kernel, &user);
+        return (kernel.dwLowDateTime + user.dwLowDateTime) / 1e7;
+    };
+    const double from = Presenter::now(), busy = spent();
+    fields = player.fields();
+    int count = 0;
+    mark(), longest = 0;
+    for (; Presenter::now() - from < 5; ++count) {
+        CHECK(player.turn());
+        mark();
+    }
+    const double took = Presenter::now() - from;
+    const auto rate = static_cast<double>(player.fields() - fields) / took;
+    std::printf("  %.2f fields a second with %.1f refreshes a second, this thread busy for %.0f %%\n", rate, count / took, (spent() - busy) / took * 100);
+    counts("59.94 fields a second", std::abs(rate - 1 / Pacer::field) < 0.5);
+    check = true;
+
+    PostMessageW(handle, WM_CLOSE, 0, 0);
+    CHECK(!player.turn() && IsWindow(handle));
+    std::printf("  %zu pictures compared, each pixel\n", checked);
+}
+
+void end_of_a_source(ComPtr<ID3D11Device> device, ComPtr<ID3D11Device>, bool hidden) {
+    MadeUp source(5);
+    Window::Options options;
+    options.title = L"window_test", options.hidden = hidden;
+    Player player(source, [&] { return device; }, options);
+    const double began = Presenter::now();
+    while (!player.paused() && Presenter::now() - began < 5) CHECK(player.turn());
+    CHECK(player.paused() && player.fields() == 5 && source.starts == 1);
+    PostMessageW(player.window().handle(), WM_KEYDOWN, VK_SPACE, 1);
+    CHECK(player.turn());
+    CHECK(!player.paused() && source.starts == 2);
+    PostMessageW(player.window().handle(), WM_KEYDOWN, VK_ESCAPE, 1);
+    CHECK(!player.turn());
+}
+
+void borders(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
+    for (std::uint32_t w = 1; w < 1500; w += 7)
+        for (std::uint32_t h = 1; h < 1500; h += 11) {
+            const auto r = television(w, h);
+            CHECK(r.width && r.height && r.x + r.width <= w && r.y + r.height <= h && (r.width == w || r.height == h));
+            const auto wide = television(w, h, Form::wide);
+            CHECK(wide.width && wide.height && wide.x + wide.width <= w && wide.y + wide.height <= h && (wide.width == w || wide.height == h));
+        }
+    const auto r = television(1920, 1080), wide = television(1440, 1080, Form::wide), full = television(1920, 1080, Form::wide);
+    CHECK(r.x == 240 && r.y == 0 && r.width == 1440 && r.height == 1080);
+    CHECK(wide.x == 0 && wide.y == 135 && wide.width == 1440 && wide.height == 810);
+    CHECK(full.x == 0 && full.y == 0 && full.width == 1920 && full.height == 1080);
+}
+
+void choice_of_card(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
+    const std::vector<std::string> laptop{"NVIDIA GeForce RTX 3050 Ti Laptop GPU", "Intel(R) UHD Graphics"};
+    CHECK(choose_card(laptop, "") == 0 && choose_card(laptop, "intel") == 1 && choose_card(laptop, "UHD Graphics") == 1);
+    CHECK(choose_card(laptop, "nvidia") == 0 && choose_card(laptop, "Radeon") == 0 && choose_card({}, "intel") == 0);
+    for (const auto& name : names_of_cards()) {
+        const auto made = name_of(make_best_device(true, name).Get());
+        std::printf("  %s\n", made.c_str());
+        CHECK(made == name);
+    }
+}
+
+// Ten minutes on screens of many rates, with a thread that wakes up to a millisecond late and now and then misses a refresh.
+void pacing(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
+    std::mt19937 random(1);
+    for (const double rate : {24.0, 29.97, 30.0, 50.0, 59.0, 59.94, 60000 / 1001.0, 59.951, 60.0, 75.0, 100.0, 119.88, 120.0, 143.86, 144.0, 165.0, 240.0, 360.0})
+        for (const bool misses : {false, true}) {
+            Pacer pacer;
+            const auto refreshes = static_cast<std::uint64_t>(rate * 600);
+            std::uint64_t fields = 0, several = 0, twos = 0, last = 0, shown = 0;
+            std::map<std::uint64_t, int> gaps;
+            for (std::uint64_t i = 0; i < refreshes; ++i) {
+                if (misses && random() % 500 == 0) continue;
+                const auto n = pacer.due(static_cast<double>(i) / rate + random() % 1000 * 1e-6, 1 / std::round(rate));
+                fields += n, several += n > 1, twos += n == 2;
+                if (n && shown++) ++gaps[i - last];
+                if (n) last = i;
+            }
+            const double expected = static_cast<double>(refreshes - 1) / rate / Pacer::field + 1; // the first is due at once
+            CHECK(std::abs(static_cast<double>(fields) - expected) <= 3);
+            if (misses) continue;
+            const double ratio = rate * Pacer::field;
+            std::string text;
+            for (const auto& [gap, times] : gaps) text += ' ' + std::to_string(gap) + ':' + std::to_string(times);
+            std::printf("  %7.3f Hz: refreshes for each picture%s, two fields at once %llu\n", rate, text.c_str(), static_cast<unsigned long long>(several));
+            // Only the two whole numbers beside the ratio. Near a whole number, the other one comes as rarely as it can.
+            const auto low = static_cast<std::uint64_t>(std::max(1.0, std::floor(ratio - 0.01)));
+            CHECK(gaps.begin()->first >= low && gaps.rbegin()->first <= low + 2);
+            const auto whole = std::max(1.0, std::round(ratio));
+            if (std::abs(ratio - whole) < 0.01 && rate < 300) { // above, a millisecond is too large a part of a refresh
+                const auto usual = gaps[static_cast<std::uint64_t>(whole)];
+                CHECK(static_cast<double>(shown) - 1 - usual <= std::abs(ratio - whole) * expected + 3);
+            }
+            // A screen slower than the television: the fields for each picture tremble no more than the rates ask for.
+            if (rate < 31 && rate > 29) CHECK(static_cast<double>(refreshes - twos) <= std::abs(1 / ratio - 2) * static_cast<double>(refreshes) + 3);
+            if (rate >= 59.9) CHECK(several <= std::max(0.0, 1 / ratio - 1) * expected + 1);
+        }
+}
+
+// The clock stops for a while, or jumps back: afterwards the film goes on at once with its own speed.
+void irregular_clock(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
+    for (const double rate : {50.0, 60000 / 1001.0, 60.0, 120.0, 144.0, 165.0, 240.0})
+        for (const double jump : {0.03, 0.09, 0.3, 60.0, -0.05, -60.0}) {
+            Pacer pacer;
+            double time = 1000;
+            for (int i = 0; i < 1000; ++i) (void)pacer.due(time += 1 / rate, 1 / rate);
+            time += jump;
+            const unsigned most = pacer.due(time, 1 / rate);
+            CHECK(most <= 6);
+            unsigned fields = 0;
+            const int refreshes = static_cast<int>(rate);
+            for (int i = 0; i < refreshes; ++i) fields += pacer.due(time += 1 / rate, 1 / rate);
+            CHECK(fields >= 53 && fields <= 63);
+        }
+}
+
+// The waits of a screen whose thread is woken late now and then, and of one that is switched off.
+void waiting_for_refreshes(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
+    for (const double rate : {60.0, 144.0, 165.0, 240.0}) {
+        const double length = 1 / rate;
+        Refreshes refreshes;
+        double time = 0;
+        const auto turn = [&](bool on, double late) {
+            if (on) time = (std::floor(time / length + 1e-6) + 1) * length;
+            time += late;
+            if (const double left = refreshes.missing(time, true, length)) time += left + 0.0002; // timers are late as well
+            refreshes.begin(time);
+        };
+        int beside = 0;
+        for (int i = 0; i < 1000; ++i) {
+            const bool late = i % 100 == 50;
+            turn(true, late ? length * 0.85 : 0.00002);
+            const double phase = time / length - std::floor(time / length);
+            beside += !late && phase > 0.1;
+        }
+        std::printf("  %3.0f Hz: woken late 10 times in 1000, %d other wakes not at a refresh\n", rate, beside);
+        CHECK(!beside);
+        const double from = time;
+        int turns = 0;
+        for (; time - from < 1; ++turns) turn(false, 0.00001);
+        CHECK(turns <= rate + 2 && turns >= rate * 0.8);
+    }
+}
+
+// Direct3D 11 ignores the calls for a lost device. The layer over Direct3D 12 that the tests below use crashes in Flush
+// then, so there it is left out for them.
+void(STDMETHODCALLTYPE* flush)(ID3D11DeviceContext*) = nullptr;
+void STDMETHODCALLTYPE flush_if_there(ID3D11DeviceContext* context) {
+    ComPtr<ID3D11Device> device;
+    context->GetDevice(&device);
+    if (device->GetDeviceRemovedReason() == S_OK) flush(context);
+}
+void guard_flush(ID3D11Device* device) {
+    ComPtr<ID3D11DeviceContext> context;
+    device->GetImmediateContext(&context);
+    auto& entry = (*reinterpret_cast<void***>(context.Get()))[111]; // the place of Flush in the table of the interface
+    if (entry == reinterpret_cast<void*>(flush_if_there)) return;
+    flush = reinterpret_cast<decltype(flush)>(entry);
+    DWORD before = 0;
+    CHECK(VirtualProtect(&entry, sizeof entry, PAGE_READWRITE, &before));
+    entry = reinterpret_cast<void*>(flush_if_there);
+    VirtualProtect(&entry, sizeof entry, before, &before);
+}
+
+// What the windows of the tests below share.
+struct Loss {
+    explicit Loss(bool hidden, std::size_t length = 100'000) : source(length), player(source, [this] { return make(); }, options(hidden)) {
+        player.finished = [this](const Presenter::Surface& surface) {
+            if (before_present) std::exchange(before_present, {})();
+            else if (check) check_picture(presented_by(surface).Get(), surface, player.window(), source.blue()), ++checked;
+        };
+        turns(5);
+    }
+    static Window::Options options(bool hidden) {
+        Window::Options o;
+        o.title = L"window_test", o.width = 640, o.height = 480, o.hidden = hidden;
+        return o;
+    }
+    ComPtr<ID3D11Device> make() {
+        if (!can_lose()) return ++devices, make_device(card, false);
+        // Only Direct3D 12 can throw a device away on demand. So these run on top of it, on the same card. There is only one
+        // for each card: while anything still holds the lost one, no new one can be made.
+        below.Reset();
+        ComPtr<IDXGIDevice> known;
+        ComPtr<IDXGIAdapter> adapter;
+        succeed(make_device(card, false).As(&known), "IDXGIDevice");
+        succeed(known->GetAdapter(&adapter), "GetAdapter");
+        succeed(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&below)), "D3D12CreateDevice");
+        const D3D12_COMMAND_QUEUE_DESC desc{};
+        ComPtr<ID3D12CommandQueue> queue;
+        succeed(below->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue)), "CreateCommandQueue");
+        const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+        ComPtr<ID3D11Device> device;
+        succeed(D3D11On12CreateDevice(below.Get(), 0, &level, 1, reinterpret_cast<IUnknown* const*>(queue.GetAddressOf()), 1, 0, &device, nullptr, nullptr),
+                "D3D11On12CreateDevice");
+        guard_flush(device.Get());
+        ++devices;
+        if (bad) --bad, remove();
+        return device;
+    }
+    // WARP itself crashes in a thread of its own when it is thrown away while it draws.
+    static bool can_lose() { return card != "warp"; }
+    void remove() {
+        below->RemoveDevice();
+        CHECK(below->GetDeviceRemovedReason() != S_OK);
+    }
+    static ComPtr<ID3D11Device> presented_by(const Presenter::Surface& surface) {
+        ComPtr<ID3D11Device> device;
+        surface.texture->GetDevice(&device);
+        return device;
+    }
+    void turns(int n) { while (n--) CHECK(player.turn()); }
+    void press(WPARAM key) { PostMessageW(player.window().handle(), WM_KEYDOWN, key, 1), turns(2); }
+    // A picture of the new device, right to the last pixel. A turn need not bring one, on a fast screen.
+    void good(std::size_t made, const char* what) {
+        const auto before = checked;
+        const double from = Presenter::now();
+        while (checked == before && Presenter::now() - from < 2) turns(1);
+        std::printf("  %s: %zu devices, a right picture after %.0f ms\n", what, devices, (Presenter::now() - from) * 1000);
+        CHECK(devices == made && checked > before);
+    }
+    std::size_t devices = 0;
+    ComPtr<ID3D12Device5> below; // the last of them
+    std::function<void()> before_present;
+    int bad = 0; // so many of the next devices are lost before anybody has used them
+    bool check = true;
+    std::size_t checked = 0;
+    MadeUp source;
+    Player player;
+};
+
+// The device really goes, at each place where it can.
+void removed_device(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool hidden) {
+    if (!Loss::can_lose()) return void(std::printf("  NOT JUDGED: needs a graphics card, not WARP\n"));
+    Loss t(hidden);
+    auto& window = t.player.window();
+    t.good(1, "before");
+    t.remove();
+    t.good(2, "between two lists");
+    t.source.middle = [&] { t.remove(); };
+    while (t.source.middle) t.turns(1);
+    t.good(3, "in the middle of a list");
+    t.before_present = [&] { t.remove(); };
+    while (t.before_present) t.turns(1);
+    t.good(4, "between show and present");
+    t.remove();
+    SetWindowPos(window.handle(), nullptr, 0, 0, 555, 444, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    t.good(5, "before a new size");
+    t.before_present = [&] { t.remove(); };
+    SetWindowPos(window.handle(), nullptr, 0, 0, 777, 555, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    t.good(6, "while drawing the new size");
+    window.set_full_screen(true);
+    t.turns(2);
+    t.remove();
+    t.good(7, "in full screen");
+    t.remove();
+    window.set_full_screen(false);
+    t.good(8, "while leaving it");
+    t.remove();
+    t.press('2');
+    CHECK(t.player.factor() == 2);
+    t.good(9, "with another factor");
+    t.bad = 2;
+    t.remove();
+    t.good(12, "three in a row");
+    t.source.start(t.player.memory()); // near its start, so that the player can draw the picture again
+    while (!t.source.position()) t.turns(1);
+    t.press(VK_SPACE);
+    const auto position = t.source.position();
+    const auto fields = t.player.fields();
+    t.remove();
+    t.good(13, "while paused");
+    CHECK(t.player.paused() && t.source.position() == position && t.player.fields() == fields);
+    t.press(VK_SPACE);
+    t.good(13, "after the pause");
+}
+
+// Minimized the game goes on with its speed, sleeps in between, and notices a lost device.
+void minimized(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool hidden) {
+    Loss t(hidden);
+    auto& window = t.player.window();
+    const auto handle = window.handle();
+    const auto minimize = [&] {
+        if (hidden) SendMessageW(handle, WM_SIZE, SIZE_MINIMIZED, 0);
+        else ShowWindow(handle, SW_MINIMIZE);
+        CHECK(window.minimized());
+    };
+    const auto restore = [&] {
+        RECT r{};
+        if (!hidden) ShowWindow(handle, SW_RESTORE);
+        GetClientRect(handle, &r);
+        if (hidden) SendMessageW(handle, WM_SIZE, SIZE_RESTORED, MAKELPARAM(r.right, r.bottom));
+        CHECK(!window.minimized());
+    };
+    ComPtr<ID3D11Device> device;
+    const auto checking = std::exchange(t.player.finished, [&](const Presenter::Surface& s) { device = Loss::presented_by(s); });
+    while (!device) t.turns(1);
+    t.player.finished = checking;
+    minimize();
+    FILETIME unused, kernel, user;
+    const auto spent = [&] {
+        GetThreadTimes(GetCurrentThread(), &unused, &unused, &kernel, &user);
+        return static_cast<double>(kernel.dwLowDateTime + user.dwLowDateTime) / 1e7;
+    };
+    const double from = Presenter::now(), busy = spent();
+    const auto fields = t.player.fields(), pictures = t.player.pictures();
+    int turns = 0;
+    double last = from, longest = 0;
+    for (; last - from < 3; ++turns) {
+        t.turns(1);
+        const double now = Presenter::now();
+        longest = std::max(longest, now - std::exchange(last, now));
+    }
+    const double took = last - from, rate = static_cast<double>(t.player.fields() - fields) / took;
+    std::printf("  minimized: %.2f fields a second, %.0f turns a second, this thread busy for %.0f %%\n", rate, turns / took, (spent() - busy) / took * 100);
+    if (longest < 0.08) CHECK(std::abs(rate - 1 / Pacer::field) < 0.7);
+    CHECK(turns / took < 400 && t.player.pictures() == pictures);
+    // Nothing is presented, but the card must get its work all the same. Otherwise it piles up in main memory.
+    ComPtr<ID3D11DeviceContext> context;
+    ComPtr<ID3D11Query> passed;
+    const D3D11_QUERY_DESC desc{D3D11_QUERY_EVENT, 0};
+    succeed(device->CreateQuery(&desc, &passed), "CreateQuery");
+    device->GetImmediateContext(&context);
+    t.source.middle = [&] { context->End(passed.Get()); };
+    bool arrived = false;
+    for (int i = 0; i < 100 && !arrived; ++i)
+        t.turns(1), arrived = !t.source.middle && context->GetData(passed.Get(), nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
+    CHECK(arrived);
+    passed.Reset(), context.Reset(), device.Reset(); // the lost device must have no other owner
+    if (Loss::can_lose()) {
+        t.remove();
+        t.turns(3);
+        CHECK(t.devices == 2);
+    }
+    const auto made = t.devices;
+    restore();
+    t.good(made, "back from minimized");
+    if (hidden) return;
+
+    // Full screen, minimized, and the screen has another size when it comes back.
+    RECT before{}, now{};
+    GetWindowRect(handle, &before);
+    window.set_full_screen(true);
+    t.turns(2);
+    minimize();
+    window.set_full_screen(false);
+    CHECK(window.full_screen());
+    WINDOWPLACEMENT place{};
+    place.length = sizeof place;
+    GetWindowPlacement(handle, &place);
+    place.rcNormalPosition = {0, 0, 800, 600}; // as if the screen had been so large
+    SetWindowPlacement(handle, &place);
+    SendMessageW(handle, WM_DISPLAYCHANGE, 32, MAKELPARAM(1024, 768));
+    CHECK(IsIconic(handle));
+    restore();
+    MONITORINFO screen{};
+    screen.cbSize = sizeof screen;
+    GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &screen);
+    GetWindowRect(handle, &now);
+    CHECK(EqualRect(&now, &screen.rcMonitor));
+    t.good(made, "full screen after minimizing");
+    window.set_full_screen(false);
+    GetWindowRect(handle, &now);
+    CHECK(EqualRect(&now, &before));
+}
+
+// A window without a border can have any size.
+void odd_sizes(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool hidden) {
+    Loss t(hidden);
+    const auto handle = t.player.window().handle();
+    const auto style = GetWindowLongPtrW(handle, GWL_STYLE);
+    SetWindowLongPtrW(handle, GWL_STYLE, (style & ~LONG_PTR{WS_OVERLAPPEDWINDOW}) | static_cast<LONG_PTR>(WS_POPUP));
+    for (const auto& [w, h] : {std::pair{1, 1}, {2, 1}, {1, 700}, {700, 1}, {3, 5}, {641, 479}, {4001, 77}, {2561, 1441}, {1, 1}, {640, 480}}) {
+        const auto before = t.checked;
+        SetWindowPos(handle, nullptr, 0, 0, w, h, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE);
+        CHECK(t.player.window().width() == UINT(w) && t.player.window().height() == UINT(h) && t.checked > before);
+        t.good(1, (std::to_string(w) + " x " + std::to_string(h)).c_str());
+    }
+    t.check = false; // no pixels at all, and more than a texture can have
+    for (const auto& [w, h] : {std::pair{300, 0}, {0, 0}, {17000, 40}}) {
+        const auto before = t.player.pictures();
+        SetWindowPos(handle, nullptr, 0, 0, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        CHECK(t.player.window().width() == UINT(w));
+        t.turns(10);
+        CHECK(t.player.pictures() > before);
+    }
+}
+
+// Leaving the full screen takes the window to its old place. If that is on a screen of another density, Windows proposes a
+// new size, but the old place was already right.
+WNDPROC under = nullptr;
+bool propose = false;
+LRESULT CALLBACK other_density(HWND window, UINT what, WPARAM w, LPARAM l) {
+    const auto result = CallWindowProcW(under, window, what, w, l);
+    if (what == WM_WINDOWPOSCHANGED && std::exchange(propose, false)) {
+        RECT smaller{100, 100, 400, 350};
+        SendMessageW(window, WM_DPICHANGED, MAKEWPARAM(96, 96), reinterpret_cast<LPARAM>(&smaller));
+    }
+    return result;
+}
+void density_after_full_screen(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool hidden) {
+    Loss t(hidden);
+    auto& window = t.player.window();
+    RECT before{}, now{};
+    GetWindowRect(window.handle(), &before);
+    window.set_full_screen(true);
+    t.turns(2);
+    under = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(window.handle(), GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(other_density)));
+    propose = true;
+    window.set_full_screen(false);
+    CHECK(!propose);
+    SetWindowLongPtrW(window.handle(), GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(under));
+    GetWindowRect(window.handle(), &now);
+    CHECK(EqualRect(&now, &before));
+}
+
+// The player changes the game between 4:3 and 16:9. The window follows, but not if the user has given it a form of its own.
+void changed_form(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool hidden) {
+    Loss t(hidden);
+    auto& window = t.player.window();
+    constexpr double normal = 4.0 / 3, wide = 16.0 / 9;
+    const auto is = [&](double form) { return std::abs(double(window.width()) / window.height() / form - 1) < 0.01; };
+    const auto high = window.height();
+    RECT before{}, now{};
+    GetWindowRect(window.handle(), &before);
+    CHECK(is(normal));
+    window.change_form(normal, wide);
+    CHECK(is(wide) && window.height() <= high);
+    t.turns(2);
+    window.change_form(normal, 1); // it has another form by now
+    CHECK(is(wide));
+    window.set_full_screen(true);
+    const auto full = window.width();
+    window.change_form(wide, normal); // for later
+    CHECK(window.width() == full);
+    t.turns(2);
+    window.set_full_screen(false);
+    CHECK(is(normal));
+    GetWindowRect(window.handle(), &now);
+    if (window.height() == high) CHECK(std::abs(now.left - before.left) <= 1 && std::abs(now.top - before.top) <= 1);
+    SetWindowPos(window.handle(), nullptr, 0, 0, 900, 500, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    const auto own = window.width();
+    window.change_form(normal, wide);
+    CHECK(window.width() == own);
+    t.turns(2);
+}
+
+ComPtr<IDXGISwapChain2> chain_of(const Presenter::Surface& surface) {
+    ComPtr<IDXGISurface> pixels;
+    ComPtr<IDXGISwapChain2> chain;
+    succeed(surface.texture->QueryInterface(IID_PPV_ARGS(&pixels)), "IDXGISurface");
+    succeed(pixels->GetParent(IID_PPV_ARGS(&chain)), "GetParent");
+    return chain;
+}
+
+// One signal of the queue that never comes must cost one wait, not one for each picture from then on.
+void lost_signal(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool hidden) {
+    Loss t(hidden);
+    const auto in_a_second = [&] {
+        const auto pictures = t.player.pictures();
+        const double from = Presenter::now();
+        while (Presenter::now() - from < 1) t.turns(1);
+        return t.player.pictures() - pictures;
+    };
+    t.turns(20);
+    const auto before = in_a_second();
+    HANDLE room = nullptr;
+    t.player.finished = [&](const Presenter::Surface& s) { if (!room) room = chain_of(s)->GetFrameLatencyWaitableObject(); };
+    while (!room) t.turns(1);
+    const bool taken = WaitForSingleObject(room, 1000) == WAIT_OBJECT_0;
+    CloseHandle(room);
+    CHECK(taken);
+    t.turns(20);
+    auto after = in_a_second();
+    const auto right = [&] { return after * 3 > before * 2; }; // with a wait of 100 ms for each it is far less
+    for (int i = 0; i < 4 && !right(); ++i) after = in_a_second(); // other programs may have taken the time
+    std::printf("  %llu pictures in a second before a lost signal, %llu after it\n", static_cast<unsigned long long>(before), static_cast<unsigned long long>(after));
+    if (!right() && before <= 30) std::printf("  NOT JUDGED: the PC was busy\n");
+    else CHECK(right());
+}
+
+// From the start of a list to the refresh at which its picture is on the screen, as DXGI tells it.
+void delay(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool hidden) {
+    Loss t(hidden);
+    std::map<UINT, double> began; // by the number of the present
+    std::map<UINT, double> delays;
+    double list = 0;
+    ComPtr<IDXGISwapChain2> chain;
+    t.player.finished = [&](const Presenter::Surface& s) {
+        if (!chain) chain = chain_of(s);
+        UINT number = 0;
+        succeed(chain->GetLastPresentCount(&number), "GetLastPresentCount");
+        began[number + 1] = list;
+        DXGI_FRAME_STATISTICS about{};
+        if (FAILED(chain->GetFrameStatistics(&about)) || !began.contains(about.PresentCount) || !about.SyncQPCTime.QuadPart) return;
+        LARGE_INTEGER second;
+        QueryPerformanceFrequency(&second);
+        delays.try_emplace(about.PresentCount, static_cast<double>(about.SyncQPCTime.QuadPart) / static_cast<double>(second.QuadPart) - began[about.PresentCount]);
+    };
+    for (int i = 0; i < 500; ++i) {
+        t.source.middle = [&] { list = Presenter::now(); };
+        t.turns(1);
+    }
+    chain.Reset();
+    t.player.finished = {};
+    std::vector<double> sorted;
+    for (const auto& [number, d] : delays) sorted.push_back(d * 1000);
+    std::ranges::sort(sorted);
+    if (sorted.size() < 20) std::printf("  NOT JUDGED: only %zu answers of DXGI\n", sorted.size());
+    else std::printf("  from list to screen, %zu pictures: least %.1f, middle %.1f, most %.1f ms\n", sorted.size(), sorted.front(), sorted[sorted.size() / 2], sorted.back());
+}
+
+} // namespace
+
+int main(int count, char** arguments) try {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    // First of all, before this thread has any window: a desktop of its own. Without one the test does not run.
+    const auto own = CreateDesktopW(L"ae3_window_test", nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+    if (!own || !SetThreadDesktop(own)) throw std::runtime_error("no desktop for the test");
+    if (count > 1) card = arguments[1];
+    const bool shown = count > 2 && arguments[2] == std::string("shown");
+    std::string name;
+    bool debug = true;
+    ComPtr<ID3D11Device> devices[2];
+    for (auto& device : devices) {
+        name.clear();
+        try {
+            device = make_device(card, debug, &name);
+        } catch (const std::exception&) {
+            if (!debug) throw;
+            debug = false, name.clear();
+            device = make_device(card, false, &name);
+        }
+    }
+    std::printf("%s, %s the debug layer\n", name.c_str(), debug ? "with" : "WITHOUT");
+    const ULONG before[]{references(devices[0].Get()), references(devices[1].Get())};
+    int failed = 0;
+    const struct {
+        const char* what;
+        void (*test)(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool);
+        bool hidden;
+    } all[]{{"borders", borders, true}, {"choice of the card", choice_of_card, true}, {"times of the fields", pacing, true}, {"window and player", window_and_player, true},
+            {"irregular clock", irregular_clock, true}, {"waiting for refreshes", waiting_for_refreshes, true},
+            {"end of a source", end_of_a_source, true}, {"removed device", removed_device, true}, {"minimized", minimized, true},
+            {"odd sizes", odd_sizes, true}, {"density after full screen", density_after_full_screen, true}, {"changed form", changed_form, true},
+            {"lost signal", lost_signal, true},
+            {"removed device, shown there", removed_device, false}, {"minimized, shown there", minimized, false},
+            {"odd sizes, shown there", odd_sizes, false}, {"delay, shown there", delay, false},
+            {"window and player, shown on the other desktop", window_and_player, false}};
+    for (const auto& [what, test, hidden] : all) {
+        if ((!hidden && !shown) || (count > 3 && std::string(what).find(arguments[3]) == std::string::npos)) continue;
+        try {
+            test(devices[0], devices[1], hidden);
+            const auto said = messages(devices[0].Get()) + messages(devices[1].Get());
+            if (said) throw std::runtime_error(std::to_string(said) + " messages of the debug layer");
+            std::printf("passed: %s\n", what);
+        } catch (const std::exception& error) {
+            std::printf("FAILED: %s: %s\n", what, error.what()), ++failed;
+        }
+    }
+    for (int i = 0; i < 2; ++i) {
+        const auto after = references(devices[i].Get());
+        std::printf("%s: references to device %d: %lu before, %lu after\n", before[i] == after ? "passed" : "FAILED", i + 1, before[i], after);
+        failed += before[i] != after;
+        if (!debug) continue;
+        const auto left = objects_left(devices[i].Get());
+        std::printf("%s: %zu objects left\n", left ? "FAILED" : "passed", left);
+        failed += left != 0;
+    }
+    return failed ? 1 : 0;
+} catch (const std::exception& error) {
+    std::cerr << "window_test: " << error.what() << '\n';
+    return 2;
+}

@@ -1,0 +1,358 @@
+#include "targets.h"
+
+#include <algorithm>
+#include <array>
+
+namespace renderer::d3d11 {
+namespace {
+
+// Where the blocks of a page lie in its picture.
+struct Cell {
+    int x, y;
+    std::uint32_t block;
+};
+std::vector<Cell> cells_of(Format format, int page_height) {
+    const auto size = block_size(format);
+    std::vector<Cell> cells;
+    for (std::uint32_t y = 0; y < static_cast<std::uint32_t>(page_height); y += size.height)
+        for (std::uint32_t x = 0; x < 64; x += size.width)
+            cells.push_back({static_cast<int>(x), static_cast<int>(y), locate(format, 0, 1, x, y).byte / 256});
+    return cells;
+}
+
+} // namespace
+
+PixelRect intersection(const PixelRect& a, const PixelRect& b) {
+    return {std::max(a.x0, b.x0), std::max(a.y0, b.y0), std::min(a.x1, b.x1), std::min(a.y1, b.y1)};
+}
+PixelRect bounds(const PixelRect& a, const PixelRect& b) {
+    if (a.empty()) return b;
+    if (b.empty()) return a;
+    return {std::min(a.x0, b.x0), std::min(a.y0, b.y0), std::max(a.x1, b.x1), std::max(a.y1, b.y1)};
+}
+
+Target& Targets::get(std::uint32_t page, std::uint32_t width64, Format format, bool depth, int height) {
+    if (format == Format::C24) format = Format::C32;
+    page %= page_count;
+    for (auto& t : targets_) {
+        if (t->page != page || t->width64 != width64 || t->format != format || t->depth != depth) continue;
+        if (t->height < height) make(*t, height);
+        t->last_use = ++uses_;
+        return *t;
+    }
+    if (targets_.size() >= 12) drop_unused();
+    auto t = std::make_unique<Target>();
+    t->page = page, t->width64 = width64, t->format = format, t->depth = depth;
+    t->width = static_cast<int>(width64 * 64);
+    ++made_;
+    make(*t, std::max(height, 512)); // a depth picture and all frames that use it must have the same size
+    t->last_use = ++uses_;
+    return *targets_.emplace_back(std::move(t));
+}
+
+void Targets::make(Target& t, int height) {
+    if (t.texture) { // rare: what it holds goes through the memory
+        bring_back(newest_pages(t));
+    }
+    const auto old = t.last_use;
+    Target fresh;
+    fresh.page = t.page, fresh.width64 = t.width64, fresh.format = t.format, fresh.depth = t.depth, fresh.width = t.width;
+    fresh.last_use = old;
+    fresh.height = (height + 63) / 64 * 64;
+    const auto w = static_cast<UINT>(t.width * scale_), h = static_cast<UINT>(fresh.height * scale_);
+    if (w > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || h > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)
+        throw NoRoom("Direct3D 11: a target is too large for this scale");
+    auto* device = pipeline_.device.Get();
+    if (t.depth) {
+        fresh.texture = pipeline_.texture(DXGI_FORMAT_R32_TYPELESS, w, h, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE);
+        D3D11_DEPTH_STENCIL_VIEW_DESC desc{};
+        desc.Format = DXGI_FORMAT_D32_FLOAT;
+        desc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+        check(device->CreateDepthStencilView(fresh.texture.Get(), &desc, &fresh.depth_view), device, "depth view");
+        fresh.read_view = pipeline_.readable(fresh.texture.Get(), DXGI_FORMAT_R32_FLOAT);
+    } else {
+        fresh.texture = pipeline_.texture(DXGI_FORMAT_R8G8B8A8_UNORM, w, h, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+        check(device->CreateRenderTargetView(fresh.texture.Get(), nullptr, &fresh.colour_view), device, "target view");
+        fresh.read_view = pipeline_.readable(fresh.texture.Get());
+    }
+    fresh.seen.assign(t.width64 * static_cast<std::size_t>(fresh.height / fresh.page_height()), 0);
+    t = std::move(fresh);
+}
+
+void Targets::make_equally_high(Target& a, Target& b) {
+    if (a.height < b.height) make(a, b.height);
+    if (b.height < a.height) make(b, a.height);
+}
+
+// An upload does not change the owner, so the mirror has to be asked as well.
+bool Targets::has_newest(const Target& t, std::uint32_t page) const {
+    if (owner_[page] != &t) return false;
+    for (std::uint32_t i = 0; i < blocks_in_page; ++i)
+        if (!mirror_.holds(page * blocks_in_page + i)) return true;
+    return false;
+}
+
+std::vector<std::uint16_t> Targets::newest_pages(const Target& t) const {
+    std::vector<std::uint16_t> pages;
+    for (std::size_t i = 0; i < t.seen.size(); ++i)
+        if (const auto page = page_of(t, static_cast<int>(i)); has_newest(t, page)) pages.push_back(static_cast<std::uint16_t>(page));
+    return pages;
+}
+
+// Through the mirror and not with fetch(), because uploads that are older can still wait for the same pages.
+void Targets::bring_back(std::span<const std::uint16_t> pages) {
+    std::vector<BlockUse> blocks;
+    for (const auto page : pages)
+        for (std::uint32_t i = 0; i < blocks_in_page; ++i) blocks.push_back({static_cast<std::uint16_t>(page * blocks_in_page + i), true});
+    (void)mirror_.read(blocks);
+}
+
+// Targets whose pages somebody else has changed since are of no use. Of the others, those that a scene has left behind go
+// into the memory when there are many: each takes at least a megabyte, and 64 at the highest factor. When there are too many, or
+// they are too large, their age does not count, except that the caller may hold those of the last few uses.
+void Targets::drop_unused() {
+    constexpr std::size_t many = 24, most = 64, most_bytes = std::size_t{2} << 30;
+    constexpr std::uint64_t long_ago = 1000, just_now = 8;
+    const bool too_large = targets_.size() >= most || kept().bytes > most_bytes;
+    std::vector<Target*> old;
+    for (const auto& t : targets_)
+        if (t->last_use + (too_large ? just_now : long_ago) <= uses_) old.push_back(t.get());
+    std::ranges::sort(old, {}, &Target::last_use);
+    std::size_t left = targets_.size();
+    for (auto* t : old) {
+        if (t->last_use + long_ago > uses_ && left <= most / 2 && kept().bytes <= most_bytes / 2) break;
+        const auto pages = newest_pages(*t);
+        if (!pages.empty()) {
+            if (left < many && !too_large) continue;
+            bring_back(pages);
+        }
+        std::ranges::replace(owner_, t, static_cast<Target*>(nullptr));
+        std::erase_if(targets_, [&](const auto& other) { return other.get() == t; });
+        --left, ++dropped_;
+    }
+}
+
+Direct3D11::Kept::Group Targets::kept() const {
+    std::size_t bytes = 0;
+    for (const auto& t : targets_)
+        bytes += std::size_t{4} * static_cast<std::size_t>(t->width * scale_) * static_cast<std::size_t>(t->height * scale_) * (t->copy ? 2 : 1);
+    return {targets_.size(), bytes, made_, dropped_};
+}
+
+void Targets::set(Target& t) {
+    pipeline_.set_targets(t.colour_view.Get(), t.depth_view.Get(), static_cast<UINT>(t.width * scale_),
+                          static_cast<UINT>(t.height * scale_));
+}
+
+void Targets::need(Target& t, const PixelRect& rect, bool replaced) {
+    const int ph = t.page_height(), columns = static_cast<int>(t.width64);
+    t.used_height = std::max(t.used_height, rect.y1);
+    struct Wanted {
+        int x, y;
+        std::uint32_t page;
+        std::uint32_t blocks; // one bit for each
+    };
+    std::vector<Wanted> wanted;
+    std::vector<std::uint16_t> others; // pages with bytes of another target that this one does not replace
+    std::vector<BlockUse> uses;
+    PixelRect area;
+    for (int row = rect.y0 / ph; row * ph < rect.y1; ++row) {
+        for (int column = rect.x0 / 64; column * 64 < rect.x1; ++column) {
+            const int index = row * columns + column;
+            const auto page = page_of(t, index);
+            auto& seen = t.seen[static_cast<std::size_t>(index)];
+            const bool all = mirror_.drawn(page) > seen;
+            if (!all && mirror_.page_uploaded(page) <= seen && seen) continue;
+            const PixelRect place{column * 64, row * ph, column * 64 + 64, row * ph + ph};
+            if (replaced && rect.contains(place)) {
+                // The top byte of a 24-bit depth is not part of it.
+                const auto* before = owner_[page];
+                if (t.format == Format::Z24 && before && before != &t && before->format != Format::Z24 && has_newest(*before, page))
+                    others.push_back(static_cast<std::uint16_t>(page));
+                continue;
+            }
+            Wanted w{place.x0, place.y0, page, 0};
+            for (std::uint32_t i = 0; i < blocks_in_page; ++i) {
+                if (seen && !all && mirror_.uploaded(page * blocks_in_page + i) <= seen) continue;
+                w.blocks |= 1u << i;
+                uses.push_back({static_cast<std::uint16_t>(page * blocks_in_page + i), true});
+            }
+            wanted.push_back(w);
+            area = bounds(area, place);
+        }
+    }
+    if (!others.empty()) bring_back(others);
+    if (wanted.empty()) return;
+
+    const auto& memory = mirror_.read(uses); // may ask other targets
+    const auto cells = cells_of(t.format, ph);
+    const auto size = block_size(t.format);
+    const int bw = static_cast<int>(size.width), bh = static_cast<int>(size.height);
+    const int w = area.x1 - area.x0, h = area.y1 - area.y0;
+    std::vector<std::uint32_t> words(static_cast<std::size_t>(w) * h);
+    std::vector<Quad> quads;
+    const auto add_quad = [&](int x, int y, int width, int height) {
+        const auto s = static_cast<float>(scale_);
+        const auto f = [](int v) { return static_cast<float>(v); };
+        quads.push_back({f(x) * s, f(y) * s, f(x + width) * s, f(y + height) * s, f(x - area.x0), f(y - area.y0),
+                         f(x - area.x0 + width), f(y - area.y0 + height)});
+    };
+    std::uint32_t highest = 0;
+    for (const auto& page : wanted) {
+        for (const auto& cell : cells) {
+            if (!(page.blocks >> cell.block & 1)) continue;
+            for (int y = 0; y < bh; ++y) {
+                const std::span row(&words[static_cast<std::size_t>(page.y - area.y0 + cell.y + y) * w + (page.x - area.x0 + cell.x)],
+                                    static_cast<std::size_t>(bw));
+                memory.read_row(t.format, page.page * blocks_in_page, 1, static_cast<std::uint32_t>(cell.x), static_cast<std::uint32_t>(cell.y + y), row);
+                for (auto& word : row) {
+                    if (!t.depth && is_16bit(t.format)) word = from_5551(word);
+                    highest = std::max(highest, word >> 24);
+                }
+            }
+            if (page.blocks != ~0u) add_quad(page.x + cell.x, page.y + cell.y, bw, bh);
+        }
+        if (page.blocks == ~0u) add_quad(page.x, page.y, 64, ph);
+        const auto index = page.y / ph * columns + page.x / 64;
+        t.seen[static_cast<std::size_t>(index)] = mirror_.now();
+    }
+    if (w > words_width_ || h > words_height_) {
+        words_width_ = std::max(w, words_width_), words_height_ = std::max(h, words_height_);
+        words_ = pipeline_.texture(DXGI_FORMAT_R32_UINT, static_cast<UINT>(words_width_), static_cast<UINT>(words_height_),
+                                   D3D11_BIND_SHADER_RESOURCE);
+        words_view_ = pipeline_.readable(words_.Get());
+    }
+    const D3D11_BOX box{0, 0, 0, static_cast<UINT>(w), static_cast<UINT>(h), 1};
+    pipeline_.context->UpdateSubresource(words_.Get(), 0, &box, words.data(), static_cast<UINT>(w * 4), 0);
+    set(t);
+    pipeline_.copy(t.depth ? CopyKind::load_depth : CopyKind::load_colour, words_view_.Get(), quads, static_cast<float>(scale_));
+    ++counts_.targets_loaded;
+    t.highest_alpha = std::max(t.highest_alpha, highest);
+    t.changed(true, true);
+}
+
+bool Targets::others_have(const Target& t, const PixelRect& rect) const {
+    const int ph = t.page_height();
+    for (int row = rect.y0 / ph; row * ph < rect.y1; ++row)
+        for (int column = rect.x0 / 64; column * 64 < rect.x1; ++column) {
+            const auto page = page_of(t, row * static_cast<int>(t.width64) + column);
+            if (const auto* owner = owner_[page]; owner && owner != &t && has_newest(*owner, page)) return true;
+        }
+    return false;
+}
+
+void Targets::drawn(Target& t, const PixelRect& rect) {
+    const int ph = t.page_height();
+    for (int row = rect.y0 / ph; row * ph < rect.y1; ++row)
+        for (int column = rect.x0 / 64; column * 64 < rect.x1; ++column) {
+            const int index = row * static_cast<int>(t.width64) + column;
+            const auto page = page_of(t, index);
+            t.seen[static_cast<std::size_t>(index)] = mirror_.draw(page);
+            owner_[page] = &t;
+        }
+}
+
+bool Targets::can_clear(Target& t, const PixelRect& rect) {
+    const int ph = t.page_height(), columns = static_cast<int>(t.width64);
+    if (rect.x0 > 0 || rect.y0 > 0 || rect.x1 < t.width || rect.y1 % ph) return false;
+    const auto first = static_cast<std::size_t>(rect.y1 / ph * columns);
+    for (auto i = first; i < t.seen.size(); ++i) {
+        const auto page = page_of(t, static_cast<int>(i));
+        if (t.seen[i] && mirror_.drawn(page) <= t.seen[i] && mirror_.page_uploaded(page) <= t.seen[i]) return false;
+        for (std::uint32_t b = 0; b < blocks_in_page; ++b)
+            if (newest(page * blocks_in_page + b) == &t) return false;
+    }
+    for (auto i = first; i < t.seen.size(); ++i) t.seen[i] = 0;
+    return true;
+}
+
+void Targets::refresh_copy(Target& t, const PixelRect& rect, bool colour) {
+    const auto changed = colour ? std::max(t.colour_time, t.alpha_time) : t.alpha_time;
+    if (t.copy_time > changed && t.copied.contains(rect)) return;
+    if (!t.copy) {
+        t.copy = pipeline_.texture(DXGI_FORMAT_R8G8B8A8_UNORM, static_cast<UINT>(t.width * scale_),
+                                   static_cast<UINT>(t.height * scale_), D3D11_BIND_SHADER_RESOURCE);
+        t.copy_view = pipeline_.readable(t.copy.Get());
+    }
+    const auto at = [&](int v) { return static_cast<UINT>(v * scale_); };
+    const D3D11_BOX box{at(rect.x0), at(rect.y0), 0, at(rect.x1), at(rect.y1), 1};
+    pipeline_.context->CopySubresourceRegion(t.copy.Get(), 0, box.left, box.top, 0, t.texture.Get(), 0, &box);
+    t.copied = rect;
+    t.copy_time = ++t.clock;
+    ++counts_.target_copies;
+}
+
+void Targets::store(Target& t, const PixelRect& area, ComPtr<ID3D11Texture2D>& to) {
+    const int w = area.x1 - area.x0, h = area.y1 - area.y0;
+    if (w > drawn_width_ || h > drawn_height_) {
+        drawn_width_ = std::max(w, drawn_width_), drawn_height_ = std::max(h, drawn_height_);
+        words_drawn_ = pipeline_.texture(DXGI_FORMAT_R32_UINT, static_cast<UINT>(drawn_width_), static_cast<UINT>(drawn_height_),
+                                         D3D11_BIND_RENDER_TARGET);
+        check(pipeline_.device->CreateRenderTargetView(words_drawn_.Get(), nullptr, &words_target_), pipeline_.device.Get(),
+              "target view");
+    }
+    const auto width = static_cast<UINT>(w), height = static_cast<UINT>(h);
+    D3D11_TEXTURE2D_DESC desc{};
+    if (to) to->GetDesc(&desc);
+    if (width > desc.Width || height > desc.Height)
+        to = pipeline_.texture(DXGI_FORMAT_R32_UINT, std::max(width, desc.Width), std::max(height, desc.Height), 0, D3D11_USAGE_STAGING);
+    pipeline_.set_targets(words_target_.Get(), nullptr, static_cast<UINT>(drawn_width_), static_cast<UINT>(drawn_height_));
+    const auto f = [](int v) { return static_cast<float>(v); };
+    const Quad quad{0, 0, f(w), f(h), f(area.x0), f(area.y0), f(area.x1), f(area.y1)};
+    pipeline_.copy(t.depth ? CopyKind::store_depth : CopyKind::store_colour, t.read_view.Get(), {&quad, 1}, f(scale_));
+    const D3D11_BOX box{0, 0, 0, width, height, 1};
+    pipeline_.context->CopySubresourceRegion(to.Get(), 0, 0, 0, 0, words_drawn_.Get(), 0, &box);
+}
+
+void Targets::fetch(std::span<const std::uint16_t> pages) {
+    std::vector<std::uint16_t> left(pages.begin(), pages.end());
+    std::erase_if(left, [&](auto page) { return !owner_[page]; });
+    while (!left.empty()) {
+        Target& t = *owner_[left.front()];
+        const int ph = t.page_height(), columns = static_cast<int>(t.width64);
+        std::vector<int> indices;
+        PixelRect area;
+        std::erase_if(left, [&](auto page) {
+            if (owner_[page] != &t) return false;
+            const int index = static_cast<int>((page + page_count - t.page) % page_count);
+            indices.push_back(index);
+            const int x = index % columns * 64, y = index / columns * ph;
+            area = bounds(area, {x, y, x + 64, y + ph});
+            return true;
+        });
+        store(t, area, words_read_);
+        D3D11_MAPPED_SUBRESOURCE mapped;
+        check(pipeline_.context->Map(words_read_.Get(), 0, D3D11_MAP_READ, 0, &mapped), pipeline_.device.Get(), "Map");
+        ++counts_.read_backs;
+
+        const auto cells = cells_of(t.format, ph);
+        const auto size = block_size(t.format);
+        auto& memory = mirror_.memory();
+        for (const int index : indices) {
+            const auto page = page_of(t, index);
+            const int px = index % columns * 64 - area.x0, py = index / columns * ph - area.y0;
+            for (const auto& cell : cells) {
+                const auto block = page * blocks_in_page + cell.block;
+                if (mirror_.holds(block)) continue; // an upload has replaced it since
+                for (int y = cell.y; y < cell.y + static_cast<int>(size.height); ++y) {
+                    const auto* row = reinterpret_cast<const std::uint32_t*>(static_cast<const std::uint8_t*>(mapped.pData) +
+                                                                             std::size_t{mapped.RowPitch} * (py + y));
+                    std::array<std::uint32_t, 32> words; // a block is at most so wide
+                    std::copy_n(row + px + cell.x, size.width, words.begin());
+                    if (!t.depth && is_16bit(t.format)) std::ranges::transform(words, words.begin(), to_5551);
+                    memory.write_row(t.format, page * blocks_in_page, 1, static_cast<std::uint32_t>(cell.x), static_cast<std::uint32_t>(y),
+                                     std::span(words).first(size.width));
+                }
+                mirror_.stored(block);
+            }
+        }
+        pipeline_.context->Unmap(words_read_.Get(), 0);
+    }
+}
+
+void Targets::forget() {
+    for (auto& t : targets_) std::ranges::fill(t->seen, 0);
+    owner_.fill(nullptr);
+}
+
+} // namespace renderer::d3d11

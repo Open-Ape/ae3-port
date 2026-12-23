@@ -1,0 +1,145 @@
+// The game's own textures and palettes, unpacked for the card and kept until something writes to their place.
+#pragma once
+
+#include "mirror.h"
+#include "pipeline.h"
+#include "targets.h"
+
+#include "palette.h"
+
+#include <map>
+#include <optional>
+#include <span>
+#include <unordered_map>
+
+namespace renderer::d3d11 {
+
+struct Loaded {
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11ShaderResourceView> view;
+    std::vector<BlockUse> blocks;
+    std::uint64_t time = 0, last_use = 0;
+    std::uint32_t lowest_alpha = 0, highest_alpha = 0; // of colours
+    std::size_t bytes = 0;
+    std::uint32_t width = 0, height = 0;
+    // For finished textures: what was sent, unless that is finished already, and its sum
+    std::vector<std::uint8_t> texels;
+    std::uint64_t content = 0;
+    std::uint64_t counting_since = 0; // new palettes for it, and from which use on they are counted
+    std::uint32_t new_palettes = 0;
+};
+
+// A texture as the shader wants it: with its palette applied, and the alpha that the state gives to 16-bit and 24-bit
+// colours. The card can filter it by itself.
+struct Finished {
+    ComPtr<ID3D11ShaderResourceView> view;
+    std::uint32_t lowest_alpha = 255, highest_alpha = 0;
+    std::size_t bytes = 0;
+    std::uint64_t last_use = 0;
+};
+struct AlphaExpansion {
+    std::uint32_t bits = 8; // 8: as it is, 1, or 0: none
+    std::uint8_t alpha0 = 0, alpha1 = 0;
+    bool black_is_clear = false;
+};
+
+class Textures {
+public:
+    Textures(Pipeline& pipeline, Mirror& mirror, Direct3D11::Counts& counts)
+        : pipeline_(pipeline), mirror_(mirror), counts_(counts) {}
+
+    // Indices as R8_UINT, colours as RGBA with 16-bit ones made wider and the alpha as it lies in the memory.
+    // `rows`: how many of them will be read. What lies below may be missing.
+    [[nodiscard]] Loaded& get(Format format, std::uint32_t block, std::uint32_t width64, std::uint32_t width,
+                              std::uint32_t height, std::uint32_t rows);
+    // `colours`: the palette, of an indexed texture, and its sum. Nothing if the texture gets new palettes all the time:
+    // then applying them in the shader is cheaper. The result is valid until the next call.
+    // `smaller`: its smaller pictures, each half as large as the one before.
+    [[nodiscard]] const Finished* finished(Loaded& t, std::span<Loaded* const> smaller, const std::array<std::uint32_t, 256>* colours, std::uint64_t palette,
+                                           const AlphaExpansion& alpha);
+    [[nodiscard]] Direct3D11::Kept::Group kept() const {
+        return {sent_.size() + placed_.size() + finished_.size(), bytes_ + finished_bytes_, made_, dropped_};
+    }
+
+private:
+    void make(Loaded& t, Format format, std::uint32_t width, std::uint32_t height);
+    void send(Loaded& t, Format format, std::uint32_t width);
+    void make_room();
+    void make_room_for_finished();
+    // A movie brings a new picture with every field, so an age alone does not limit what is kept.
+    // Finished ones have as much room again.
+    static constexpr std::size_t most_bytes = 128u << 20, most_textures = 8192;
+
+    Pipeline& pipeline_;
+    Mirror& mirror_;
+    Direct3D11::Counts& counts_;
+    // Games send many textures one after another to the same place. So what one upload brought is known by its content, and
+    // only everything else by its place.
+    std::map<std::array<std::uint64_t, 7>, Loaded> sent_;
+    std::map<std::array<std::uint32_t, 5>, Loaded> placed_;
+    std::vector<std::uint8_t> texels_; // of the one that is being unpacked
+    std::size_t bytes_ = 0;
+    std::uint64_t uses_ = 0, made_ = 0, dropped_ = 0;
+    std::map<std::array<std::uint64_t, 3>, Finished> finished_; // by the sums of texels and palette, and the alpha
+    std::vector<std::uint32_t> colours_; // of the one that is being finished
+    std::size_t finished_bytes_ = 0;
+};
+
+class Palettes {
+public:
+    Palettes(Pipeline& pipeline, Mirror& mirror, Targets& targets, unsigned scale, Direct3D11::Counts& counts);
+
+    void load(const PaletteLoad& load);
+    struct Row {
+        std::uint32_t row = 0, lowest_alpha = 255, highest_alpha = 0; // before the expansion of 16-bit and 24-bit colours
+        const std::array<std::uint32_t, 256>* colours = nullptr; // valid until the next palette is asked for
+        std::uint64_t sum = 0;
+    };
+    [[nodiscard]] Row row(const PaletteUse& use, bool four_bit);
+    [[nodiscard]] const PaletteMemory& memory() const { return memory_; }
+    void set_memory(const PaletteMemory& memory) { waiting_.clear(), last_use_.reset(), memory_ = memory; }
+    void finish_waiting();
+    [[nodiscard]] ID3D11ShaderResourceView* view() const { return view_.Get(); }
+    [[nodiscard]] Direct3D11::Kept::Group kept() const { return {known_.size(), std::size_t{rows} * 1024, made_, made_ - known_.size()}; }
+
+private:
+    // A palette that the card has drawn. Games load palettes they never use, often from the picture itself. So the colours
+    // are only put aside, and the processor waits for them when a draw needs them.
+    struct Waiting {
+        PaletteLoad load;
+        ComPtr<ID3D11Texture2D> colours;
+    };
+    [[nodiscard]] bool put_aside(const PaletteLoad& load, std::span<const BlockUse> blocks);
+    // What a load has brought, by its place: most are done again for every picture.
+    struct Done {
+        PaletteLoad load;
+        std::vector<BlockUse> blocks;
+        std::uint64_t time = 0; // of the colours; 0: there are none yet
+        std::array<std::uint32_t, 256> colours;
+        std::vector<std::uint32_t> places; // of the colours in the memory, in bytes, once they have been read there
+    };
+    [[nodiscard]] Done& done(const PaletteLoad& load);
+
+    static constexpr UINT rows = 1024;
+    Pipeline& pipeline_;
+    Mirror& mirror_;
+    Targets& targets_;
+    int scale_;
+    Direct3D11::Counts& counts_;
+    PaletteMemory memory_{};
+    std::vector<Waiting> waiting_;
+    std::vector<ComPtr<ID3D11Texture2D>> free_; // for the next ones that wait: making a texture takes long
+    std::unordered_map<std::uint64_t, Done> done_;
+    ComPtr<ID3D11Texture2D> texture_; // one palette in each row
+    ComPtr<ID3D11ShaderResourceView> view_;
+    struct Known {
+        Row row;
+        std::array<std::uint32_t, 256> colours;
+    };
+    std::unordered_map<std::uint64_t, Known> known_;
+    std::uint64_t made_ = 0;
+    std::optional<std::pair<PaletteUse, bool>> last_use_; // still valid for last_row_
+    Row last_row_;
+};
+
+} // namespace renderer::d3d11

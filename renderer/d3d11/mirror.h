@@ -1,0 +1,94 @@
+// Knows for every block of the GS's memory where its newest bytes are: in main memory, in an upload that has not been
+// put in its shuffled order yet, or in a texture that the card has drawn. Most textures go straight from their upload to
+// the card, so the shuffling is only done when something really needs the bytes. Calls nothing of Direct3D.
+#pragma once
+
+#include "d3d11.h"
+#include "memory.h"
+#include "state.h"
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <span>
+#include <vector>
+
+namespace renderer::d3d11 {
+
+constexpr std::uint32_t block_count = 16384, blocks_in_page = 32, page_count = block_count / blocks_in_page;
+
+struct BlockUse {
+    std::uint16_t number;
+    bool whole; // every bit of it, not only some pixels
+};
+[[nodiscard]] std::vector<BlockUse> blocks_of(const Area& area);
+
+// A complete upload, row by row as it came.
+struct Picture {
+    Area area;
+    std::vector<std::uint8_t> data;
+    std::vector<BlockUse> blocks;
+    bool covers_itself = false; // wider than its buffer: later rows have replaced earlier ones in the memory
+    std::uint64_t time = 0;
+    std::array<std::uint64_t, 2> hash{}; // of the data
+};
+
+class Mirror {
+public:
+    // `fetch` has to bring pages that the card has drawn back into the memory and to call stored() for them.
+    Mirror(Memory& memory, std::function<void(std::span<const std::uint16_t> pages)> fetch)
+        : memory_(memory), fetch_(std::move(fetch)) {}
+
+    // Every change has a time of its own.
+    [[nodiscard]] std::uint64_t now() const { return time_; }
+    [[nodiscard]] bool unchanged_since(std::uint64_t time, std::span<const BlockUse> blocks) const;
+    [[nodiscard]] std::uint64_t page_uploaded(std::uint32_t page) const { return page_uploaded_[page]; }
+    [[nodiscard]] std::uint64_t uploaded(std::uint32_t block) const { return uploaded_[block]; }
+    [[nodiscard]] std::uint64_t drawn(std::uint32_t page) const { return drawn_[page]; }
+    [[nodiscard]] bool holds(std::uint32_t block) const { return held_[block] >= drawn_[block / blocks_in_page]; }
+
+    bool upload(const Upload& upload); // false if it brought nothing new
+    std::uint64_t draw(std::uint32_t page) { return drawn_[page] = ++time_; }
+    void stored(std::uint32_t block) { held_[block] = time_; }
+
+    // The memory, after making sure that it has the newest bytes of these blocks.
+    [[nodiscard]] Memory& read(std::span<const BlockUse> blocks);
+    [[nodiscard]] Memory& write(std::span<const BlockUse> blocks); // the same, and they count as changed
+    // The upload that began at this block, if it is still what the memory should hold.
+    [[nodiscard]] const Picture* picture(std::uint32_t block, std::uint32_t width64, Format format) const;
+
+    [[nodiscard]] Memory& memory() { return memory_; } // as it is, for fetch only
+
+    void write_back(); // puts everything into the memory
+    void forget();     // the memory has been changed from outside
+    [[nodiscard]] Direct3D11::Kept::Group kept() const { return {made_ - *dropped_, *bytes_, made_, *dropped_}; }
+
+private:
+    using Key = std::array<std::uint32_t, 7>;
+    void changed(std::span<const BlockUse> blocks);
+    void fetch_missing(std::span<const BlockUse> blocks, bool only_partly_used);
+    void settle(std::span<const BlockUse> blocks);
+    void make_room();
+
+    Memory& memory_;
+    std::function<void(std::span<const std::uint16_t>)> fetch_;
+    std::uint64_t time_ = 1;
+    std::array<std::uint64_t, block_count> uploaded_{}, held_{};
+    std::array<std::uint64_t, page_count> page_uploaded_{}, drawn_{};
+    // Of all uploads that are still kept by somebody. Shared with them, because each tells when it goes.
+    std::shared_ptr<std::size_t> bytes_ = std::make_shared<std::size_t>();
+    std::shared_ptr<std::uint64_t> dropped_ = std::make_shared<std::uint64_t>();
+    std::uint64_t made_ = 0;
+    std::map<Key, std::shared_ptr<Picture>> pictures_;
+    std::map<std::uint32_t, std::shared_ptr<Picture>> starting_at_;
+    // Uploads that are not in the memory yet, for each block they touch, oldest first
+    struct Waiting {
+        std::shared_ptr<const Picture> picture;
+        std::uint32_t index; // of the block in its list
+    };
+    std::vector<std::vector<Waiting>> waiting_ = std::vector<std::vector<Waiting>>(block_count);
+};
+
+} // namespace renderer::d3d11

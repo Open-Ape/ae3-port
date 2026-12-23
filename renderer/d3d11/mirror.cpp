@@ -1,0 +1,224 @@
+#include "mirror.h"
+
+#include "bytes.h"
+
+#include <algorithm>
+#include <array>
+#include <cstring>
+
+namespace renderer::d3d11 {
+namespace {
+
+[[nodiscard]] bool fills_its_pixels(Format format) {
+    switch (format) {
+    case Format::C24: case Format::Z24: case Format::P8H: case Format::P4HL: case Format::P4HH: return false;
+    default: return true;
+    }
+}
+
+[[nodiscard]] std::uint32_t value_of(const std::uint8_t* data, std::size_t pixel, unsigned bits) {
+    const auto* from = data + pixel * bits / 8;
+    return bits == 32   ? load<std::uint32_t>(from)
+           : bits == 24 ? from[0] | std::uint32_t{from[1]} << 8 | std::uint32_t{from[2]} << 16
+           : bits == 16 ? load<std::uint16_t>(from)
+                        : std::uint32_t{*from} >> pixel * bits % 8;
+}
+
+// Puts the part of an upload that lies in its block number `index` into the memory.
+void put_block(Memory& memory, const Picture& p, std::uint32_t index) {
+    const auto& a = p.area;
+    const auto size = block_size(a.format);
+    const std::uint32_t left = a.x / size.width * size.width, top = a.y / size.height * size.height;
+    const auto columns = (a.x + a.width - left + size.width - 1) / size.width;
+    const auto x0 = left + index % columns * size.width, y0 = top + index / columns * size.height;
+    const auto x1 = std::min<std::uint32_t>(x0 + size.width, a.x + a.width), y1 = std::min<std::uint32_t>(y0 + size.height, a.y + a.height);
+    const auto x = std::max<std::uint32_t>(x0, a.x), y = std::max<std::uint32_t>(y0, a.y);
+    memory.write_block(a.format, a.block, a.width64, x, y, x1, y1, p.data.data(), std::size_t{y - a.y} * a.width + x - a.x, a.width);
+}
+
+// 128 bits: two different pictures of a game never have the same. Four sums side by side, because one of them alone would wait for its
+// own multiplications.
+[[nodiscard]] std::array<std::uint64_t, 2> hash_of(std::span<const std::uint8_t> data) {
+    std::array<std::uint64_t, 2> h{0x9E3779B97F4A7C15u, 0xC2B2AE3D27D4EB4Fu};
+    const auto step = [&](std::uint64_t a, std::uint64_t b) {
+        h[0] = (h[0] ^ a) * 0x87C37B91114253D5u, h[1] = (h[1] ^ b) * 0x4CF5AD432745937Fu;
+        h[0] ^= h[0] >> 32, h[1] ^= h[1] >> 29;
+        h[0] += h[1];
+    };
+    std::size_t i = 0;
+    if (data.size() >= 64) {
+        std::uint64_t sums[8]{1, 2, 3, 4, 5, 6, 7, 8};
+        for (; i + 64 <= data.size(); i += 64)
+            for (unsigned k = 0; k < 8; ++k) {
+                sums[k] = (sums[k] ^ load<std::uint64_t>(data.data() + i + k * 8)) * 0x87C37B91114253D5u;
+                sums[k] ^= sums[k] >> 32;
+            }
+        for (unsigned k = 0; k < 8; k += 2) step(sums[k], sums[k + 1]);
+    }
+    for (; i + 16 <= data.size(); i += 16) step(load<std::uint64_t>(data.data() + i), load<std::uint64_t>(data.data() + i + 8));
+    for (; i < data.size(); ++i) step(data[i], i);
+    return h;
+}
+
+[[nodiscard]] bool names_one_twice(std::span<const BlockUse> blocks) {
+    std::vector<bool> named(block_count);
+    return std::ranges::any_of(blocks, [&](BlockUse b) {
+        const bool before = named[b.number];
+        named[b.number] = true;
+        return before;
+    });
+}
+
+} // namespace
+
+std::vector<BlockUse> blocks_of(const Area& a) {
+    const auto size = block_size(a.format);
+    const bool full = fills_its_pixels(a.format);
+    std::vector<BlockUse> blocks;
+    const std::uint32_t right = a.x + a.width, bottom = a.y + a.height;
+    for (auto y = a.y / size.height * size.height; y < bottom; y += size.height)
+        for (auto x = a.x / size.width * size.width; x < right; x += size.width)
+            blocks.push_back({static_cast<std::uint16_t>(locate(a.format, a.block, a.width64, x, y).byte / 256),
+                              full && x >= a.x && y >= a.y && x + size.width <= right && y + size.height <= bottom});
+    return blocks;
+}
+
+bool Mirror::unchanged_since(std::uint64_t time, std::span<const BlockUse> blocks) const {
+    std::uint32_t clean = page_count; // a page without any change: most blocks lie in the same one as the block before
+    return std::ranges::all_of(blocks, [&](BlockUse b) {
+        const std::uint32_t page = b.number / blocks_in_page;
+        if (page == clean) return true;
+        if (drawn_[page] > time) return false;
+        if (page_uploaded_[page] <= time) clean = page;
+        else if (uploaded_[b.number] > time) return false;
+        return true;
+    });
+}
+
+void Mirror::changed(std::span<const BlockUse> blocks) {
+    ++time_;
+    for (const auto b : blocks) {
+        uploaded_[b.number] = held_[b.number] = page_uploaded_[b.number / blocks_in_page] = time_;
+    }
+}
+
+bool Mirror::upload(const Upload& upload) {
+    const auto& a = upload.to;
+    const bool complete = upload.first == 0 && upload.count == std::uint32_t{a.width} * a.height;
+    if (!complete) {
+        auto blocks = blocks_of(a);
+        for (auto& b : blocks) b.whole = false; // which ones this part fills is not worth finding out: it is rare
+        auto& memory = write(blocks);
+        for (std::uint32_t i = 0; i < upload.count; ++i) {
+            const auto pixel = upload.first + i;
+            memory.write(a.format, a.block, a.width64, a.x + pixel % a.width, a.y + pixel / a.width,
+                         value_of(upload.data.data(), i, bits_in_transfer(a.format)));
+        }
+        return true;
+    }
+    const Key key{a.block, a.width64, std::uint32_t(a.format), a.x, a.y, a.width, a.height};
+    if (pictures_.size() > block_count + 4096 || *bytes_ > (64u << 20)) make_room();
+    auto& known = pictures_[key];
+    if (known && known->data.size() == upload.data.size() && unchanged_since(known->time, known->blocks) &&
+        std::memcmp(known->data.data(), upload.data.data(), upload.data.size()) == 0)
+        return false; // most textures are sent again for every picture
+
+    const std::shared_ptr<Picture> picture(new Picture, [bytes = bytes_, dropped = dropped_](Picture* p) {
+        *bytes -= p->data.size(), ++*dropped;
+        delete p;
+    });
+    ++made_;
+    picture->area = a;
+    picture->data.assign(upload.data.begin(), upload.data.end());
+    *bytes_ += picture->data.size();
+    picture->hash = hash_of(upload.data);
+    if (known) picture->blocks = known->blocks, picture->covers_itself = known->covers_itself;
+    else picture->blocks = blocks_of(a), picture->covers_itself = names_one_twice(picture->blocks);
+    fetch_missing(picture->blocks, true);
+    changed(picture->blocks);
+    picture->time = time_;
+    for (std::uint32_t i = 0; i < picture->blocks.size(); ++i) {
+        const auto block = picture->blocks[i];
+        auto& waiting = waiting_[block.number];
+        if (block.whole) waiting.clear(); // nothing is left of what came before
+        else if (waiting.size() >= 32) settle({&block, 1});
+        waiting.push_back({picture, i});
+    }
+    known = picture;
+    if (!a.x && !a.y && !picture->covers_itself) starting_at_[a.block] = picture;
+    return true;
+}
+
+// Uploads that something has replaced are of no use but for the blocks that wait for a part of them. Those that are left
+// do not cover each other: together they have at most the 4 MB of the memory, and as many blocks.
+void Mirror::make_room() {
+    const auto changed_since = [&](const auto& entry) { return !entry.second || !unchanged_since(entry.second->time, entry.second->blocks); };
+    std::erase_if(pictures_, changed_since), std::erase_if(starting_at_, changed_since);
+    if (*bytes_ <= (32u << 20)) return;
+    std::vector<BlockUse> all(block_count);
+    for (std::uint32_t i = 0; i < block_count; ++i) all[i] = {static_cast<std::uint16_t>(i), true};
+    settle(all);
+}
+
+void Mirror::fetch_missing(std::span<const BlockUse> blocks, bool only_partly_used) {
+    std::vector<std::uint16_t> pages;
+    for (const auto b : blocks)
+        if (!holds(b.number) && !(only_partly_used && b.whole))
+            pages.push_back(static_cast<std::uint16_t>(b.number / blocks_in_page));
+    if (pages.empty()) return;
+    std::ranges::sort(pages);
+    pages.erase(std::ranges::unique(pages).begin(), pages.end());
+    // The card's bytes come after those of the uploads that are waiting for the same pages.
+    std::vector<BlockUse> all;
+    for (const auto page : pages)
+        for (std::uint32_t i = 0; i < blocks_in_page; ++i)
+            all.push_back({static_cast<std::uint16_t>(page * blocks_in_page + i), true});
+    settle(all);
+    fetch_(pages);
+}
+
+void Mirror::settle(std::span<const BlockUse> blocks) {
+    for (const auto b : blocks) {
+        auto& waiting = waiting_[b.number];
+        for (const auto& w : waiting) put_block(memory_, *w.picture, w.index);
+        waiting.clear();
+    }
+}
+
+Memory& Mirror::read(std::span<const BlockUse> blocks) {
+    settle(blocks);
+    fetch_missing(blocks, false);
+    return memory_;
+}
+
+Memory& Mirror::write(std::span<const BlockUse> blocks) {
+    settle(blocks);
+    fetch_missing(blocks, true);
+    changed(blocks);
+    return memory_;
+}
+
+const Picture* Mirror::picture(std::uint32_t block, std::uint32_t width64, Format format) const {
+    const auto at = starting_at_.find(block);
+    if (at == starting_at_.end()) return nullptr;
+    const auto& p = *at->second;
+    // Inside one page the width is nothing.
+    const bool one_page = p.area.width <= 64 && (p.blocks.back().number + block_count - block) % block_count < blocks_in_page;
+    const bool fits = p.area.width64 == width64 || (width64 == 1 && one_page);
+    return fits && p.area.format == format && unchanged_since(p.time, p.blocks) ? &p : nullptr;
+}
+
+void Mirror::write_back() {
+    std::vector<BlockUse> all(block_count);
+    for (std::uint32_t i = 0; i < block_count; ++i) all[i] = {static_cast<std::uint16_t>(i), true};
+    (void)read(all);
+}
+
+void Mirror::forget() {
+    pictures_.clear(), starting_at_.clear();
+    for (auto& waiting : waiting_) waiting.clear();
+    ++time_;
+    uploaded_.fill(time_), held_.fill(time_), page_uploaded_.fill(time_);
+}
+
+} // namespace renderer::d3d11

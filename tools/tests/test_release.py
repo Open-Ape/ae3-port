@@ -1,4 +1,5 @@
 """The comparison with the disc, its explanations and the texts of a release.  python -m unittest discover -s tools/tests"""
+import json
 import random
 import struct
 import sys
@@ -95,6 +96,39 @@ class Texts(unittest.TestCase):
         page = '# A *title*\n\nWords with [a link](https://example.org/x), **bold** and `code`,\nand [another page](docs/x.md).\n\n- one\n- two\n  goes on\n\n| | State | |\n|---|---|---|\n| Boss | works | now |\n'
         self.assertEqual(release.plain(page), 'A title\n=======\n\nWords with a link (https://example.org/x), bold and code, and another page.\n\n- one\n- two goes on\n\n'
                                               'Boss\n    State: works\n    now\n')
+
+
+class ForRecompLauncher(unittest.TestCase):
+    """The file itself, against these parts of the settings as the program writes them. release.py compares it with all of them."""
+    settings = ('; A note = nothing\n[game]\ndisc =\ncards = cards\ndate =\n\n[sound]\nvolume = 80 ; 0 to 100\nmute = no\n\n'
+                '[picture]\nwidth = 960\nheight = 720\nfull_screen = no\nscale = auto\ncard =\nshow_speed = no\n\n[controllers]\nin_background = no\n')
+
+    def setUp(self):
+        self.content = json.loads((release.ROOT / 'recomplauncher.json').read_text(encoding='utf-8'))
+
+    def refused(self, why, settings=settings):
+        with self.assertRaisesRegex(release.Refused, why):
+            release.look_at_recomplauncher(self.content, settings)
+
+    def test_fits(self):
+        release.look_at_recomplauncher(self.content, self.settings)
+        release.look_at_recomplauncher(self.content, self.settings.replace('\n', '\r\n'))
+
+    def test_another_usual_value(self):
+        self.refused('sound/volume is usually 70, not 80', self.settings.replace('80', '70'))
+
+    def test_a_setting_that_is_gone(self):
+        self.refused('there is no setting picture/scale', self.settings.replace('scale', 'size'))
+
+    def test_every_place_that_names_a_setting(self):
+        for more in ({'settings': [{'id': 'a', 'label': 'A', 'when': {'sound/none': '1'}}]}, {'settings': [{'id': 'a', 'label': 'A', 'slider': {'key': 'sound/none'}}]},
+                     {'settings': [{'id': 'a', 'label': 'A', 'choices': [{'label': 'On', 'set': {'sound/none': '1'}}]}]}, {'config': [{'ensure': {'sound/none': '1'}}]}, {'config': [{'game_path': 'sound/none'}]}):
+            self.content = {'start': {'program': ['ae3-port.exe']}, **more}
+            self.refused('there is no setting sound/none')
+
+    def test_another_program(self):
+        self.content['start']['program'] = ['port.exe']
+        self.refused('it starts another program')
 
 
 if __name__ == '__main__':

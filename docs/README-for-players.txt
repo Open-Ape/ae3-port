@@ -10,8 +10,9 @@ WHAT YOU NEED
   2,174,091,264 bytes long. No file of the game is part of this download. The European and the Japanese
   version do not run yet.
 - Windows 11, or Windows 10 from version 1909 on, with 64 bits. A graphics card with Direct3D 11.
-  Until now the port has been played on one PC with Windows 11, and a script has tried it on a second one.
-  Elsewhere it may not work.
+  Two people have played 0.1.0: one with Windows 11 and a GeForce RTX 4090, the other on a PC that we do
+  not know yet. A script has tried an earlier build on a third PC. When this version was made, nobody had
+  played it yet. On other PCs it may not work.
 - Nothing has to be installed.
 
 
@@ -28,6 +29,10 @@ Without the launcher:
    protected your PC. "More info" and "Run anyway" start it. Where "Smart App Control" is on, Windows 11
    does not run such programs at all.
 3. The first time it asks for the .iso file. It reads the file where it is and changes nothing in it.
+
+The file recomplauncher.json is for another launcher, RecompLauncher (https://recomplauncher.com). It tells
+that one how to start the port. Nobody has tried this yet. With it, your saves should lie in the folder
+recompdata\cards of the game.
 
 
 CONTROLS

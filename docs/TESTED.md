@@ -1,11 +1,23 @@
 # What was tried in the game, and what was not
 
-State of 23 December 2026, American version of the game. The person played the first download, 0.1.0, started from the launcher, for almost two
+State of 23 December 2026, American version of the game.
+
+**Nobody has played version 0.1.1 yet.** It is 0.1.0 with one function of the game changed, the one that repairs the sky of Toytown. Nothing else in the game is different, and
+in the program around it only the number. This is what a script did with the changed game:
+
+- It repeated the two-hour session that is described below, button by button, once with the old and once with the changed game. All 4,780 steps in the log came
+  in the same order, three of them a millionth of a second later and one about a ten-thousandth of a second earlier. All saves at the end were the same, byte for byte,
+  and so were the pictures, 457 of them, one for every 15 seconds.
+- It repeated a session in which the sky broke. The sky was right in every picture.
+- It went through parts of 20 stages and the hub, once with the old and once with the changed game: 1,472 pictures, all the same.
+- It went from 0.1.0 to a trial build of 0.1.1 in the launcher. The new version was offered and started, and no save and no setting changed.
+
+**Everything else on this page was tried with 0.1.0 and earlier builds.** One person played the first download, 0.1.0, started from the launcher, for almost two
 hours in one go: a new game, up to the end of Airplane Squadron, without a stop. Before that they had played earlier builds for a good hour.
 A second player has written that they played the first download on a PC of their own, as Yumi, in Toytown among other places. We do not know
 yet what PC it is and how far they got, so the tables below count only what they told.
 
-The script used the last build before the first download, with a compiled game that has two corrections less. Its last run through the whole
+For the tables below, the script used the last build before the first download, with a compiled game that has two corrections less than 0.1.0. Its last run through the whole
 story, as Yumi, and the tries with memory cards and items used the joined program that became the first download, and a compiled game with both
 corrections.
 
@@ -134,13 +146,17 @@ If something on this page is wrong or something is missing, please tell us: that
 
 - **A slow graphics chip.** An earlier build gave it so much work that Windows reset its driver. Now the work for three pictures at most is on
   its way, and the picture gets coarser if the chip needs too long. That was tried with a fast card and without any, not on a slow chip.
-- **The sky of Toytown.** After the switch that makes it day it turns into blocks of color, but only from a few places: when you look up from the purple steps
-  in the first-person view. Two players have seen it, on two PCs. The cause is a mistake in the data of the original disc
-  ([Mistakes of the original game](original-mistakes.md)), so the console probably shows it too; we have not checked that on one yet. It is repaired in the source since 23 December,
-  tried by playing one of these sessions again, and the next download will have it.
 - **Small things in the picture.** Flat pictures can lie up to one point of the game's own resolution too far to the left or too high. The rain in
   one part of Bootown has hard edges. The picture behind some menus is less sharp than the rest.
-- Nothing else is known. In all runs of the script, and in the two hours that a person played the first download in one go, the program did not stop by itself, and no other picture that was looked at was wrong. That says little about what is marked "no" above.
+- Nothing else is known. In all runs of the script that drew a picture, and in the two hours that a person played the first download in one go, the program did not stop by itself.
+  Apart from the sky of Toytown (see below), no other picture that was looked at was wrong. That says little about what is marked "no" above.
+
+## What was wrong, and is repaired
+
+| | Repaired |
+|---|---|
+| The sky of Toytown turned into blocks of color after the switch that makes it day, but only from a few places: when you look up from the purple steps in the first-person view. Two players have seen it, on two PCs. The cause is a [mistake in the data of the original disc](original-mistakes.md), so the console probably shows it too; we have not checked that on one yet | in 0.1.1 |
+| The game stopped at the fortune teller, and when an extra life was picked up | before 0.1.0 |
 
 ## How much of the game has run
 

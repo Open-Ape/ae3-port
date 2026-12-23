@@ -13,7 +13,7 @@ Before that: raise the number in [version.txt](../version.txt), commit, and set 
 
 | File | What it is |
 |---|---|
-| `ae3-port-<version>-windows-x64.zip` | The program, the compiled game, the settings with their explanations, texts and licenses, `manifest.json` |
+| `ae3-port-<version>-windows-x64.zip` | The program, the compiled game, the settings with their explanations, texts and licenses, `recomplauncher.json`, `manifest.json` |
 | `ae3-port-<version>-windows-x64.json` | The same list as `manifest.json`, with size and check sum of the archive |
 | `compared-with-the-disc.txt` | What the files have in common with the disc, and why. For us |
 
@@ -22,6 +22,7 @@ It makes nothing if
 - the source has changes that are in no commit;
 - the program needs anything but parts of Windows 10, version 1909. Microsoft's C++ library is linked into it;
 - a file names a folder, the user or the computer where it was made;
+- `recomplauncher.json` names a program or a setting that this version does not have, or another usual value of a setting;
 - **a file has 32 bytes in a row that are on the disc as well**, and [`tools/known_runs.py`](../tools/known_runs.py) does not explain
   them. The disc is looked through as it is, and once more with every packed file of the game's archive unpacked. What is explained
   so far: check sum tables, texts of the C and C++ libraries, the copyright notices of Lua and zlib, the echo settings of the sound chip,
@@ -45,6 +46,13 @@ makes the archive with `--not-compared`, and opens the release as a draft with t
 3. publishes the draft.
 
 What GitHub has built carries its signature: `gh attestation verify <archive> --repo Open-Ape/ae3-port`. Never replace a file of a release by hand after that.
+
+## For another launcher
+
+[`recomplauncher.json`](../recomplauncher.json) lies at the top of the archive. [RecompLauncher](https://recomplauncher.com/developers) reads there what it has to ask
+the player for, how it starts the port, where the saves lie, and which settings it can show. When an option of the command line, a setting or the place of the
+saves changes, change that file too, and before each release compare its `system.notes` with [TESTED.md](TESTED.md). Nobody has tried it with that launcher yet. Its guide says that
+players get the newest full release, and a pre-release only as a beta, which its makers open when a project asks for it. Here every version that begins with 0 is a pre-release.
 
 ## The log of a player
 

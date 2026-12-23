@@ -1,0 +1,80 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "repo": "Open-Ape/ae3-port",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Your own disc image (.iso) of Ape Escape 3, American version (SCUS-97501)",
+      "help": "The European and the Japanese version do not run yet.",
+      "formats": [{ "type": "file", "extensions": ["iso"] }],
+      "check": { "iso9660": "SCUS_975.01", "ids": ["SCUS-97501"] },
+      "dumps": [{ "name": "USA", "size": 2174091264, "crc32": "171127e2" }]
+    }
+  ],
+  "start": {
+    "program": ["ae3-port.exe"],
+    "args": ["--settings", "{data}/ae3-port.ini", "--disc", "{input:game}"]
+  },
+  "saves": ["{data}/cards"],
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{data}/ae3-port.ini" }]
+    }
+  ],
+  "settings": [
+    {
+      "id": "full_screen",
+      "label": "Full screen",
+      "help": "How the game starts. Alt+Enter changes it while you play.",
+      "choices": [
+        { "label": "Off", "set": { "picture/full_screen": "no" } },
+        { "label": "On", "set": { "picture/full_screen": "yes" } }
+      ],
+      "defaults": { "picture/full_screen": "no" }
+    },
+    {
+      "id": "scale",
+      "label": "Picture detail",
+      "help": "Automatic follows the size of the window and what the graphics card can draw in time. A fixed high value can be too slow.",
+      "choices": [
+        { "label": "Automatic", "set": { "picture/scale": "auto" } },
+        { "label": "1x, as on the console", "set": { "picture/scale": "1" } },
+        { "label": "2x", "set": { "picture/scale": "2" } },
+        { "label": "3x", "set": { "picture/scale": "3" } },
+        { "label": "4x", "set": { "picture/scale": "4" } },
+        { "label": "6x", "set": { "picture/scale": "6" } },
+        { "label": "8x", "set": { "picture/scale": "8" } }
+      ],
+      "defaults": { "picture/scale": "auto" }
+    },
+    {
+      "id": "volume",
+      "label": "Volume",
+      "slider": { "key": "sound/volume", "min": 0, "max": 100, "step": 5, "format": "%g" },
+      "defaults": { "sound/volume": "80" }
+    }
+  ],
+  "folders": {
+    "saves": [{ "path": "{data}/cards" }],
+    "logs": [{ "path": "{data}/logs" }]
+  },
+  "actions": [
+    { "id": "saves", "label": "Open Saves Folder", "open": "saves" },
+    { "id": "logs", "label": "Open Logs Folder", "help": "One folder for each start. The newest one belongs to a report.", "open": "logs" }
+  ],
+  "exit_codes": {
+    "1": "ae3-port could not start or go on. It has said why in a window of its own."
+  },
+  "system": {
+    "windows": { "version": "10.0.18363", "graphics": { "d3d11": "11_0" } },
+    "minimum": {
+      "os": "Windows 11, or Windows 10 from version 1909 on, 64-bit",
+      "gpu": "A graphics card with Direct3D 11"
+    },
+    "notes": "An early test version. It has been played on Windows 11. Not tried yet: Windows 10, AMD graphics cards, and weak graphics cards with the present version. TESTED.txt in the game's folder says what has been tried in the game, what has not, and what is known not to work. The program has no signature: where Smart App Control is on, Windows 11 does not run it."
+  }
+}

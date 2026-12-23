@@ -212,6 +212,27 @@ def licences(decomp):
     return '\n'.join(parts)
 
 
+def look_at_recomplauncher(content, settings):
+    """recomplauncher.json tells another launcher how to start the port and which settings it has. That has to be true for this version."""
+    usual, part = {}, ''
+    for line in settings.splitlines():
+        if match := re.match(r'\[(\w+)\]', line):
+            part = match[1]
+        elif match := re.match(r'(\w+) =([^;]*)', line):
+            usual[f'{part}/{match[1]}'] = match[2].strip()
+    wrong, names = [] if content.get('start', {}).get('program') == [f'{NAME}.exe'] else ['it starts another program'], set()
+    for config in content.get('config', []):
+        names.update({config.get('game_path')} - {None}, *(config.get(kind, {}) for kind in ('new', 'ensure', 'always')))
+    for entry in content.get('settings', []):
+        defaults, slider = entry.get('defaults', {}), entry.get('slider', {})
+        names.update(defaults, entry.get('when', {}), {slider['key']} if 'key' in slider else (), *(choice.get('set', {}) for choice in entry.get('choices', [])),
+                     (action['key'] for action in entry.get('bindings', {}).get('actions', [])))
+        wrong += [f'{name} is usually {usual[name]}, not {value}' for name, value in defaults.items() if usual.get(name, value) != value]
+    wrong += [f'there is no setting {name}' for name in sorted(names - set(usual))]
+    if wrong:
+        raise Refused('recomplauncher.json does not fit the program: ' + ', '.join(wrong))
+
+
 # ---- The release
 
 def private_words(more):
@@ -285,6 +306,8 @@ def make(options):
         subprocess.run([f'{folder}/{NAME}.exe', '--write-settings', f'{folder}/settings'], check=True)
         settings = Path(folder, 'settings').read_text(encoding='utf-8')
     say(about)
+    for_recomplauncher = (ROOT / 'recomplauncher.json').read_text(encoding='utf-8')
+    look_at_recomplauncher(json.loads(for_recomplauncher), settings)
 
     def text(content):
         for name, value in {'VERSION': version, 'DATE': options.date.strftime('%d %B %Y').lstrip('0'), 'SOURCE': source}.items():
@@ -301,6 +324,7 @@ def make(options):
         'TESTED.txt': text(tested()),
         'image/game.elf': (options.image / 'game.elf').read_bytes(),
         'image/game.json': (options.image / 'game.json').read_bytes(),
+        'recomplauncher.json': text(for_recomplauncher),
     }
     sums = [{'path': name, 'size': len(data), 'sha256': sha256(data)} for name, data in sorted(files.items())]
     about_release = {'format': 1, 'name': NAME, 'version': version, 'date': str(options.date), 'source': source, 'program': f'{NAME}.exe', 'discs': [PROGRAM_ON_DISC]}

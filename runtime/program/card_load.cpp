@@ -1,0 +1,189 @@
+#include "card_load.h"
+
+#include "d3d11.h" // renderer/d3d11
+
+#include <d3d11_1.h>
+#include <windows.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <array>
+#include <utility>
+#include <vector>
+
+namespace ae3 {
+
+using Microsoft::WRL::ComPtr;
+
+struct CardLoad::Parts {
+    struct Field {
+        ComPtr<ID3D11Query> whole; // says whether the clock was steady, and is there when everything before it is done
+        std::vector<ComPtr<ID3D11Query>> times; // begin and end of each piece
+        std::size_t used = 0;
+        bool asked = false;
+    };
+    std::array<Field, most_on_their_way + 1> fields;
+    std::size_t now = 0;
+    bool open = false; // the question about the present field is asked
+    ComPtr<ID3D11DeviceContext> context;
+    HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+
+    ~Parts()
+    {
+        if (timer)
+            CloseHandle(timer);
+    }
+    void rest() // half a millisecond
+    {
+        LARGE_INTEGER time;
+        time.QuadPart = -5000;
+        if (timer && SetWaitableTimer(timer, &time, 0, nullptr, nullptr, FALSE))
+            WaitForSingleObject(timer, 20);
+        else
+            Sleep(1);
+    }
+    void begin(ID3D11Device *device)
+    {
+        if (open)
+            return;
+        if (!context)
+            device->GetImmediateContext(&context);
+        Field &f = fields[now];
+        const D3D11_QUERY_DESC form{D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
+        if (!f.whole && FAILED(device->CreateQuery(&form, &f.whole)))
+            return;
+        f.used = 0;
+        context->Begin(f.whole.Get());
+        open = true;
+    }
+    void mark(ID3D11Device *device)
+    {
+        Field &f = fields[now];
+        if (f.used == f.times.size()) {
+            const D3D11_QUERY_DESC form{D3D11_QUERY_TIMESTAMP, 0};
+            ComPtr<ID3D11Query> time;
+            if (FAILED(device->CreateQuery(&form, &time)))
+                return;
+            f.times.push_back(std::move(time));
+        }
+        context->End(f.times[f.used++].Get());
+    }
+    // Until the card has answered
+    template <class T> void answer(ID3D11Device *device, ID3D11Query *query, T &to)
+    {
+        HRESULT result;
+        while ((result = context->GetData(query, &to, sizeof to, 0)) == S_FALSE) {
+            if (device->GetDeviceRemovedReason() != S_OK)
+                break;
+            rest();
+        }
+        if (result != S_OK)
+            throw renderer::DeviceLost("it does not finish its work");
+    }
+};
+
+CardLoad::CardLoad() : parts_(std::make_unique<Parts>()) {}
+CardLoad::~CardLoad() = default;
+
+void CardLoad::work_begins(ID3D11Device *device)
+{
+    parts_->begin(device);
+    if (parts_->open)
+        parts_->mark(device);
+}
+
+void CardLoad::work_ends()
+{
+    Parts &p = *parts_;
+    if (!p.open || !(p.fields[p.now].used & 1)) // a new device in the middle of it
+        return;
+    ComPtr<ID3D11Device> device;
+    p.context->GetDevice(&device);
+    p.mark(device.Get());
+}
+
+double CardLoad::field_ends(ID3D11Device *device)
+{
+    Parts &p = *parts_;
+    if (device->GetDeviceRemovedReason() != S_OK) // the lists do nothing then, and nobody else would notice before the next picture
+        throw renderer::DeviceLost("it is not there any more");
+    p.begin(device);
+    if (!p.open)
+        return -1;
+    work_ends(); // this is said in the middle of a piece
+    p.context->End(p.fields[p.now].whole.Get());
+    p.context->Flush();
+    p.fields[p.now].asked = true;
+    p.open = false;
+    p.now = (p.now + 1) % p.fields.size();
+    Parts::Field &oldest = p.fields[p.now];
+    if (!std::exchange(oldest.asked, false))
+        return -1;
+    D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clock{};
+    p.answer(device, oldest.whole.Get(), clock);
+    UINT64 sum = 0;
+    for (std::size_t i = 0; i + 1 < oldest.used; i += 2) {
+        UINT64 begin = 0, end = 0;
+        p.answer(device, oldest.times[i].Get(), begin);
+        p.answer(device, oldest.times[i + 1].Get(), end);
+        sum += end > begin ? end - begin : 0;
+    }
+    return clock.Disjoint || !clock.Frequency ? -1 : static_cast<double>(sum) / static_cast<double>(clock.Frequency);
+}
+
+void CardLoad::forget()
+{
+    parts_->fields = {};
+    parts_->open = false;
+    parts_->context.Reset();
+}
+
+void Fineness::new_card(bool is_weak)
+{
+    *this = {};
+    if (is_weak)
+        most_ = 1;
+}
+
+void Fineness::field(double seconds, unsigned scale, unsigned wanted)
+{
+    constexpr double too_long = 0.012, good = 0.009; // seconds
+    constexpr unsigned second = 60, patience = 3, proof = 2;
+    constexpr int after_a_change = 30; // fields in which the pictures of the game go to the card once more
+    if (scale != std::exchange(scale_, scale)) {
+        begin_second();
+        slow_ = quick_ = 0;
+        skip_ = after_a_change;
+    }
+    if (seconds < 0 || (skip_ > 0 && skip_-- > 0))
+        return;
+    sum_ += seconds;
+    if (++fields_ < second)
+        return;
+    const double mean = sum_ / fields_;
+    begin_second();
+    // What the card has to do grows with the number of points at most. So this is too much for a finer picture, and too little for a coarser one.
+    const auto with = [&](unsigned other) { return mean * other * other / (static_cast<double>(scale) * scale); };
+    if (mean > too_long) {
+        quick_ = 0;
+        if (scale > 1 && (++slow_ >= patience || mean > 2 * too_long)) { // a card that saves energy needs a moment to wake up
+            slow_ = 0;
+            ceiling_ = scale - 1;
+            while (ceiling_ > 1 && with(ceiling_) > good)
+                ceiling_--;
+            most_ = ceiling_;
+        }
+        return;
+    }
+    slow_ = 0;
+    if (scale == most_ && scale < std::min(wanted, ceiling_) && with(scale + 1) < good) {
+        if (++quick_ >= proof) {
+            quick_ = 0;
+            most_ = scale + 1;
+        }
+    } else {
+        quick_ = 0;
+    }
+}
+
+} // namespace ae3

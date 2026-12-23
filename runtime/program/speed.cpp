@@ -1,0 +1,135 @@
+#include "speed.h"
+
+#include "graphics.h"
+#include "hardware.h"
+#include "log.h"
+
+#include <windows.h>
+#include <intrin.h>
+
+#include <algorithm>
+#include <cstdio>
+
+namespace ae3 {
+
+Speed speed;
+
+namespace {
+
+constexpr double field_time = 1001.0 / 60.0; // milliseconds
+constexpr std::uint64_t part_in_log = 1800, part_in_test = 300; // fields
+
+std::int64_t now()
+{
+    LARGE_INTEGER count;
+    QueryPerformanceCounter(&count);
+    return count.QuadPart;
+}
+
+double milliseconds(std::int64_t ticks)
+{
+    static const double each = [] {
+        LARGE_INTEGER second;
+        QueryPerformanceFrequency(&second);
+        return 1000.0 / static_cast<double>(second.QuadPart);
+    }();
+    return static_cast<double>(ticks) * each;
+}
+
+std::uint64_t cycles_of_thread()
+{
+    ULONG64 cycles = 0;
+    QueryThreadCycleTime(GetCurrentThread(), &cycles);
+    return cycles;
+}
+
+double cycles_in_a_millisecond() // the processor's counter against the clock of Windows
+{
+    static const std::int64_t began = now();
+    static const std::uint64_t first = __rdtsc();
+    const double time = milliseconds(now() - began);
+    return time > 1 ? static_cast<double>(__rdtsc() - first) / time : 1e9;
+}
+
+} // namespace
+
+void Speed::field_ends()
+{
+    ended_ = now();
+    cycles_at_end_ = cycles_of_thread();
+    show_ = 0;
+}
+
+void Speed::other_threads(std::int64_t lists, std::int64_t drawing, std::uint64_t read_backs)
+{
+    beside_now_ = lists;
+    drawing_now_ = drawing;
+    read_backs_now_ = read_backs;
+}
+
+void Speed::shown() { show_ = milliseconds(now() - ended_); }
+
+void Speed::field_starts()
+{
+    const std::int64_t last = began_;
+    began_ = now();
+    const std::uint64_t accesses = hardware.accesses();
+    const std::int64_t lists = graphics.time();
+    if (last) {
+        const double work = milliseconds(ended_ - last), whole = work + show_;
+        recent_ = recent_ == 0 ? whole : recent_ + (whole - recent_) / 40;
+        for (Part *p : {&part_, &all_}) {
+            p->fields++;
+            p->work += work;
+            p->show += show_;
+            p->longest = std::max(p->longest, whole);
+            p->late += whole > field_time;
+            p->accesses += accesses - accesses_;
+            p->lists += milliseconds(lists - lists_);
+            p->cycles += cycles_at_end_ - cycles_;
+            p->beside += milliseconds(beside_now_ - beside_);
+            p->drawing += milliseconds(drawing_now_ - drawing_);
+            p->read_backs += read_backs_now_ - read_backs_;
+        }
+        if (part_.fields == (into_log_ ? part_in_log : part_in_test))
+            next_part();
+    }
+    accesses_ = accesses;
+    lists_ = lists;
+    beside_ = beside_now_;
+    drawing_ = drawing_now_;
+    read_backs_ = read_backs_now_;
+    cycles_ = cycles_of_thread();
+    (void)cycles_in_a_millisecond(); // its clock starts with the first field
+}
+
+void Speed::tell_part(const char *what, const Part &p) const
+{
+    const auto fields = static_cast<double>(p.fields);
+    char text[600];
+    std::snprintf(text, sizeof text, "%s: %.2f ms for a field (%.2f of the processor), of it %.2f for handing over the drawing lists; %.2f beside it on the thread that runs them and %.2f on the one that draws (%.2f read backs from the card); %.2f waiting for that; the longest %.1f; %.1f %% took longer than a field of the console; %.0f accesses to registers for a field",
+                  what, p.work / fields, static_cast<double>(p.cycles) / cycles_in_a_millisecond() / fields, p.lists / fields, p.beside / fields, p.drawing / fields, static_cast<double>(p.read_backs) / fields, p.show / fields, p.longest, 100 * static_cast<double>(p.late) / fields, static_cast<double>(p.accesses) / fields);
+    if (into_log_)
+        return tell("%s", text);
+    std::printf("%s\n", text);
+    std::fflush(stdout);
+}
+
+void Speed::next_part()
+{
+    char what[64];
+    std::snprintf(what, sizeof what, "Speed, fields %llu to %llu", static_cast<unsigned long long>(part_.first), static_cast<unsigned long long>(part_.first + part_.fields - 1));
+    tell_part(what, part_);
+    part_ = {};
+    part_.first = hardware.fields();
+}
+
+void Speed::tell_all()
+{
+    if (part_.fields)
+        next_part();
+    if (all_.fields)
+        tell_part("Speed of the whole run", all_);
+}
+
+} // namespace ae3

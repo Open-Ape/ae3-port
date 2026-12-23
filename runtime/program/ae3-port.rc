@@ -1,0 +1,31 @@
+// What Windows shows of the program: its picture, its name and its version.
+#include <winver.h>
+
+1 ICON "open-ape.ico"
+
+1 VERSIONINFO
+FILEVERSION AE3_VERSION_NUMBERS
+PRODUCTVERSION AE3_VERSION_NUMBERS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0" // English, Unicode
+        BEGIN
+            VALUE "CompanyName", "Open-Ape"
+            VALUE "FileDescription", "ae3-port, an unofficial PC port of Ape Escape 3"
+            VALUE "FileVersion", AE3_VERSION
+            VALUE "InternalName", "ae3-port"
+            VALUE "LegalCopyright", "GNU General Public License v3.0, see LICENSE.txt"
+            VALUE "OriginalFilename", "ae3-port.exe"
+            VALUE "ProductName", "ae3-port"
+            VALUE "ProductVersion", AE3_VERSION
+            VALUE "Comments", "https://github.com/Open-Ape/ae3-port"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

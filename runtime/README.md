@@ -1,0 +1,241 @@
+# runtime
+
+The Windows program around the game image. [ARCHITECTURE.md](../docs/ARCHITECTURE.md), sections 3, 5 and 7, explains the design. It has
+two parts: the image and the way in and out of it, which the [test board](../testboard/README.md) uses alone; and the console around the game,
+with the program that starts it.
+
+    ae3-port [--settings <file>]
+
+Without anything else the program reads `ae3-port.ini` beside it (or in the folder above, where versions of the program can lie side by side, or the file that `--settings`
+names; it is written with explanations if it is not there), opens the window and starts the game: with controllers, keyboard and sound ([platform/](../platform/README.md)). If the file names no
+disc image, or one that is not there any more, the program asks for it and writes the answer into the file. What the file says can be said on the command line as well, and that comes first:
+
+| Option | Meaning |
+|---|---|
+| `--disc <file>` | The image of the player's disc |
+| `--image <folder>` | `game.elf` and `game.json`. Beside the program by default |
+| `--patches <folder>` | Corrected copies of functions that are wrong or missing in the image |
+| `--cards <folder>` | Folder for memory cards. `card1` is always in its slot, `card2` if its folder is there. Without the option, and when `--disc` and `--image` are given, there is none |
+| `--date "2026-12-22 19:30:00"` | What the console's clock shows at the start: Japanese time, from which the game counts to its time zone. By default so that the game shows the time of this PC |
+| `--card <text>` | Which graphics card draws: a part of its name. The fastest by default. `processor` is no card at all |
+| `--log <file>` | One line for each step of the game, with the console's time. At the end, why it stopped, with the functions on the stack of every thread |
+
+`--version` prints the version, the number of the build and the page with the source; `--help` these options; `--write-settings <file>` writes the usual settings with their explanations.
+
+**The disc image** is checked at every start: its size, and the program on it by its SHA-1, which takes a few hundredths of a second (`program/which_disc.h`). Another version of the game, a demo, another
+game, a packed file or half an image end the start with a sentence that says what the file is. A program that starts the port with `--disc` gets the exit code 1 then.
+
+| Exit code | |
+|---|---|
+| 0 | The player has closed the window, or did not want to choose a disc image |
+| 1 | The game could not be started |
+| 3 | The game has stopped, or has come to the end of a test |
+| 4, 5 | This program had a mistake; it stood still |
+
+Each start by a player makes a folder in `logs/` with the log, the pressed buttons (`buttons.txt`) and the memory cards as they were. With these three and the date in the log,
+a run is repeated to the cycle:
+
+    ae3-port --disc <file> --image <folder> --patches <folder> --cards <copy of cards> --date "<from the log>" --input buttons.txt --draw hidden --fields <n>
+
+**After a stop, or when the program was ended from outside** (no last line in the log), the next start asks whether to go on. It goes through the last start once more, without a picture and as
+fast as it can, and the player takes over five seconds before its end (`program/again.h`). This also works when the player has saved in between: the way back uses a copy of the memory cards as
+they were, `cards.txt` in the folder of a start holds for each save the field and a sum of the card's contents, and the player's own folder takes over from the copy, without the game noticing,
+if both hold the same then. If somebody has saved in another start since, the question is not asked. If the way back is closed before its end, the next start asks for the same start again.
+
+Alt+Enter fills the screen and goes back. F9 marks a moment: the picture on the screen goes into the folder of the start as `mark-<number>-field-<field>.png`, and the log gets a line
+with the time, so that somebody who plays can say "at the second mark" when something looks or sounds wrong.
+
+For looking for mistakes. With one of these nothing appears on the screen, unless `--draw window` asks for it, and nothing can be heard:
+
+| Option | Meaning |
+|---|---|
+| `--lose-card <field>` | At this field the graphics card is taken for lost, as when its driver starts anew |
+| `--draw window` / `hidden` / `slow` / `none` | The window; the same without one, as fast as the PC can; the renderer's exact and slow way; nothing |
+| `--input <file>`, `--record <file>` | Recorded buttons, and where to record them: lines with a field and the pad's bytes from then on, a second pad behind them. `chase.h` has a line that steers by itself, `world.h` those that write a text or `bytes` into the game's memory. `-` instead of the pad's bytes: this pad is not connected |
+| `--input -` | Another program steers, one field at a time, through standard input and output, and may read and write the game's memory (`program/steering.h`). [tools/story](../tools/story/README.md) goes through the whole game this way |
+| `--coverage <file>` | Which functions of the game were called, and the field of the first call. A function is watched until then only, so the run stays as fast as it was and the same to the cycle. [tools/coverage](../tools/coverage/coverage.py) joins such files and prints a table by area |
+| `--fields <n>`, `--seconds <n>` | Stops the game after so many fields, or so much time of this PC, with a report |
+| `--pictures <folder>`, `--every <fields>`, `--pictures-from <field>` | Writes what the television shows as PNG files. 300 fields between them by default |
+| `--sound <file>`, `--memory <file>` | The sound as a WAV file; main memory at the end |
+| `--oddities stop` / `"go on"` | Whether the game ends where it does something that is not known here (see below). A test stops, a player's game goes on |
+| `--watch <addresses>`, `--watch all` | Writes every call of these functions into the log; or, when the game stops, the last 60 calls of all functions: this shows who has destroyed a stack |
+| `--profile <file>`, `--profile-from <field>` | Where the time goes, for the game's thread and (`drawing-<file>`) the one that draws |
+
+**If the game stops**, the player gets a window with one sentence, what to send, and the path of the log. The log then ends with the last 200 calls of the kernel and of the second processor's
+services, the registers, and the way through the functions of each thread by their names in the decompilation. The window also comes when a field takes longer than 10 seconds, when the game ends
+itself (`exit`, `abort`: it never does while all is well), when this program itself has a mistake, when the disc image is missing or not complete, when Windows does not give the memory for the game,
+and when an option or the settings file cannot be understood. When the player has closed the window, a field may take 3 seconds.
+
+**The game waits without a limit**, as the console does, for a drive with the disc image or the memory cards that has to start or is away, and for a graphics card whose driver is being replaced. After two
+seconds the window says what it waits for. This time does not count as standing still, and neither does time in which the PC sleeps or the whole program is frozen.
+
+**The game goes on** after everything that is no reason to end it: a register that is not modelled here, a value that nobody has seen yet, a drawing list with a mistake, a sound that is not possible, a null
+pointer. `common/oddities.h` is the one place for that. A player's game does what the console does, or the least that is possible where that is not known (each place says which), and the log gets
+one line for each place (`Goes on after this: ...`) and a count at the end. A test ends there with the same sentence. `--oddities "go on"` or `stop` chooses the other way.
+
+The image and the way in and out:
+
+| File | What |
+|---|---|
+| `memory.h` | The fixed ranges. `claim_address_space()` takes them, first thing in `main()` |
+| `image.h` | Reads `game.elf`, `game.json` and the player's program file, writes the jumps, closes the pages |
+| `call.h`, `call.S` | `call_game()` leads into the game, an entry point leads out of it. Everything that crosses goes through `call.S`, also the change from one thread of the game to another |
+| `faults.h` | Faults with a report, the three kinds of wrong accesses that go on in a player's game, and ending a call into the game from outside |
+| `instruction.h` | Carries out one instruction with a value that somebody else supplies |
+| `loops.h` | Finds loops that wait for an interrupt, and breaks into them |
+| `json.h` | A small JSON reader for `game.json` and the recordings |
+
+The console:
+
+| File | What |
+|---|---|
+| `clock.h` | The console's time, and the picture's 59.94 fields a second |
+| `kernel.h`, `kernel_calls.cpp` | Threads, semaphores, interrupt handlers; the table of kernel calls by PS2 address |
+| `hardware.h` | The registers of timers, interrupt and DMA controller, VIF, GIF, picture chip and GS |
+| `timers.h`, `dma.h` | The four timers; the ten channels |
+| `graphics.h` | Where drawing lists go: copied, and on a thread of their own into the [renderer](../renderer/README.md#a-thread-of-its-own) |
+| `sif.h`, `second_processor.h` | The connection to the second processor, and the contract for [services/](../services/README.md) |
+| `log.h` | The log |
+| `program/` | `ae3-port.exe`: start-up (`main.cpp`), settings and command line (`options.h`), disc image, date, pads and their recording (`world.h`), window and pace (`screen.h`), the thread that hands draws to the graphics card (`drawing_thread.h`), how far that card is behind and how fine a picture it can draw in time (`card_load.h`), the version (`version.h`), the first start and the check of the disc image (`first_start.h`, `which_disc.h`), message window and watchdog (`player.h`), what it waits for (`waiting.h`), speed table and profile, pictures, sound file, patches |
+| `tests/` | Two tiny games (`game.c`, `console_game.c`), built as the real image is, and tests with them |
+
+## How the game meets the console
+
+There are three doors, and Sony's libraries above them run as they are, with the game's own code.
+
+1. **Kernel calls.** The library has one small function for each. At its PS2 address stands a way out to `kernel_calls.cpp`. A call that is
+   not there yet stops the game with its name, because nobody knows what the game would do with a made-up answer; the game never makes one of them. A few functions are answered as a whole, because they use registers that only the
+   PS2's processor has: caches, the reset of the vector units, a write to timer 2.
+2. **Hardware registers.** They are not memory here, so an access raises an exception. The handler saves all registers and lets the
+   function behind `on_hardware()` run like a call out of the game; `instruction.h` carries out a copy of the instruction with
+   the value of the register. An exception costs 1.4 millionths of a second, a kernel call 0.04. So an instruction that has used a register 16 times is replaced
+   by a call that leads to the same function (`replace()`); then an access costs about a tenth of it. It only works for instructions that have the address as a number,
+   which are all frequent ones.
+3. **The second processor.** The library sends packets with `sceSifSetDma`. `sif.cpp` reads them, does what Sony's library does on the other side,
+   and sends packets back, with an interrupt.
+
+**Threads.** One thread of Windows runs all threads of the game, each on a stack of its own in 0x05000000. A thread runs until it waits, until
+it makes a more important one ready, or until an interrupt does. Of equally important ones, the first in the queue runs; one that is
+interrupted stays at the front, one that becomes ready goes to the end. A signal wakes the thread that has waited longest. What a
+thread keeps for itself: the processor's registers, HI, LO, SA, the FPU's accumulator, Status. The registers of the vector unit are the same for
+all, as on the console.
+
+**Interrupts** come at kernel calls, at accesses to registers, and while all threads wait. Their handlers run on a stack of their own. None comes
+between the two halves of 16 bytes for a FIFO: the compiler needs two instructions for them, the PS2 had one.
+
+**Time** is counted in cycles of the console's processor (294,912,000 a second), never read from Windows. A kernel call takes 600 cycles, an
+access to a register 64; the game's own calculations take none. While all threads wait, the time goes to the next event at once. When a
+register is read again and again with the same result, each time takes twice as long as the one before, so that a wait for a whole picture
+costs 16 accesses. So the game runs as fast as the PC can, and the same input gives the same run, to the cycle.
+
+**Loops that wait for a variable** never leave the game, so a second thread looks every 2 ms whether anything has. If not, the game is
+followed instruction by instruction, at first only for some hundred of them. If all registers and the stack come back to the same values without another write to memory in
+between, the loop can never end by itself: then it is interrupted, always at the same instruction of it, and the time goes to the next event. A long
+calculation is left alone. So it does not matter when the second thread looks. The way to the main menu has 2 such loops, which are interrupted
+6 times; the log lists them.
+
+**Nothing stands still without a word.** The game ends with a report if all threads wait for ten seconds (of the console) and nothing wakes one, if a
+variable that a thread waits for does not change for so long, if the first thread, which draws the pictures, waits a minute for a signal, if an interrupt handler waits, and if a
+handler calls a function of the kernel that changes threads. A register that does not change for ten seconds ends a test; Sony's library counts its rounds in such a wait and gives up at
+some point, so a player's game may read on until then, and only ends if it still reads afterwards.
+
+## How a program uses it
+
+```cpp
+ae3::claim_address_space();                        // before anything else can take the addresses
+ae3::GameMap map = ae3::read_map(folder / "game.json");
+ae3::load_image(folder / "game.elf", map);
+ae3::load_program(program);                        // the player's SCUS_975.01: only its data is used
+ae3::clear_code(map);
+ae3::write_jumps(map);                             // or write_watch() where calls are to be seen
+ae3::close_jumps(map);
+ae3::add_entry(missing_piece);                     // the first entry point: the image jumps there with the name of what is missing
+ae3::watch_faults(map);
+
+ae3::GameStack &stack = ae3::make_stack(0x20000);
+ae3::Registers registers;                          // rdi, rsi ... and xmm0 to xmm7, as the Linux convention wants them
+registers.integers[0] = 42;
+ae3::call_game(map.find(0x00100000)->at, registers, stack); // the result is in registers.rax or xmm0
+```
+
+## Good to know
+
+- **Addresses.** If Windows has put something into one of the ranges, the program starts itself once more: the new process is
+  stopped before its first instruction, the ranges are reserved in it, then it runs. `start_reserved()` does the same for other processes.
+- **Memory.** The three views of main memory are one piece of memory. The pages with the jumps can be executed and read, through
+  no view written. Everything else can never be executed.
+- **Stacks.** Windows checks the limits of the current stack. `call.S` sets them at every crossing. Functions behind an entry point
+  run on the stack of the Windows side, so they may call anything; they may also call the game again. That stack has 8 MB (a link option of
+  the library). An exception that leaves such a function ends the call into the game with a report.
+- **Threads.** `continue_with()` lets another call out of the game go on instead of the present one, and `prepare_call()` makes the first one for
+  a new thread. A function that returns comes to the entry point `back + return_door`, where the stack is 8 bytes further than after a call.
+- **Registers.** At the start of a call into the game and after a call out of it, registers without a meaning hold `leftover` (0). Nothing
+  of the Windows side stays in them, so a mistake in game code behaves the same every time.
+- **Float mode.** The game truncates and has no denormals (`MXCSR` 0xFFC0). Windows code keeps its own mode.
+- **Null pointers.** An access below 0x10000 raises an exception. A test ends with it. In a player's game the instruction is then carried out once on 64 KB of zeros, which
+  costs some microseconds each. The console has no memory there for a program, as far as is known, so it would stop: a line about a null pointer in the log is a sign that the port has left the
+  way of the original somewhere before. The rest of what lies below the program (up to 0x100000) is handled in the same way; from 0x80000 on the console has memory there.
+- **16 bytes at an address that is no multiple of 16.** The console ignores the lowest four bits of the address. A PC raises an exception, and in a player's game the instruction is
+  then carried out at the address below. The image can be built so that this never happens (`quadwords` in `tools/gamebuild/passes.py`).
+- **Reports.** The functions on the stack are found by their return addresses, because the image has no information for unwinding. A
+  line can be left over from an earlier call. A function that ends with a jump to another one leaves no trace at all: then the report names
+  the function that was called last.
+- **Endless loops.** `interrupt_game()` ends a call into the game from another thread.
+- **Full stacks** are noticed at the page below the stack. A function with a frame of more than 4 KB can jump over that page,
+  unless the image is built with `-fstack-clash-protection`.
+- The program must not be marked for hardware shadow stacks (`/CETCOMPAT`): a change of the stack is not possible with them.
+
+## The graphics card
+
+**It never gets far behind.** The program waits when the card has not finished the work of the last three fields, in the window, minimized and in a test without a window. Without this limit the work for a slow card piled up,
+until Windows started its driver anew. A card that is lost is noticed at the end of the same field; then another device draws, and the next fields of the game fill it.
+
+**How fine the picture is** follows from the window (`scale = auto`), as long as the card draws it in time. The card's own clock says how long it draws for each field, without the last step from the finished picture to the window,
+because there it may have to wait for the screen. With more than 12 ms for three seconds the picture gets coarser,
+and it never becomes as fine again in this start. A card without a memory of its own begins with the resolution of the game and gets a finer picture when it has shown that it can do that within 9 ms.
+The log has the mean at its end. A number behind `scale =` is not changed.
+
+## Trying the window
+
+`tests/hidden_desktop.cpp` starts the program on a desktop of its own that no screen shows, prints every window it opens and the text of messages, and can change its size, fill the
+screen, minimize and close it:
+
+    hidden_desktop 60 resize fullscreen fullscreen minimize restore -- ae3-port.exe --settings test.ini
+
+With `mute = yes` in that file, nobody notices it. A program that locks the bytes of the disc image for a while (`LockFileEx`) plays a drive that is away.
+
+## Build and test
+
+Needs clang 22 or newer with `ld.lld` (LLVM for Windows; Microsoft's standard library asks for this version), the Windows SDK, CMake and Ninja (both part of Visual Studio). In a
+"Developer PowerShell for VS", with LLVM in the path ([BUILDING.md](../docs/BUILDING.md)), in the folder of the repository:
+
+```powershell
+cmake -S runtime -B build/runtime -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+cmake --build build/runtime
+ctest --test-dir build/runtime --output-on-failure
+```
+
+The program is built with `services/`, `platform/`, `renderer/` and the picture chip that decodes the movies (`-DAE3_IPU=<its folder>`, `ipu/` by default).
+
+The tests need no file of the game. Sixteen are those of [ps2autotests](https://github.com/unknownbrackets/ps2autotests) (`tests/ps2autotests/`): threads,
+interrupt handlers, transfers with the scratchpad, tags with an interrupt, messages of the GS. They have to print exactly what a real PlayStation 2 has
+printed. There are no recorded results for semaphores, priorities, rotation and alarms; the tests `order` and `no_signal` follow the documentation.
+
+## Not certain, and not there yet
+
+What a call returns that nothing has shown yet is the way it is described in the PS2SDK, and marked here:
+
+- `RemoveIntcHandler` and `RemoveDmacHandler` return how many handlers are left. The kernel does not hold a semaphore at its largest number.
+- A thread that changes its own priority goes to the end of the queue. So does one that is changed by another.
+- `WaitSema` returns -1 when the semaphore is deleted or the wait is released.
+- How long a list, a transfer or an answer of the second processor takes is a plain model, not measured: 4 cycles for 16 bytes, a tenth of a
+  millisecond for an answer, a quarter of a second for a restart. Everything in a list has happened when it starts, only its interrupts and its end
+  come later. So `GIF_STAT` and `VIF1_STAT` never show that something is under way, and of two messages of one list for the same register (SIGNAL, LABEL,
+  FINISH) the processor sees the last.
+- Where in a list a command stands that asks for an interrupt is not known here: they come at equal distances. VIF1 waits at such a command, but goes on
+  behind MARK, as recorded on a console.
+- The chip's version in `GS_CSR` is that of one model of the console. The library only stores it.
+- The settings of the console are fixed: English, 4:3, month first in a date, twelve hours, no time zone (`kernel_calls.cpp`).
+- Stopped with their name: alarms of the kernel. Also in a test only, and without an effect in a player's game: channels that wait for each other, a channel that is changed while it
+  runs, transfers that never end on the console, holding VIF1 or the transfers to the GS back, picture modes other than NTSC, programs of the first vector unit from a list.
+- A picture that is read back from the graphics card is not the same bit by bit on every card. The game only shows such pictures.

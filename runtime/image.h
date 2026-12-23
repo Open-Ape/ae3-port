@@ -1,0 +1,74 @@
+#pragma once
+// The game image: game.elf, its map game.json, the data of the player's program file, and the jumps that join them
+// (docs/ARCHITECTURE.md, sections 4 and 5).
+//
+// Order: read_map, load_image, load_program, clear_code, write_jumps, close_jumps. Problems are std::runtime_error with a sentence.
+#include "memory.h"
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace ae3 {
+
+struct Function {
+    Address address = 0;       // on the PS2
+    Address at = 0;            // in the image
+    std::uint32_t size = 0;    // in the image
+    std::string name, source;
+    std::string type;          // in LLVM's notation; empty if the function itself is missing
+    std::vector<std::string> in; // PS2 registers of the arguments ("a0", "a1:128", "f12", "stack+0"), and of the result.
+    std::string out;             // docs/calling-convention.md; has_places says whether the image is built that way
+    bool has_places = false;
+    std::vector<std::string> missing; // pieces it would need
+};
+
+class GameMap {
+public:
+    std::string arithmetic;    // "exact" or "fast"
+    std::string link;          // "board": calls go to the PS2 addresses; "game": straight to the functions
+    std::vector<Function> functions; // by PS2 address
+
+    const Function *find(Address address) const;     // the function that starts at this PS2 address
+    const Function *containing(Address image) const; // the function whose code holds this address of the image
+    std::string describe(Address image) const;       // for people: name, PS2 address, source, distance from the start
+    std::string describe_start(Address address) const; // for people: the function with this PS2 address, in short
+
+    struct Symbol {
+        Address start, size;
+        std::string name;
+    };
+    std::vector<Symbol> symbols; // everything with a name in game.elf, by address; filled by load_image
+
+    void sort(); // after the functions have changed
+
+private:
+    std::vector<std::uint32_t> by_image_; // indexes of functions, by image address
+};
+
+GameMap read_map(const std::filesystem::path &game_json);
+
+// Places the segments of game.elf, each with the access it asks for, and reads its symbols into the map. Refuses a file that
+// is not such an image, or that does not belong to the map.
+void load_image(const std::filesystem::path &game_elf, GameMap &map);
+
+// Copies the player's program file to its PS2 addresses, uninitialised data included. The second form gets the content of the file.
+void load_program(const std::filesystem::path &program);
+void load_program(std::string name, std::string bytes);
+
+// The pages with the original's code: from the start of memory to the page with the last function.
+Range jump_pages(const GameMap &map);
+
+// The original code is not needed. This fills its place with instructions that stop, so that a call to an address where no
+// function starts is noticed.
+void clear_code(const GameMap &map);
+
+// Writes a jump at the PS2 address of every function to the compiled function.
+void write_jumps(const GameMap &map);
+
+// From now on the pages with the jumps can be executed, and cannot be written any more, through no view of the memory.
+void close_jumps(const GameMap &map);
+
+std::string read_file(const std::filesystem::path &file);
+
+} // namespace ae3

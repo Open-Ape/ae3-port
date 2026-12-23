@@ -23,6 +23,7 @@ one of them has a bug.
 |---|---|---|
 | `tools/gamebuild/` | Turns one commit of the decompilation into the game image `game.elf` and its map `game.json` | Python, clang, lld |
 | `game/ee/` | PS2 instructions: VU0, 128-bit integer, FPU; exact and fast | C++ |
+| `game/vu/` | The programs of the two vector units: what turns the game's models into triangles | C++ |
 | `game/shim/` | What the old compiler had built in, for the PC compiler | C headers |
 | `game/fixes/` | Corrections that only the port needs, and PC versions of the functions that were assembly in the original | C++, patches |
 | `runtime/` | The Windows program around the image: address space, loader, jumps, threads, services | C++20 (clang) |

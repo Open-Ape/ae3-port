@@ -12,6 +12,8 @@
 - `game/ee/` is tested against results that [ps2autotests](https://github.com/unknownbrackets/ps2autotests) (ISC) recorded on
   real consoles. They are not included. What to look out for was learned from the instructions of
   [reape3](https://github.com/Open-Ape/reape3) and the mistakes that were found in them.
+- `game/vu/` is tested against the vector unit interpreter of [reape3](https://github.com/Open-Ape/reape3), which is built on
+  [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j (GPL-3.0). The interpreter is not included.
 
 Every part that comes from another project is listed here when it is added, with its author, its license and how it was
 changed.

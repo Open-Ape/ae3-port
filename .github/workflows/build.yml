@@ -25,3 +25,13 @@ jobs:
           ref: 97469ffbed8631277b94e28d01dabd702aa97ef3
           path: build/ps2autotests
       - run: bash game/ee/tests/run_tests.sh build/ps2autotests/tests
+
+  # The comparison with recorded runs needs data from the game, so only the build is checked here.
+  vu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          for compiler in g++ clang++; do for form in -DVU_AS_RECORDED -DEE_EXACT ""; do for file in game/vu/*.cpp; do
+            $compiler -std=c++17 -O2 -msse4.1 -frounding-math -ffp-contract=off -Wall -Wextra -Werror $form -Igame/ee -c $file -o /dev/null
+          done; done; done

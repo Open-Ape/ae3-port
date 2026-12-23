@@ -1,0 +1,68 @@
+name: Whole port
+
+# From a clean clone to the finished port with the one command of docs/BUILDING.md: the program, and the game compiled from the public
+# decompilation. No file of the game is needed. The same sources with the same clang give the same bytes everywhere: the image is made
+# on Windows and on Linux and compared, and anybody can compare it with the one in a download.
+on:
+  push:
+    branches: [main, public]
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: port-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: build.py (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/clang
+      - run: python build.py --test
+      - shell: bash
+        run: cd build/ae3-port && sha256sum ae3-port.exe image/* | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ae3-port-windows-x64
+          path: build/ae3-port
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs
+          path: |
+            build/game/*.log
+            build/game/image/reports
+
+  linux:
+    name: Game image (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/clang
+      - run: |
+          git clone https://github.com/Open-Ape/ae3-decomp build/ae3-decomp
+          commit=$(python3 -c "import json; print(json.load(open('decomp.lock'))['commit'])")
+          cd tools && python3 -m gamebuild.commit --repository ../build/ae3-decomp --commit "$commit" --work ../build/game --jobs 4
+      - run: sha256sum build/game/image/game.elf build/game/image/game.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: image-linux
+          path: |
+            build/game/image/game.elf
+            build/game/image/game.json
+
+  same:
+    name: The same bytes on both
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+      - run: |
+          for file in game.elf game.json; do cmp "ae3-port-windows-x64/image/$file" "image-linux/$file" && echo "$file: the same"; done

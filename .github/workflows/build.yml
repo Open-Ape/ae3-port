@@ -1,25 +1,77 @@
 name: Build and test
 
-# Builds what can be built without a game disc.
-on: [push, pull_request]
+# Builds and tests every part. Nothing here needs a file of the game: the tests bring small programs, archives and drawing lists of their
+# own. What compares with the original needs recordings of the game and runs elsewhere; the README of each part says what that was.
+on:
+  push:
+    branches: ['**']   # not for tags: release.yml builds these
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  host:
+  # These parts need a C++20 compiler and nothing else.
+  parts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        part: [host, ipu, sound, services, renderer]
+        include:
+          - { os: windows-latest, part: platform }   # Windows' own controllers and sound: there is nothing to build elsewhere
+    name: ${{ matrix.part }} (${{ matrix.os == 'windows-latest' && 'Windows' || 'Linux' }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: cmake -S ${{ matrix.part }} -B build/${{ matrix.part }} -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build/${{ matrix.part }} --config Release --parallel
+      - run: ctest --test-dir build/${{ matrix.part }} -C Release --output-on-failure
+
+  # The program that a player starts, and the test board: Windows, built with clang.
+  programs:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [runtime, testboard]
+    name: ${{ matrix.part }} (Windows, clang)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - run: cmake -S host -B build/host -A x64
-      - run: cmake --build build/host --config Release
-      - run: ctest --test-dir build/host -C Release --output-on-failure
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/clang
+      - run: (Get-CimInstance Win32_Processor).Name   # these tests depend on what the processor has
+      - run: cmake -S ${{ matrix.part }} -B build/${{ matrix.part }} -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+      - run: cmake --build build/${{ matrix.part }}
+      - run: ctest --test-dir build/${{ matrix.part }} --output-on-failure
+      - if: matrix.part == 'runtime'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ae3-port.exe
+          path: build/runtime/ae3-port.exe
+
+  tools:
+    name: tools (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/clang
+      - run: python -m pip install rabbitizer numpy   # for checks, not for the build
+      - run: python -m unittest discover -s gamebuild/tests -t .
+        working-directory: tools
+      - if: hashFiles('tools/tests/*.py') != ''
+        run: python -m unittest discover -s tools/tests
 
   ee:
+    name: PS2 instructions against a real console
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: unknownbrackets/ps2autotests
           ref: 97469ffbed8631277b94e28d01dabd702aa97ef3
@@ -28,9 +80,10 @@ jobs:
 
   # The comparison with recorded runs needs data from the game, so only the build is checked here.
   vu:
+    name: Vector unit programs (build)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: |
           for compiler in g++ clang++; do for form in -DVU_AS_RECORDED -DEE_EXACT ""; do for file in game/vu/*.cpp; do
             $compiler -std=c++17 -O2 -msse4.1 -frounding-math -ffp-contract=off -Wall -Wextra -Werror $form -Igame/ee -c $file -o /dev/null

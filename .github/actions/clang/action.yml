@@ -1,0 +1,37 @@
+name: clang
+description: >
+  Gets LLVM 23.1.5 from its own release page and puts it in front in PATH. The version is fixed, because another one gives the game
+  image other bytes.
+runs:
+  using: composite
+  steps:
+    - id: cache
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/llvm
+        key: llvm-23.1.5-${{ runner.os }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        ARCHIVE: ${{ runner.os == 'Windows' && 'clang+llvm-23.1.5-x86_64-pc-windows-msvc.tar.zst' || 'LLVM-23.1.5-Linux-X64.tar.zst' }}
+        SHA256: ${{ runner.os == 'Windows' && 'b2be33385ddc86e83511417a060de927ae8b09d1f3017cc3cdce5c73cd5029d7' || 'c3107384835f788768f614db610e87fba7077f125ca950eb02a78bab0a308065' }}
+      run: |
+        cd "$RUNNER_TEMP"
+        curl -sSL --fail --retry 3 -o llvm.tar.zst "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/${ARCHIVE/+/%2B}"
+        echo "$SHA256  llvm.tar.zst" | sha256sum --check
+        mkdir -p llvm all
+        # Only the programs that are used, or the cache would hold four gigabytes.
+        zstd -d --long=31 -c llvm.tar.zst | tar -x -C all --strip-components=1 --wildcards \
+          '*/bin/clang*' '*/bin/ld.lld*' '*/bin/lld*' '*/bin/llvm-cxxfilt*' '*/bin/llvm-ar*' '*/bin/llvm-ranlib*' '*/bin/llvm-rc*' '*/bin/llvm-mt*' '*/lib/clang/*'
+        mkdir -p llvm/bin && mv all/lib llvm/
+        for name in clang clang++ clang-23 clang-cl lld ld.lld lld-link llvm-cxxfilt llvm-ar llvm-ranlib llvm-rc llvm-mt; do
+          for file in "all/bin/$name" "all/bin/$name.exe"; do if [ -e "$file" ] || [ -L "$file" ]; then mv "$file" llvm/bin/; fi; done
+        done
+        rm -rf all llvm.tar.zst
+    - shell: bash
+      run: |
+        folder="$RUNNER_TEMP/llvm/bin"
+        if [ "$RUNNER_OS" = Windows ]; then folder=$(cygpath -w "$folder"); fi
+        echo "$folder" >> "$GITHUB_PATH"
+        echo "GAMEBUILD_LLVM=$folder" >> "$GITHUB_ENV"
+        "$folder/clang" --version

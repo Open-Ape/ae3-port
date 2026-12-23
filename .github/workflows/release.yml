@@ -1,0 +1,57 @@
+name: Release
+
+# The tag v<number> makes a release: GitHub builds the program and the game from the tagged source, packs them, and opens the release as a draft
+# with the text in docs/releases/. Only the owners see a draft. One of them, who has the disc, checks the archive with
+# `python tools/release.py --check` and then publishes it (docs/RELEASING.md).
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write              # to open the draft
+  id-token: write              # the last three: to sign what was built here, so that anybody can ask where a file comes from
+  attestations: write
+  artifact-metadata: write
+
+jobs:
+  release:
+    name: Draft of the release
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      TAG: ${{ github.ref_name }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag, version.txt and text belong together
+        run: |
+          [ "$TAG" = "v$(tr -d '\r\n' < version.txt)" ] || { echo "::error::The tag is $TAG, version.txt says $(cat version.txt)"; exit 1; }
+          [ -f "docs/releases/$TAG.md" ] || { echo "::error::There is no docs/releases/$TAG.md"; exit 1; }
+      - uses: ./.github/actions/clang
+      - run: python build.py --test
+      - run: python -m pip install numpy
+      - name: The archive
+        run: |
+          python tools/release.py --not-compared --build build/runtime --image build/ae3-port/image --decomp build/game/decomp-* --out build/release
+          sha256sum build/release/*.zip build/release/*.json build/ae3-port/image/* | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: symbols   # needed to read the log of a player; keep them for as long as somebody uses the version
+          path: build/release/symbols
+          retention-days: 90
+      - uses: actions/attest@v4
+        if: ${{ !github.event.repository.private }}   # GitHub signs only in public repositories
+        continue-on-error: true
+        with:
+          subject-path: build/release/*.zip
+      - name: The draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          text="docs/releases/$TAG.md"
+          title=$(head -n 1 "$text" | sed 's/^# *//' | tr -d '\r')
+          tail -n +2 "$text" > build/notes.md
+          test_version=$([[ "$TAG" == v0.* ]] && echo --prerelease || true)
+          gh release create "$TAG" --draft $test_version --verify-tag --title "$title" --notes-file build/notes.md build/release/*.zip build/release/*.json

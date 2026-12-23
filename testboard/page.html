@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ae3-port test board</title>
+<style>
+:root { color-scheme: light dark; --surface: #ffffff; --ink: #191919; --soft: #666666; --line: #e7e7e7; --none: #d4d4d4; --wash: #f4f4f4; }
+@media (prefers-color-scheme: dark) { :root { --surface: #191919; --ink: #efefef; --soft: #9c9c9c; --line: #303030; --none: #3d3d3d; --wash: #242424; } }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; display: grid; grid-template: auto 1fr / 1fr minmax(320px, 34%); background: var(--surface); color: var(--ink); font: 14px/1.45 system-ui, "Segoe UI", sans-serif; }
+header { grid-column: 1 / 3; padding: 14px 18px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center; }
+h1 { font-size: 17px; margin: 0; }
+h2 { font-size: 14px; margin: 18px 0 6px; }
+.soft { color: var(--soft); }
+.filter { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.filter canvas { width: 14px; height: 14px; }
+.filter b { font-variant-numeric: tabular-nums; }
+#map { overflow: auto; padding: 14px 18px; }
+#squares { display: block; cursor: pointer; }
+aside { border-left: 1px solid var(--line); overflow: auto; padding: 14px 18px; }
+#search { width: 100%; padding: 7px 9px; font: inherit; color: inherit; background: var(--wash); border: 1px solid var(--line); border-radius: 6px; }
+#list button { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 6px 2px; cursor: pointer; overflow-wrap: anywhere; }
+#list button:hover, #list button:focus-visible { background: var(--wash); }
+#list small { color: var(--soft); display: block; }
+#one { background: var(--wash); border-radius: 6px; padding: 10px 12px; margin: 12px 0; overflow-wrap: anywhere; }
+#one:empty { display: none; }
+#one p { margin: 4px 0; }
+table { border-collapse: collapse; width: 100%; }
+td, th { text-align: left; vertical-align: top; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); font-weight: normal; }
+td.number { text-align: right; font-variant-numeric: tabular-nums; }
+#tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--surface); padding: 5px 8px; border-radius: 5px; max-width: 420px; display: none; z-index: 1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Test board</h1>
+  <span class="soft" id="sum"></span>
+  <span id="filters"></span>
+</header>
+<main id="map"><canvas id="squares"></canvas></main>
+<aside>
+  <input id="search" type="search" placeholder="Search by name, address, source or cause" aria-label="Search">
+  <div id="one"></div>
+  <p class="soft" id="found"></p>
+  <div id="list"></div>
+  <h2>Why functions differ or do not run</h2>
+  <table id="causes"></table>
+</aside>
+<div id="tip"></div>
+<script>
+/*TABLE*/
+const states = {
+  "same": { color: "#0aac23", text: "the same" },
+  "partly": { color: "#0aac23", text: "the same, but not compared completely" },
+  "different": { color: "#dc3c3d", text: "different" },
+  "not run": { color: "#fbb315", text: "cannot be tested yet" },
+  "no recording": { color: "", text: "no recording" }
+};
+const $ = id => document.getElementById(id), rows = board.functions, size = 9, square = 7;
+const shown = Object.fromEntries(Object.keys(states).map(s => [s, true]));
+let columns = 1, marked = -1, found = rows.map((_, i) => i), visible = new Set(found);
+
+// Each state has a shape as well, for eyes that do not tell red from green: full, a frame, with a hole, half, small.
+function draw(c, state, x, y, dim) {
+  c.globalAlpha = dim ? 0.15 : 1;
+  c.fillStyle = c.strokeStyle = states[state].color || getComputedStyle(document.documentElement).getPropertyValue("--none");
+  if (state === "not run") { c.beginPath(); c.moveTo(x, y); c.lineTo(x + square, y + square); c.lineTo(x, y + square); c.fill(); }
+  else if (state === "partly") { c.lineWidth = 1.5; c.strokeRect(x + 0.75, y + 0.75, square - 1.5, square - 1.5); }
+  else if (state === "no recording") c.fillRect(x + 1, y + 1, square - 2, square - 2);
+  else c.fillRect(x, y, square, square);
+  if (state === "different") c.clearRect(x + 2.5, y + 2.5, 2, 2);
+}
+function prepare(canvas, width, height) {
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = width * scale; canvas.height = height * scale;
+  canvas.style.width = width + "px"; canvas.style.height = height + "px";
+  const c = canvas.getContext("2d");
+  c.scale(scale, scale);
+  return c;
+}
+function paint() {
+  columns = Math.max(1, Math.floor(($("map").clientWidth - 40) / size));
+  const c = prepare($("squares"), columns * size, Math.ceil(rows.length / columns) * size);
+  rows.forEach((r, i) => draw(c, r.state, i % columns * size, Math.floor(i / columns) * size, !visible.has(i)));
+  if (marked >= 0) {
+    c.globalAlpha = 1; c.lineWidth = 2; c.strokeStyle = getComputedStyle(document.body).color;
+    c.strokeRect(marked % columns * size - 1, Math.floor(marked / columns) * size - 1, square + 2, square + 2);
+  }
+}
+const title = r => r.address + (r.name && r.name !== "func_" + r.address ? "  " + r.name : "");
+function line(parent, text, soft) {
+  const p = document.createElement("p");
+  p.textContent = text;
+  if (soft) p.className = "soft";
+  parent.append(p);
+}
+function show(i) {
+  marked = i;
+  const r = rows[i], box = $("one");
+  box.textContent = "";
+  line(box, title(r) + ": " + states[r.state].text);
+  if (r.source) line(box, r.source, true);
+  if (r.state !== "no recording") line(box, `${r.same} recordings the same, ${r.partly} the same but not compared completely, ${r.different} different, ${r.not_run} not run; ${r.calls} calls compared`);
+  if (r.cause) { line(box, r.cause + ": " + r.detail); line(box, r.recording, true); }
+  if (r.inlined) line(box, "Calls functions here whose code the original has inside.", true);
+  if (r.own_variables) line(box, "Gives addresses of its own variables to other functions. What they held at that moment is not in the recording." +
+    (r.state === "same" ? " The compiled functions that use them lead to the same result." : ""), true);
+  if (r.helpers) line(box, "The recording has calls of the old compiler's helpers (64-bit arithmetic, copies) that are not made here: " + r.helpers + ".", true);
+  if (r.null_pointers) line(box, "Uses a null pointer. Here it reads 0; the PS2 has the kernel's memory there.", true);
+  paint();
+}
+function filter() {
+  const words = $("search").value.toLowerCase().split(/\s+/).filter(Boolean);
+  found = [];
+  rows.forEach((r, i) => {
+    const text = (title(r) + " " + (r.source || "") + " " + (r.cause || "") + " " + (r.detail || "")).toLowerCase();
+    if (shown[r.state] && words.every(w => text.includes(w))) found.push(i);
+  });
+  visible = new Set(found);
+  const order = ["different", "not run", "partly", "same", "no recording"];
+  const list = [...found].sort((a, b) => order.indexOf(rows[a].state) - order.indexOf(rows[b].state) || a - b).slice(0, 300);
+  $("found").textContent = found.length + " functions" + (found.length > list.length ? ", the first " + list.length + " are listed" : "");
+  $("list").replaceChildren(...list.map(i => {
+    const r = rows[i], button = document.createElement("button"), small = document.createElement("small");
+    button.textContent = title(r);
+    small.textContent = states[r.state].text + (r.cause ? ": " + r.cause : "");
+    button.append(small);
+    button.onclick = () => show(i);
+    return button;
+  }));
+  paint();
+}
+for (const state of Object.keys(states)) {
+  const label = document.createElement("label"), box = document.createElement("input"), sample = document.createElement("canvas"), count = document.createElement("b");
+  label.className = "filter";
+  label.style.marginRight = "16px";
+  box.type = "checkbox"; box.checked = true;
+  box.onchange = () => { shown[state] = box.checked; filter(); };
+  const c = prepare(sample, 14, 14);
+  c.scale(2, 2); draw(c, state, 0, 0, false);
+  count.textContent = rows.filter(r => r.state === state).length.toLocaleString("en");
+  label.append(box, sample, count, " " + states[state].text);
+  $("filters").append(label);
+}
+const n = board.recordings, all = n.same + n.partly + n.different + n["not run"];
+$("sum").textContent = `${all.toLocaleString("en")} recordings, ${n.same.toLocaleString("en")} the same; ${board.calls.toLocaleString("en")} calls compared; ${board.build}`;
+for (const c of board.causes) {
+  const row = $("causes").insertRow(), number = row.insertCell(), text = row.insertCell(), small = document.createElement("div");
+  number.className = "number"; number.textContent = c.recordings;
+  text.textContent = c.cause + (c.state === "different" ? "" : c.state === "partly" ? " (not compared completely)" : " (not run)");
+  small.className = "soft"; small.textContent = c.example;
+  text.append(small);
+}
+const at = e => {
+  const box = $("squares").getBoundingClientRect(), x = Math.floor((e.clientX - box.left) / size), y = Math.floor((e.clientY - box.top) / size);
+  const i = y * columns + x;
+  return x >= 0 && x < columns && i >= 0 && i < rows.length ? i : -1;
+};
+$("squares").onclick = e => { const i = at(e); if (i >= 0) show(i); };
+$("squares").onmousemove = e => {
+  const i = at(e), tip = $("tip");
+  tip.style.display = i < 0 ? "none" : "block";
+  if (i < 0) return;
+  tip.textContent = title(rows[i]) + ": " + states[rows[i].state].text + (rows[i].cause ? ", " + rows[i].cause : "");
+  tip.style.left = Math.min(e.clientX + 14, innerWidth - 430) + "px"; tip.style.top = e.clientY + 16 + "px";
+};
+$("squares").onmouseleave = () => $("tip").style.display = "none";
+$("search").oninput = filter;
+window.onresize = paint;
+filter();
+</script>
+</body>
+</html>

@@ -1,0 +1,80 @@
+// The game's sound on its way to a sound card with another clock. No device and no clock in here: only samples.
+//
+// The game delivers a lump of 801 pairs of samples for each picture, the card takes small pieces at its own rate. What lies in
+// between is kept near a target by playing up to 0.5 percent faster or slower (8 hundredths of a semitone); nothing is dropped or repeated.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace platform {
+
+// Reads the waiting samples at any place between two of them: a low pass of 48 steps, sin(x)/x in a Kaiser window.
+class Interpolator {
+public:
+    static constexpr std::size_t taps = 48, before = taps / 2 - 1; // steps before the place itself
+
+    // For a card with 44,100 or more nothing is mirrored back that could be heard. For much slower ones (the 16,000 of a
+    // telephone headset) the slope is too wide: a little of what lies above their half rate stays, as a faint wrong tone.
+    explicit Interpolator(double output_rate);
+    // `pairs` begins `before` pairs before the place, `part` of a sample is added to it.
+    void read(const float* pairs, double part, float* to) const;
+
+private:
+    static constexpr std::size_t phases = 512; // between two of them it goes in a straight line
+    std::vector<float> table_;
+};
+
+class SoundStream {
+public:
+    static constexpr double input_rate = 48000;
+    static constexpr double most = 0.005;       // the largest change of the speed
+    static constexpr double reserve = 0.030;    // seconds of sound that wait here on average, besides one piece for the device. See README.md
+    static constexpr double growth = 0.030;     // so much more if pictures often come late
+    static constexpr double fade_time = 0.0027; // of a fade; so much is kept back, to have something to fade out with
+
+    // `piece`: seconds of sound that the device usually takes at once.
+    explicit SoundStream(double output_rate, double piece = 0.010);
+
+    void push(std::span<const std::int16_t> pairs);
+    void render(std::span<float> out); // the next piece, in pairs
+    void fade_out(std::span<float> out); // the last sound for this device
+    // The device had a gap, so too much has come together. One leap more does no harm now, and is better than being late for
+    // half a minute.
+    void device_had_gap() { hurry_ = 0.5; }
+    void forget();                       // everything that waits
+
+    [[nodiscard]] double waiting() const; // seconds
+    [[nodiscard]] double speed() const { return speed_; }
+    [[nodiscard]] double mean() const { return mean_; }           // of what waits, over some seconds
+    [[nodiscard]] double wanted() const { return target_; }       // the target now
+    [[nodiscard]] bool playing() const { return playing_; }
+    [[nodiscard]] unsigned gaps() const { return gaps_; }         // how often the game's sound ran out
+    [[nodiscard]] unsigned leaps() const { return leaps_; }       // how often far too much waited
+
+private:
+    void steer(double level, double time);
+    void begin(double surplus);
+    [[nodiscard]] std::size_t obtainable() const;
+    [[nodiscard]] float ramp(std::size_t i, std::size_t of) const;
+    void produce(std::span<float> out);
+
+    double output_rate_, base_; // base_: the target without growth
+    std::size_t fade_;
+    Interpolator filter_;
+    std::vector<float> queue_; // pairs; the first ones are the past that the filter needs
+    std::size_t first_ = 0;    // in pairs
+    double part_ = 0;
+
+    bool playing_ = false;
+    std::size_t faded_in_ = 0;
+    double dry_ = 1;           // seconds without anything new since the sound ran out
+    bool dry_counts_ = false;
+    double hurry_ = 0;         // seconds
+    double target_, mean_, learned_ = 0, speed_ = 1;
+    unsigned gaps_ = 0, leaps_ = 0;
+};
+
+} // namespace platform

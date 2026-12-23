@@ -21,7 +21,8 @@ The port runs the game's own code: the C and C++ source recovered by the matchin
 imitate the console's processor, and it needs no BIOS. Two projects have shown that this way works:
 [OpenGOAL](https://github.com/open-goal/jak-project) and [OpenRAC](https://github.com/OpenRAC/OpenRAC).
 
-It is an early test version. Large parts of the game can be played, but so far only one person has played it, on one PC. What has been tried and what has not is
+It is an early test version. On 23 December one person played the first download for almost two hours in one go: a new game, through 17 of the 21 stages and four of the eight
+boss fights. It did not stop. A second player has written to us from another PC. That is all so far. What has been tried and what has not is
 [written down openly](#tried-and-not-tried-yet). It needs Windows 11, or Windows 10 from version 1909 on, a graphics card with Direct3D 11, and the image of your own disc, an `.iso` file of
 the American version (SCUS-97501). No game file is part of this repository or of a download, and none may be added.
 
@@ -40,26 +41,28 @@ The port is in stage 4 of 6 (23 December 2026).
 
 ### Tried, and not tried yet
 
-All of this was tried with the American version of the game on one PC (Windows 11, GeForce RTX 4090). On a second one, a laptop with a GeForce RTX 3050 Ti and Intel UHD
+All of this was tried with the American version of the game on one PC (Windows 11, GeForce RTX 4090). A second player got the first download running on a PC of their own and
+played as Yumi, in Toytown among other places. We do not know yet what PC it is and how far they got. On a laptop with a GeForce RTX 3050 Ti and Intel UHD
 Graphics, a script has repeated a recorded session of 18 minutes with an earlier build: the port starts there, and at the end the game's memory was the same, byte for byte.
 On the laptop's Intel graphics that earlier build was too slow, and in a run without a window so much work piled up that Windows restarted the graphics driver. The port has a limit against
 that now and draws a coarser picture on a slow card. This was tried with a fast card and with no card at all, but not on a slow one again.
 This is the short form. [docs/TESTED.md](docs/TESTED.md) has the whole list.
 
-- *By a person* means played with a controller, about an hour in all so far. It does not mean that every corner of a level
+- *By a person* means played with a controller, about three hours in all so far, almost two of them with the first download. It does not mean that every corner of a level
   was seen.
 - *Only by a script* means that a program pressed random buttons and helped itself where a person needs skill. That shows
   that a level starts, keeps running and leads on to the next one, and nothing more.
 
 | | |
 |---|---|
-| **By a person** | The TV station at the start, Seaside Resort, Hide-n-Seek Forest, Saru-mon's Castle, the fight against Monkey White, Bootown, The Emperor's Castle, the fight against Monkey Yellow, Mount Amazing, Toytown, Arctic Wonderland. The hub with a shop, the gallery, the Monkepedia and one training room; story movies; saving and loading; a DualSense controller |
-| **Only by a script** | The Big City, Specter TV Studio, Wild West Town, the fight against Monkey Blue, The Hot Springs, Winterville, and everything after Arctic Wonderland up to both ends of the story and what opens after them; going on after a game over; the fortune teller, all shops, the other training rooms, the film studio, the mini games, two controllers, a memory card that goes away during the game |
-| **Known not to work** | Small things in the picture: some flat pictures lie up to one point of the game's own picture too far to the left or too high, the rain in one part of Bootown has hard edges, and the picture behind some menus is less sharp than the rest |
-| **Not tried yet** | Two people at one PC, a mini game won on purpose, the vibration of the controller, any controller but a DualSense, playing on any other PC, AMD cards, weak graphics cards with the present version, other versions of Windows |
+| **By a person** | The story as Kei, from a new game to the end of Airplane Squadron: 17 stages and the fights against Monkey White, Monkey Blue, Monkey Yellow and Monkey Pink, each to its end, with all gadgets and with the car, the robot, the boat and the tank. Toytown as Yumi. The hub with a shop, the gallery, the Monkepedia and one training room; story movies; saving and loading; a DualSense controller |
+| **Only by a script** | The rest of the story: Kung-Fu Alley, the fight against Monkey Red, Midnight Bay, Tomoki City, the fight against Dr. Tomoki, the Space-TV Fortress, both ends and what opens after them; the whole story as Yumi; going on after a game over; the fortune teller, all shops, the other training rooms, the film studio, the mini games, two controllers, a memory card that goes away during the game |
+| **Known not to work** | In Toytown, after the switch that makes it day, the sky turns into blocks of color when you look up from the purple steps in the first-person view. Players have seen it on two PCs. [The cause](docs/original-mistakes.md) is found and repaired here in the source; the next download will have it. Small things in the picture: some flat pictures lie up to one point of the game's own picture too far to the left or too high, the rain in one part of Bootown has hard edges, and the picture behind some menus is less sharp than the rest |
+| **Not tried yet** | Two people at one PC, a mini game won on purpose, the vibration of the controller, any controller but a DualSense, AMD cards, weak graphics cards with the present version, other versions of Windows |
 
-In that hour the game stopped twice, at the fortune teller and at an extra life. Both causes are repaired, and both
-sessions were repeated to their end afterwards.
+In the first two sessions the game stopped, once at the fortune teller and once at an extra life. Both causes are repaired, and both
+sessions were repeated to their end afterwards. In the two and a half hours that were played since then it has not stopped. In the
+long session it kept the speed of the console from start to end.
 
 There are no dates. When something in this list changes, the list changes.
 

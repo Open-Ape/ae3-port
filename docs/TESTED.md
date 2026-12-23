@@ -1,9 +1,13 @@
 # What was tried in the game, and what was not
 
-State of 23 December 2026, American version of the game. The person played two earlier builds of the port. The script used a
-later one, with a compiled game that has two corrections less than the one in the first download. Its last run through the
-whole story, as Yumi, and the tries with memory cards and items used the joined program that became the first download, and a
-compiled game with both corrections.
+State of 23 December 2026, American version of the game. The person played the first download, 0.1.0, started from the launcher, for almost two
+hours in one go: a new game, up to the end of Airplane Squadron, without a stop. Before that they had played earlier builds for a good hour.
+A second player has written that they played the first download on a PC of their own, as Yumi, in Toytown among other places. We do not know
+yet what PC it is and how far they got, so the tables below count only what they told.
+
+The script used the last build before the first download, with a compiled game that has two corrections less. Its last run through the whole
+story, as Yumi, and the tries with memory cards and items used the joined program that became the first download, and a compiled game with both
+corrections.
 
 Three words are used on this page:
 
@@ -21,27 +25,27 @@ If something on this page is wrong or something is missing, please tell us: that
 
 | Stage | Person | Script, as Yumi | Script, as Kei | Parts that no run has entered |
 |---|---|---|---|---|
-| First stage (the terrace) (`zero`) | 22 December | 3 times to its end | 1 time to its end | - |
-| Seaside Resort (`seaside`) | 22 December | 4 times to its end | 7 times to its end | - |
-| Hide-n-Seek Forest (`woods`) | 22 December | 4 times to its end | 1 time to its end | - |
-| Saru-mon's Castle (`castle`) | 22 December | 4 times to its end | 1 time to its end | f |
-| Monkey White Battle! (`boss1`) | 22 December | 3 times to its end | 1 time to its end | - |
-| The Big City (`ciscocity`) | no | 3 times to its end | 2 times to its end | - |
-| Specter TV Studio (`studio`) | no | 3 times to its end | 2 times to its end | - |
-| Bootown (`halloween`) | 23 December | 3 times to its end | 4 times to its end | - |
-| Wild West Town (`western`) | no | 3 times to its end | 3 times to its end | - |
-| Monkey Blue Battle! (`boss2`) | no | 3 times to its end | 2 times to its end | - |
-| The Hot Springs (`onsen`) | no | 3 times to its end | 6 times to its end | - |
-| Winterville (`snowfesta`) | no | 3 times to its end | 1 time to its end | - |
-| The Emperor's Castle (`edotown`) | 23 December | 3 times to its end | 2 times to its end | - |
-| Monkey Yellow Battle! (`boss3`) | 23 December | 3 times to its end | 2 times to its end | - |
-| Mount Amazing (`heaven`) | 23 December | 3 times to its end | 2 times to its end | - |
-| Toytown (`toyhouse`) | 23 December | 3 times to its end | 2 times to its end | - |
-| Arctic Wonderland (`iceland`) | 23 December | 3 times to its end | 3 times to its end | - |
-| Mirage Town (`arabian`) | no | 3 times to its end | 4 times to its end | - |
-| Monkey Pink Battle! (`boss4`) | no | 3 times to its end | 3 times to its end | - |
-| Eversummer Island (`asia`) | no | 3 times to its end | 3 times to its end | - |
-| Airplane Squadron (`plane`) | no | 3 times to its end | 3 times to its end | - |
+| First stage (the terrace) (`zero`) | 23 December, to its end | 3 times to its end | 1 time to its end | - |
+| Seaside Resort (`seaside`) | 23 December, to its end | 4 times to its end | 7 times to its end | - |
+| Hide-n-Seek Forest (`woods`) | 23 December, to its end | 4 times to its end | 1 time to its end | - |
+| Saru-mon's Castle (`castle`) | 23 December, to its end | 4 times to its end | 1 time to its end | f |
+| Monkey White Battle! (`boss1`) | 23 December, to its end | 3 times to its end | 1 time to its end | - |
+| The Big City (`ciscocity`) | 23 December, to its end | 3 times to its end | 2 times to its end | - |
+| Specter TV Studio (`studio`) | 23 December, to its end | 3 times to its end | 2 times to its end | - |
+| Bootown (`halloween`) | 23 December, to its end | 3 times to its end | 4 times to its end | - |
+| Wild West Town (`western`) | 23 December, to its end | 3 times to its end | 3 times to its end | - |
+| Monkey Blue Battle! (`boss2`) | 23 December, to its end | 3 times to its end | 2 times to its end | - |
+| The Hot Springs (`onsen`) | 23 December, to its end | 3 times to its end | 6 times to its end | - |
+| Winterville (`snowfesta`) | 23 December, to its end | 3 times to its end | 1 time to its end | - |
+| The Emperor's Castle (`edotown`) | 23 December, to its end | 3 times to its end | 2 times to its end | - |
+| Monkey Yellow Battle! (`boss3`) | 23 December, to its end | 3 times to its end | 2 times to its end | - |
+| Mount Amazing (`heaven`) | 23 December, to its end | 3 times to its end | 2 times to its end | - |
+| Toytown (`toyhouse`) | 23 December, to its end; a part of it as Yumi, by two players | 3 times to its end | 2 times to its end | - |
+| Arctic Wonderland (`iceland`) | 23 December, to its end | 3 times to its end | 3 times to its end | - |
+| Mirage Town (`arabian`) | 23 December, to its end | 3 times to its end | 4 times to its end | - |
+| Monkey Pink Battle! (`boss4`) | 23 December, to its end | 3 times to its end | 3 times to its end | - |
+| Eversummer Island (`asia`) | 23 December, to its end | 3 times to its end | 3 times to its end | - |
+| Airplane Squadron (`plane`) | 23 December, to its end | 3 times to its end | 3 times to its end | - |
 | Kung-Fu Alley (`hong`) | no | 3 times to its end | 2 times to its end | - |
 | Monkey Red Battle! (`boss5`) | no | 3 times to its end | 3 times to its end | - |
 | Midnight Bay (`bay`) | no | 3 times to its end | 3 times to its end | - |
@@ -56,13 +60,13 @@ If something on this page is wrong or something is missing, please tell us: that
 | | Person | Script | Notes |
 |---|---|---|---|
 | Kei | yes, 22 and 23 December | yes, 23 December: from power-on through both ends in one go, films skipped | |
-| Yumi | no | yes, 23 December: from power-on through both ends in one go, with all films | |
+| Yumi | in Toytown only, by two players | yes, 23 December: from power-on through both ends in one go, with all films | |
 | Stun Club, Monkey Net | yes | yes | |
-| Monkey Radar, Super Hoop, Slingback Shooter, Water Net, RC Car, Sky Flyer | yes; the Water Net is not noted | yes | The script takes each of them into the hand and uses it on purpose in five stages |
-| The seven costumes: Fantasy Knight, Wild West Kid, Miracle Ninja, Genie Dancer, Dragon Kung Fu Fighter, Cyber Ace, Super Monkey | the first three | yes: each worn and used, Cyber Ace once, the others in three stages or more | Most of the finishing moves were not reached |
-| Car, robot, boat, tank | no | yes: gets in, drives, shoots, gets out | |
+| Monkey Radar, Super Hoop, Slingback Shooter, Water Net, RC Car, Sky Flyer | yes, all of them | yes | The script takes each of them into the hand and uses it on purpose in five stages |
+| The seven costumes: Fantasy Knight, Wild West Kid, Miracle Ninja, Genie Dancer, Dragon Kung Fu Fighter, Cyber Ace, Super Monkey | the first four | yes: each worn and used, Cyber Ace once, the others in three stages or more | Most of the finishing moves were not reached |
+| Car, robot, boat, tank | yes, all four | yes: gets in, drives, shoots, gets out | |
 | Losing a life, energy at zero | not noted | yes | |
-| Extra life (a cookie or a jacket at full count) | yes: an earlier build stopped here, which is repaired | yes | |
+| Extra life (a cookie or a jacket at full count) | yes, with the first download too; an earlier build stopped here, which is repaired | yes | |
 | All other things that lie in the stages: chips, cookies, ammunition, energy for the costumes | yes, not each noted | yes: every kind taken many times by both characters, with everything full and with everything empty | |
 | Game over, and going on afterwards | no | yes | |
 
@@ -130,9 +134,13 @@ If something on this page is wrong or something is missing, please tell us: that
 
 - **A slow graphics chip.** An earlier build gave it so much work that Windows reset its driver. Now the work for three pictures at most is on
   its way, and the picture gets coarser if the chip needs too long. That was tried with a fast card and without any, not on a slow chip.
+- **The sky of Toytown.** After the switch that makes it day it turns into blocks of color, but only from a few places: when you look up from the purple steps
+  in the first-person view. Two players have seen it, on two PCs. The cause is a mistake in the data of the original disc
+  ([Mistakes of the original game](original-mistakes.md)), so the console probably shows it too; we have not checked that on one yet. It is repaired in the source since 23 December,
+  tried by playing one of these sessions again, and the next download will have it.
 - **Small things in the picture.** Flat pictures can lie up to one point of the game's own resolution too far to the left or too high. The rain in
   one part of Bootown has hard edges. The picture behind some menus is less sharp than the rest.
-- Nothing else is known. In all runs of the script the program did not stop by itself, and no other picture that was looked at was wrong. That says little about what is marked "no" above.
+- Nothing else is known. In all runs of the script, and in the two hours that a person played the first download in one go, the program did not stop by itself, and no other picture that was looked at was wrong. That says little about what is marked "no" above.
 
 ## How much of the game has run
 
@@ -141,47 +149,47 @@ All runs of the script and the recorded sessions of a person together:
 
 | Area | have run | never | share |
 |---|---|---|---|
-| enemies | 1946 | 2278 | 46.1 % |
-| objects | 1517 | 938 | 61.8 % |
-| bosses | 1166 | 611 | 65.6 % |
+| enemies | 2112 | 2112 | 50.0 % |
+| objects | 1575 | 880 | 64.2 % |
+| bosses | 1183 | 594 | 66.6 % |
 | tables | 518 | 441 | 54.0 % |
-| player | 1319 | 431 | 75.4 % |
-| monkeys | 882 | 418 | 67.8 % |
+| player | 1340 | 410 | 76.6 % |
 | text | 540 | 312 | 63.4 % |
-| models | 920 | 308 | 74.9 % |
+| monkeys | 992 | 308 | 76.3 % |
+| models | 921 | 307 | 75.0 % |
 | film studio | 326 | 290 | 52.9 % |
 | mini game Mesal Gear Solid | 543 | 281 | 65.9 % |
 | debug | 127 | 259 | 32.9 % |
 | menus | 861 | 255 | 77.2 % |
 | effects | 364 | 205 | 64.0 % |
 | sound | 384 | 204 | 65.3 % |
-| game | 464 | 161 | 74.2 % |
+| game | 465 | 160 | 74.4 % |
 | screen | 393 | 160 | 71.1 % |
 | system | 290 | 149 | 66.1 % |
 | collision | 208 | 134 | 60.8 % |
-| scripts | 430 | 133 | 76.4 % |
+| scripts | 431 | 132 | 76.6 % |
 | files | 269 | 126 | 68.1 % |
 | the other mini games | 148 | 106 | 58.3 % |
 | camera | 137 | 83 | 62.3 % |
 | demos | 156 | 79 | 66.4 % |
-| gadgets | 378 | 70 | 84.4 % |
-| vehicles | 190 | 63 | 75.1 % |
+| gadgets | 379 | 69 | 84.6 % |
+| vehicles | 193 | 60 | 76.3 % |
 | movies | 99 | 49 | 66.9 % |
-| fortune | 98 | 34 | 74.2 % |
-| libraries of the console | 1440 | 2328 | 38.2 % |
-| **the game without the libraries** | 14673 | 8578 | 63.1 % |
+| fortune | 99 | 33 | 75.0 % |
+| libraries of the console | 1440 | 2325 | 38.2 % |
+| **the game without the libraries** | 15053 | 8198 | 64.7 % |
 
 What never ran, the most important of it:
 
 | What | Functions that never ran |
 |---|---|
-| Enemies: the one with the drill, the elephant, the flying ones and others have done only a part of what they can do. Many of these functions are tiny | 2,278 of 4,224 |
+| Enemies: the one with the drill, the elephant, the flying ones and others have done only a part of what they can do. Many of these functions are tiny | 2,112 of 4,224 |
 | Film studio: the screens for the cameras, the actors, the sound effects, the spoken words and the audition | 290 of 616 |
 | Mesal Gear Solid: the end of the last duel, aiming and leaning on walls, its own screen for saving | 281 of 824 |
 | The other mini games: winning, records, a good part of their title and option screens | 106 of 254 |
-| Bosses: some of their attacks, and what they do when they are hit in a certain way | 611 of 1,777 |
-| Monkeys: stealing a gadget and using it, some weapons, some ways of hiding | 418 of 1,300 |
-| The player: finishing moves of the costumes, some ways of falling, pushing and swimming | 431 of 1,750 |
+| Bosses: some of their attacks, and what they do when they are hit in a certain way | 594 of 1,777 |
+| Monkeys: stealing a gadget and using it, some weapons, some ways of hiding | 308 of 1,300 |
+| The player: finishing moves of the costumes, some ways of falling, pushing and swimming | 410 of 1,750 |
 | Monkepedia and gallery: some pages | 62 of 153 |
 | Moving cars in the stages | 37 of 39 |
 

@@ -40,7 +40,8 @@ There are no dates. They would be guesses until stage 1 has given numbers.
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the port works and how its parts fit together. Start here |
 | [docs/original-mistakes.md](docs/original-mistakes.md) | Mistakes of the original game that were found while its code was recovered |
 | [`host/`](host/README.md) | Portable services: disc and archive reading, memory card, pad, timing. Builds and is tested on its own |
-| `tools/gamebuild/`, `game/`, `runtime/`, `renderer/`, `testboard/` | In work, see the architecture |
+| [`game/ee/`](game/ee/README.md) | The PS2 instructions that C cannot express, as C++ functions. They reproduce all 2,491 results that were recorded on real consoles for them |
+| `tools/gamebuild/`, `runtime/`, `renderer/`, `testboard/` | In work, see the architecture |
 
 The launcher is a project of its own, because it is meant for every Ape Escape game that gets a port:
 [open-ape](https://github.com/Open-Ape/open-ape).

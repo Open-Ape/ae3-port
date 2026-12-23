@@ -14,3 +14,14 @@ jobs:
       - run: cmake -S host -B build/host -A x64
       - run: cmake --build build/host --config Release
       - run: ctest --test-dir build/host -C Release --output-on-failure
+
+  ee:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: unknownbrackets/ps2autotests
+          ref: 97469ffbed8631277b94e28d01dabd702aa97ef3
+          path: build/ps2autotests
+      - run: bash game/ee/tests/run_tests.sh build/ps2autotests/tests

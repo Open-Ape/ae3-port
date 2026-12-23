@@ -1,0 +1,272 @@
+Corrections that single sources of the decompilation need before clang can read them. tools/gamebuild/fixes.py applies
+them and explains the format: a source is named by the PS2 address of a function in it, because its own name may change. None of
+the corrections changes what the game does. Where the reason begins with "A mistake of the decompilation", the source matches and still says something else
+than the original does; such a correction belongs into the decompilation and can go when it is there.
+
+=== 0024FA04
+The constructor fills the constant member through a cast. clang wants an initializer for it, which would be one more call.
+--- old
+struct FValue {
+    const StrBase first;
+--- new
+struct FValue {
+    StrBase first;
+
+=== 002598DC
+The constructor fills the constant member through a cast. clang wants an initializer for it, which would be one more write.
+--- old
+    const s32 i;
+--- new
+    s32 i;
+
+=== 002B98D0
+GCC's array form of placement new with a list of values. Assigning element by element is what it did.
+--- old
+        new ({0073FF50}) Stage[28] = {
+--- new
+        const Stage rows[28] = {
+--- old
+            { Name({006F82A0}), Name({006F82C0}) }
+        };
+--- new
+            { Name({006F82A0}), Name({006F82C0}) }
+        };
+        for (int row = 0; row < 28; row++)
+            {0073FF50}[row] = rows[row];
+
+=== 002861D8
+The same C function is declared twice, the second time with the end point as an integer quadword. The second declaration
+gets a name of its own for the same address.
+--- old
+extern "C" void {0029023C}(Hit *, u128, Words, Object *, s32, s32);
+}
+
+/* A translation
+--- new
+extern "C" void {0029023C}__words(Hit *, u128, Words, Object *, s32, s32) __asm__("{0029023C}");
+}
+
+/* A translation
+--- old
+    quadword::{0029023C}(&hit, (u128)start, to, owner, 0, 0);
+--- new
+    quadword::{0029023C}__words(&hit, (u128)start, to, owner, 0, 0);
+
+=== 00625E90
+The second name of a thunk needs the thunk, which clang writes only next to the table of virtual functions. The two
+thunks are written out: they move `this` by the number that stands 12 bytes before the table.
+--- old
+extern "C" void {00625EE0}(std::istream_c *) __attribute__((alias("_ZTv0_n12_NSt9istream_cD1Ev")));
+--- new
+extern "C" void {00625EE0}(char *self) { {00625E90}((std::istream_c *)(self + (*(int **)self)[-3])); }
+extern "C" void {00625F00}(std::istream_c *);
+--- old
+extern "C" void {00625F58}(std::istream_c *) __attribute__((alias("_ZTv0_n12_NSt9istream_cD0Ev")));
+--- new
+extern "C" void {00625F58}(char *self) { {00625F00}((std::istream_c *)(self + (*(int **)self)[-3])); }
+
+=== include/libstdcxx/bits/stl_deque.h
+A type name that depends on a template parameter needs `typename` today.
+--- old
+  return _Deque_iterator<_Tp, _RefL, _PtrL>::difference_type
+    (_Deque_iterator
+--- new
+  return typename _Deque_iterator<_Tp, _RefL, _PtrL>::difference_type
+    (_Deque_iterator
+
+=== 001F32D0
+The old compiler destroys the elements of an array through their table of virtual functions; clang calls the destructor of
+the declared class, which has no known address here. The call through the table is written out (entry 0).
+--- old
+struct Entry { virtual ~Entry() throw(); u8 pad004[0x18]; };
+--- new
+struct Entry { void (**functions)(Entry *); ~Entry() throw() { functions[0](this); } u8 pad004[0x18]; };
+
+=== 001F7F4C
+Elements of an array are destroyed through their table of virtual functions, see 001F32D0.
+--- old
+struct Entry { virtual ~Entry() throw(); u8 pad004[0x18]; };
+--- new
+struct Entry { void (**functions)(Entry *); ~Entry() throw() { functions[0](this); } u8 pad004[0x18]; };
+
+=== 002FA21C
+Elements of an array are destroyed through their table of virtual functions, see 001F32D0.
+--- old
+struct Entry { virtual ~Entry() throw(); u8 pad004[0x18]; };
+--- new
+struct Entry { void (**functions)(Entry *); ~Entry() throw() { functions[0](this); } u8 pad004[0x18]; };
+
+=== 003065CC
+Elements of an array are destroyed through their table of virtual functions, see 001F32D0.
+--- old
+struct Entry { virtual ~Entry() throw(); u8 pad004[0x18]; };
+--- new
+struct Entry { void (**functions)(Entry *); ~Entry() throw() { functions[0](this); } u8 pad004[0x18]; };
+
+=== 00474E54
+Elements of an array are destroyed through their table of virtual functions (entry 4), see 001F32D0.
+--- old
+struct VirtualPanel {
+    virtual void v0();
+    virtual void v1();
+    virtual void v2();
+    virtual void v3();
+    virtual ~VirtualPanel() throw();
+--- new
+struct VirtualPanel {
+    void (**functions)(VirtualPanel *);
+    ~VirtualPanel() throw() { functions[4](this); }
+
+=== 00477E7C
+Elements of an array are destroyed through their table of virtual functions (entries 4 and 2), see 001F32D0.
+--- old
+struct VirtualPanel {
+    virtual void v0();
+    virtual void v1();
+    virtual void v2();
+    virtual void v3();
+    virtual ~VirtualPanel() throw();
+--- new
+struct VirtualPanel {
+    void (**functions)(VirtualPanel *);
+    ~VirtualPanel() throw() { functions[4](this); }
+--- old
+struct VirtualItem {
+    virtual void v0();
+    virtual void v1();
+    virtual ~VirtualItem() throw();
+--- new
+struct VirtualItem {
+    void (**functions)(VirtualItem *);
+    ~VirtualItem() throw() { functions[2](this); }
+
+=== 0045BAC8
+Elements of an array are destroyed through their table of virtual functions, see 001F32D0.
+--- old
+struct Child {
+    virtual ~Child();
+--- new
+struct Child {
+    void (**functions)(Child *);
+    ~Child() { functions[0](this); }
+
+=== 0045BD38
+Elements of an array are destroyed through their table of virtual functions, see 001F32D0.
+--- old
+struct Child {
+    virtual ~Child();
+--- new
+struct Child {
+    void (**functions)(Child *);
+    ~Child() { functions[0](this); }
+
+=== 002799C4
+The source reads its second argument from the register instead of the parameter. Here the parameter has to be named.
+--- old
+    register Pair incoming asm("a1");
+--- new
+    Pair incoming = (Pair)key;
+
+=== 0021DFAC
+The source reads its second argument from the register and gives the parameter no name.
+--- old
+extern "C" bool {0021DFAC}(Entry *entry, bool, s128 color)
+{
+    register u8 flag asm("$5");
+--- new
+extern "C" bool {0021DFAC}(Entry *entry, bool second, s128 color)
+{
+    u8 flag = second;
+
+=== 00187ED0
+fabsf is not declared. The old compiler had it built in; here C would take it for a function with an int as its result.
+--- old
+f32 {00187ED0}(f32 fparg0, f32 fparg1, f32 fparg2) {
+--- new
+f32 fabsf(f32); f32 {00187ED0}(f32 fparg0, f32 fparg1, f32 fparg2) {
+
+=== 001062DC
+sqrtf is not declared, see 00187ED0.
+--- old
+f32 {001062DC}(v4sf a)
+--- new
+f32 sqrtf(f32); f32 {001062DC}(v4sf a)
+
+=== 00300A44
+fabsf is not declared, see 00187ED0.
+--- old
+f32 {00300A44}(void *self, s128 from, s128 to, f32 heading, f32 step) {
+--- new
+f32 fabsf(f32); f32 {00300A44}(void *self, s128 from, s128 to, f32 heading, f32 step) {
+
+=== 003B4290
+The function waits by starting itself again from the front (bc0f to its own name). Nothing stands before that but constants, so it can
+wait on the spot.
+--- old
+    __asm__ volatile("nop\n\tnop\n\tnop\n\tbc0f {003B4290}" : : "r"(base), "r"(start));
+--- new
+    __asm__ volatile("1: nop\n\tnop\n\tnop\n\tbc0f 1b" : : "r"(base), "r"(start));
+
+=== 00406270
+The statement calls _sceVu0ecossin with registers of its own choice: $7 is the sign, vf6 the angle, vf4 the result. Here the text of
+that function (the first one in this file) stands in place of the call.
+--- old
+#define FOLD_ANGLE \
+--- new
+#define ECOSSIN \
+        "lui $8, %%hi({0069E2F0})\n\t" \
+        "addiu $8, $8, %%lo({0069E2F0})\n\t" \
+        "lqc2 $vf5, 0($8)\n\t" \
+        "vmr32.w $vf6, $vf6\n\t" \
+        "vaddx.x $vf4, $vf0, $vf6x\n\t" \
+        "vmul.x $vf6, $vf6, $vf6\n\t" \
+        "vmulx.yzw $vf4, $vf4, $vf0x\n\t" \
+        "vmulw.xyzw $vf8, $vf5, $vf6w\n\t" \
+        "vsub.xyzw $vf5, $vf0, $vf0\n\t" \
+        "vmulx.xyzw $vf8, $vf8, $vf6x\n\t" \
+        "vmulx.xyz $vf8, $vf8, $vf6x\n\t" \
+        "vaddw.x $vf4, $vf4, $vf8w\n\t" \
+        "vmulx.xy $vf8, $vf8, $vf6x\n\t" \
+        "vaddz.x $vf4, $vf4, $vf8z\n\t" \
+        "vmulx.x $vf8, $vf8, $vf6x\n\t" \
+        "vaddy.x $vf4, $vf4, $vf8y\n\t" \
+        "vaddx.x $vf4, $vf4, $vf8x\n\t" \
+        "vaddx.xy $vf4, $vf5, $vf4x\n\t" \
+        "vmul.x $vf7, $vf4, $vf4\n\t" \
+        "vsubx.w $vf7, $vf0, $vf7x\n\t" \
+        "vsqrt Q, $vf7w\n\t" \
+        "vwaitq\n\t" \
+        "bnez $7, 1f\n\t" \
+        " vaddq.x $vf7, $vf0, Q\n\t" \
+        "b 2f\n\t" \
+        " vaddx.x $vf4, $vf5, $vf7x\n\t" \
+        "1: vsubx.x $vf4, $vf5, $vf7x\n\t" \
+        "2:\n\t"
+
+#define FOLD_ANGLE \
+--- old
+        "move $6, $31\n\t" \
+        "jal _sceVu0ecossin\n\t" \
+        " nop\n\t" \
+        "move $31, $6\n\t"
+--- new
+        ECOSSIN
+
+=== 004B3D88
+A mistake of the decompilation. Nine functions update the part that an actor is in. The function of the part has two parameters, itself and the place that holds it. The source passes the
+second one only in one of the two branches; in the original it is in its register in both.
+--- old
+        if (ready) ((int (*)())(*child)[method/4])(child);
+        else ((int (*)())(*child)[method/4])(child,slot);
+--- new
+        ((int (*)())(*child)[method/4])(child,slot);
+
+=== 00217FE4
+A mistake of the decompilation. 0037381C copies two names that lie side by side, 64 bytes, and gets only the address of the first one. The source has two single variables, and nobody reads the second
+one, so a compiler of today drops it: the object then waits for something without a name, and the hammers in bay_e and the pendulum in hong_e never move.
+--- old
+    Key name;
+    Key k;
+--- new
+    Key names[2];
+    Key &name = names[0], &k = names[1];

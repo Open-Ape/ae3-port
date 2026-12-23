@@ -1,0 +1,2 @@
+/* The few lines that ps2float/ needs of the standard headers: the image is built without a C library. */
+#include <stddef.h>

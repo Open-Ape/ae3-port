@@ -1,0 +1,3 @@
+// Names with a PS2 address that the decompilation's config/ does not list, in its format. Each line says where the address
+// comes from.
+_ZNSt6locale2id12_S_highwaterE = 0x0069E634; // type:data named in a comment in the source of 00419498

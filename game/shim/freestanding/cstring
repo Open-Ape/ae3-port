@@ -1,0 +1,7 @@
+/* See cstddef. */
+#ifndef FREESTANDING_CSTRING
+#define FREESTANDING_CSTRING
+#include <stddef.h>
+#define memcpy __builtin_memcpy
+#define memset __builtin_memset
+#endif

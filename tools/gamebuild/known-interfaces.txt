@@ -1,0 +1,105 @@
+# Places where the image's interfaces differ from the original's machine code and that do no harm: check_interfaces.py passes them over.
+# A line: what the check calls it (check_interfaces.py, or "pointer": check_pointers.py), the PS2 address of the function, the register, and the reason.
+# Every one was read by hand; of the two large families of "pointer" (the same code 18 and 30 times) one function each, and in all of them the instruction
+# that fills the register.
+
+argument 003CD798 t1 reads a variable before it is set, and so does the original: the value is not used
+argument 0041DCA8 t1 __ieee754_expf in newlib reads a variable before it is set, and so does the original: the value is not used
+argument 00406270 a3 _sceVu0ecossin is called with registers of its own choice; its three callers have its code in place (game/fixes/sources.txt)
+argument 00421D78 t2 __divdi3 stores half of a structure that nothing has filled, and nobody reads that half
+argument 00421D78 t3 __divdi3 stores half of a structure that nothing has filled, and nobody reads that half
+argument 00421EA0 t0 64-bit division of libgcc: half of a structure that nothing has filled
+argument 00422550 t2 __moddi3 stores half of a structure that nothing has filled, and nobody reads that half
+argument 00422550 t3 __moddi3 stores half of a structure that nothing has filled, and nobody reads that half
+argument 00422680 t0 64-bit division of libgcc: half of a structure that nothing has filled
+argument 00422D48 t0 64-bit division of libgcc: half of a structure that nothing has filled
+argument 00423418 t0 64-bit division of libgcc: half of a structure that nothing has filled
+argument 00426090 a1 the unwinder of the C++ library stores all registers of its caller; the image has no exceptions
+argument 00426090 a2 the unwinder of the C++ library stores all registers of its caller; the image has no exceptions
+argument 00426090 a3 the unwinder of the C++ library stores all registers of its caller; the image has no exceptions
+argument 00426490 a3 the unwinder of the C++ library stores all registers of its caller; the image has no exceptions
+argument 00426670 a1 the unwinder of the C++ library stores all registers of its caller; the image has no exceptions
+argument 00426670 a2 the unwinder of the C++ library stores all registers of its caller; the image has no exceptions
+argument 00426670 a3 the unwinder of the C++ library stores all registers of its caller; the image has no exceptions
+
+result 00351630 v0:high its caller only stores the whole register on the stack and loads it again
+
+leftover 00117B8C f0 a constant 0.0 that the original loads and never uses
+leftover 003BD690 v0 qmfc2.i only waits until the program of VU0 has ended
+leftover 003BE100 v0 qmfc2.i only waits until the program of VU0 has ended
+leftover 0042B978 v0 longjmp does not return: this is what setjmp returns for the second time
+
+variable 0041CB70 t0 _M_open_mode writes at most "r+b" with its end; the distance that the check sees belongs to a table of its own
+variable 0041D2F8 a1 cos: the third number is only written for a precision that nobody asks for
+variable 0041D3D8 a0 cosf: the third number is only written for a precision that nobody asks for
+variable 0041D490 a0 sinf: the third number is only written for a precision that nobody asks for
+variable 0041D548 a1 sin: the third number is only written for a precision that nobody asks for
+variable 005CBF54 a0 the source declares one number of 16 bits where the original has two (class Handle). Every variable has 16 bytes in the image, so nothing is damaged; to be corrected in the decompilation
+
+# Calls through pointers (check_pointers.py): the original has something in this register that is no argument.
+pointer 001727D8 a1 `self` from behind the branch, for the other way: the same function is called once more without it
+pointer 0017C27C a1 `self` from behind the branch, for the other way: the same function is called once more without it
+pointer 0017C4F4 a1 `self` from behind the branch, for the other way: the same function is called once more without it
+pointer 0017C76C a1 `self` from behind the branch, for the other way: the same function is called once more without it
+pointer 0018093C a1 `self` from behind the branch, for the other way: the same function is called once more without it
+pointer 00180BB4 a1 `self` from behind the branch, for the other way: the same function is called once more without it
+pointer 00182C30 a1 `self` from behind the branch, for the other way: the same function is called once more without it
+pointer 00182EA8 a1 `self` from behind the branch, for the other way: the same function is called once more without it
+pointer 00183120 a1 `self` from behind the branch, for the other way: the same function is called once more without it
+pointer 00188CB4 a1 `self` from behind the branch, for the other way: the same function is called once more without it
+pointer 00188F2C a1 `self` from behind the branch, for the other way: the same function is called once more without it
+pointer 001891A4 a1 `self` from behind the branch, for the other way: the same function is called once more without it
+pointer 0018941C a1 `self` from behind the branch, for the other way: the same function is called once more without it
+pointer 00189694 a1 `self` from behind the branch, for the other way: the same function is called once more without it
+pointer 0018990C a1 `self` from behind the branch, for the other way: the same function is called once more without it
+pointer 0018B4C8 a1 `self` from behind the branch, for the other way: the same function is called once more without it
+pointer 0018BC64 a1 `self` from behind the branch, for the other way: the same function is called once more without it
+pointer 0023C1D8 a1 the number of the loop before, from behind its branch
+pointer 0025B36C a1 the address of the table that the function was found in
+pointer 003D7180 a2 expat: a number from the calculation before
+pointer 003D7780 a2 expat: a number from the calculation before
+pointer 003D9790 a2 expat: a number from the calculation before
+pointer 003DD7B0 a1 expat: a number from the calculation before
+pointer 003DD9A0 a1 expat: a number from the calculation before
+pointer 00401950 a1 an address that the function needs later; the commands have one argument
+pointer 0040CF68 a3 Sony's movie library: what an earlier call of the function has left; the callback has three arguments
+pointer 0041BC28 a3 the C++ library: a flag that is tested before the call
+pointer 0048E938 t0 the serial number of the hit on its way into the message on the stack
+pointer 004A12C0 a3 the address of an entry in a table, made from the third argument
+pointer 004A1364 a3 the address of an entry in a table, made from the third argument
+pointer 004A1C38 a3 the address of an entry in a table, made from the third argument
+pointer 004A1CDC a3 the address of an entry in a table, made from the third argument
+pointer 004A36E4 a1 `self` from behind the branch, for the other way: the same function is called once more without it
+pointer 004A9B70 a3 the address of an entry in a table, made from the third argument
+pointer 004A9C14 a3 the address of an entry in a table, made from the third argument
+pointer 004AA808 a3 the address of an entry in a table, made from the third argument
+pointer 004AA8AC a3 the address of an entry in a table, made from the third argument
+pointer 004AB060 a3 the address of an entry in a table, made from the third argument
+pointer 004AB104 a3 the address of an entry in a table, made from the third argument
+pointer 004AB924 a3 the address of an entry in a table, made from the third argument
+pointer 004AB9C8 a3 the address of an entry in a table, made from the third argument
+pointer 004AC64C a3 the address of an entry in a table, made from the third argument
+pointer 004AC6F0 a3 the address of an entry in a table, made from the third argument
+pointer 004AD38C a3 the address of an entry in a table, made from the third argument
+pointer 004AD430 a3 the address of an entry in a table, made from the third argument
+pointer 004ADF54 a3 the address of an entry in a table, made from the third argument
+pointer 004ADFF8 a3 the address of an entry in a table, made from the third argument
+pointer 004AEBE0 a3 the address of an entry in a table, made from the third argument
+pointer 004AEC84 a3 the address of an entry in a table, made from the third argument
+pointer 004AF710 a3 the address of an entry in a table, made from the third argument
+pointer 004AF7B4 a3 the address of an entry in a table, made from the third argument
+pointer 004B04C4 a3 the address of an entry in a table, made from the third argument
+pointer 004B0568 a3 the address of an entry in a table, made from the third argument
+pointer 004B10DC a3 the address of an entry in a table, made from the third argument
+pointer 004B1180 a3 the address of an entry in a table, made from the third argument
+pointer 004B1F7C a1 the flag that was tested before; the function asks for the state of the actor and has one argument
+pointer 004B22D8 a3 the address of an entry in a table, made from the third argument
+pointer 004B237C a3 the address of an entry in a table, made from the third argument
+pointer 004B6858 a3 the address of an entry in a table, made from the third argument
+pointer 004B68FC a3 the address of an entry in a table, made from the third argument
+pointer 004F7910 t0 the address of the table of virtual functions itself
+pointer 004F8530 t0 the address of the table of virtual functions itself
+pointer 005884B4 a1 eight times an index, for an address on the stack
+pointer 005E0CE0 t2 part of the message that goes to the stack
+beside 001EF084 a1 the called function copies a text by its length; the distance that the check sees belongs to a loop whose end it does not know
+beside 005CBF54 a0 the same as under "variable": the source declares one number of 16 bits where the original has two (class Handle). Every variable has 16 bytes in the image, and nobody writes the second one

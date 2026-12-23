@@ -1,7 +1,8 @@
 Corrections that single sources of the decompilation need before clang can read them. tools/gamebuild/fixes.py applies
 them and explains the format: a source is named by the PS2 address of a function in it, because its own name may change. None of
-the corrections changes what the game does. Where the reason begins with "A mistake of the decompilation", the source matches and still says something else
-than the original does; such a correction belongs into the decompilation and can go when it is there.
+the corrections changes what the game does, except those whose reason begins with "A mistake of the original". Where the reason begins
+with "A mistake of the decompilation", the source matches and still says something else than the original does; such a correction belongs
+into the decompilation and can go when it is there.
 
 === 0024FA04
 The constructor fills the constant member through a cast. clang wants an initializer for it, which would be one more call.
@@ -270,3 +271,23 @@ one, so a compiler of today drops it: the object then waits for something withou
 --- new
     Key names[2];
     Key &name = names[0], &k = names[1];
+
+=== 003BBF80
+A mistake of the original, see docs/original-mistakes.md. This function writes the GS registers of a surface. A surface whose material says
+nothing about how its texture repeats (CLAMP_1, register 8) was drawn with the setting of the surface before it. Now it gets the usual one: 0.
+--- old
+    count = p - start;
+    start[-2].w[1] = count + 1;
+--- new
+    {
+        QW *set = start;
+        while (set < p && set->d[1] != 8)
+            set++;
+        if (set == p) {
+            p->d[0] = 0;
+            p->d[1] = 8;
+            p++;
+        }
+    }
+    count = p - start;
+    start[-2].w[1] = count + 1;

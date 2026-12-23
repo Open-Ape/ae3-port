@@ -1,4 +1,4 @@
-/* Study shim: declares what EE GCC 3.2 has built in and a PC compiler does not. Force-included with -include. */
+/* Declares what EE GCC 3.2 has built in and a PC compiler does not. For the tests; included in front of everything with -include. */
 #ifndef EE_SHIM_H
 #define EE_SHIM_H
 typedef float __ee_f4 __attribute__((vector_size(16)));

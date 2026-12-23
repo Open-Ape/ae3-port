@@ -177,7 +177,7 @@ static void made_vu0(int copies)
 
     const std::vector<uint8_t> particles = program("PARTICLES_PROGRAM", "particles");
     for (int k = 0; k < copies * 200 && !particles.empty(); k++)
-        for (uint32_t start : {0x0000u, 0x04A8u, 0x0A20u}) {
+        for (uint32_t start : {0x0000u, 0x04A0u, 0x0A20u}) {
             Run r = {};
             r.start = start;
             r.top = (uint32_t)whole(0, 1) * 229;
@@ -196,8 +196,8 @@ static void made_vu0(int copies)
             d.set(t + 13, v4{0, 0, 1, 0});
             d.set(t + 14, v4{1, 1, 1, 0});
             d.set(t + 15, vector(0.01f, 0.5f));
-            const v4 tag = (v4)ee_u4{start == 0x4A8 ? 2u | 0x8000 : 1u | 0x8000, start == 0x4A8 ? 0x20000000u : 0x50000000u, start == 0x4A8 ? 0x52u : 0x52521u, 0};
-            d.set(t + 16, start == 0x4A8 ? tag : (v4)ee_i4{whole(0, 255), whole(0, 255), whole(0, 255), whole(0, 128)});
+            const v4 tag = (v4)ee_u4{start == 0x4A0 ? 2u | 0x8000 : 1u | 0x8000, start == 0x4A0 ? 0x20000000u : 0x50000000u, start == 0x4A0 ? 0x52u : 0x52521u, 0};
+            d.set(t + 16, start == 0x4A0 ? tag : (v4)ee_i4{whole(0, 255), whole(0, 255), whole(0, 255), whole(0, 128)});
             d.set(t + 17, tag);
             r.before.vf[0][3] = 0x3F800000;
             char label[40];

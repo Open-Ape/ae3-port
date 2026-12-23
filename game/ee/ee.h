@@ -1,7 +1,9 @@
 // PS2 instructions as C++ functions. One function per instruction, named after it.
 //
-// EE_EXACT defined:  float arithmetic bit for bit like the console (ps2float/, link ps2float.c).
-// otherwise:         SSE. The caller has set MXCSR to truncate, flush to zero, denormals are zero.
+// EE_EXACT defined:  float arithmetic bit for bit like the console, four numbers at a time (ps2_exact_simd.h).
+// EE_SOFT too:       the same results from software arithmetic, for tests (ps2float/, link ps2float.c). Ignores MXCSR.
+// otherwise:         SSE.
+// Without EE_SOFT the caller has set MXCSR to truncate, flush to zero, denormals are zero.
 // Everything that is not float arithmetic is the same code, and the console's result, in both forms.
 //
 // Vector registers: lane 0 = lowest word = x. Destination masks and fields are the bits
@@ -12,8 +14,13 @@
 
 #include <stdint.h>
 #include <smmintrin.h>
-#ifdef EE_EXACT
+#ifdef EE_SOFT
+#ifndef EE_EXACT
+#define EE_EXACT
+#endif
 #include "ps2float/ps2float.h"
+#elif defined(EE_EXACT)
+#include "ps2_exact_simd.h"
 #endif
 
 typedef float ee_v4 __attribute__((vector_size(16)));
@@ -117,7 +124,17 @@ EE_FN ee_v4 ee_itofv(ee_v4 a, int fraction)
 
 // ---------------------------------------------------------------- float arithmetic, four lanes
 
-#ifdef EE_EXACT
+#if defined(EE_EXACT) && !defined(EE_SOFT)
+// Accumulator overflow is not carried from one instruction to the next; see README.
+EE_FN ee_v4 ee_addv(ee_v4 a, ee_v4 b) { return (ee_v4)ps2x_exact::add((__m128)a, (__m128)b); }
+EE_FN ee_v4 ee_subv(ee_v4 a, ee_v4 b) { return (ee_v4)ps2x_exact::sub((__m128)a, (__m128)b); }
+EE_FN ee_v4 ee_mulv(ee_v4 a, ee_v4 b) { return (ee_v4)ps2x_exact::mul((__m128)a, (__m128)b); }
+EE_FN ee_v4 ee_maddv(ee_v4 acc, ee_v4 a, ee_v4 b) { return (ee_v4)ps2x_exact::madd((__m128)acc, (__m128)a, (__m128)b); }
+EE_FN ee_v4 ee_msubv(ee_v4 acc, ee_v4 a, ee_v4 b) { return (ee_v4)ps2x_exact::msub((__m128)acc, (__m128)a, (__m128)b); }
+EE_FN float ee_div1(float a, float b) { return ps2x_exact::any::div(a, b); }
+EE_FN float ee_sqrt1(float a) { return ps2x_exact::any::sqrt(a); }
+EE_FN float ee_rsqrt1(float a, float b) { return ps2x_exact::any::rsqrt(a, b); }
+#elif defined(EE_EXACT)
 // Accumulator overflow is not carried from one instruction to the next (last argument 0); see README.
 #define EE_LANES(expr) ee_u4 r; for (int i = 0; i < 4; i++) r[i] = ps2f_raw(expr); return (ee_v4)r
 EE_FN ee_v4 ee_addv(ee_v4 a, ee_v4 b) { const ee_u4 x = (ee_u4)a, y = (ee_u4)b; EE_LANES(ps2f_add(x[i], y[i])); }
@@ -156,9 +173,11 @@ EE_FN ee_v4 ee_macv(ee_v4 acc, ee_v4 product, bool negate)
 }
 EE_FN ee_v4 ee_maddv(ee_v4 acc, ee_v4 a, ee_v4 b) { return ee_macv(acc, ee_mulv(a, b), false); }
 EE_FN ee_v4 ee_msubv(ee_v4 acc, ee_v4 a, ee_v4 b) { return ee_macv(acc, ee_mulv(a, b), true); }
+// The result of a division or a root stops at 7F7FFFFF. The compiled C code adds and multiplies with the PC's own instructions, and for
+// those 7FFFFFFF is a NaN: a length of zero would leave NaNs in the game's variables, where the console has zeros.
 EE_FN float ee_with_sign(__m128 r, uint32_t sign)
 {
-    return ee_float((ee_bits(ee_getx(ee_fout(r))) & 0x7FFFFFFFu) | (sign & 0x80000000u));
+    return ee_float((ee_bits(ee_getx((ee_v4)ee_fin((ee_v4)r))) & 0x7FFFFFFFu) | (sign & 0x80000000u));
 }
 EE_FN float ee_div1(float a, float b)
 {
@@ -398,7 +417,17 @@ enum { EE_OP_ADD, EE_OP_SUB, EE_OP_MUL, EE_OP_MADD, EE_OP_MSUB };
 EE_FN uint32_t ee_vmac_flags(int op, int mask, ee_v4 acc, ee_v4 fs, ee_v4 ft)
 {
     uint32_t mac = 0;
-#ifdef EE_EXACT
+#if defined(EE_EXACT) && !defined(EE_SOFT)
+    ps2x_exact::Flags f;
+    const __m128 a = (__m128)fs, b = (__m128)ft, c = (__m128)acc;
+    if (op == EE_OP_ADD) ps2x_exact::add(a, b, f);
+    else if (op == EE_OP_SUB) ps2x_exact::sub(a, b, f);
+    else if (op == EE_OP_MUL) ps2x_exact::mul(a, b, f);
+    else if (op == EE_OP_MADD) ps2x_exact::madd(c, a, b, f);
+    else ps2x_exact::msub(c, a, b, f);
+    for (int i = 0; i < 4; i++)
+        if (mask >> i & 1) mac |= ((f.zero >> i & 1) | (f.sign >> i & 1) << 4 | (f.under >> i & 1) << 8 | (f.over >> i & 1) << 12) << (3 - i);
+#elif defined(EE_EXACT)
     const ee_u4 c = (ee_u4)acc, x = (ee_u4)fs, y = (ee_u4)ft;
     for (int i = 0; i < 4; i++) {
         if (!(mask >> i & 1)) continue;
@@ -449,6 +478,7 @@ EE_FN ee_v4 ee_pcpyud(ee_v4 rs, ee_v4 rt) { return EE_SHUF(rs, rt, 2, 3, 6, 7); 
 EE_FN ee_v4 ee_pcpyh(ee_v4 rt) { return (ee_v4)EE_SHUF((ee_h8)rt, (ee_h8)rt, 0, 0, 0, 0, 4, 4, 4, 4); }
 EE_FN ee_v4 ee_pinteh(ee_v4 rs, ee_v4 rt) { return (ee_v4)EE_SHUF((ee_h8)rt, (ee_h8)rs, 0, 8, 2, 10, 4, 12, 6, 14); }
 EE_FN ee_v4 ee_prot3w(ee_v4 rt) { return EE_SHUF(rt, rt, 1, 2, 0, 3); }
+EE_FN ee_v4 ee_pexcw(ee_v4 rt) { return EE_SHUF(rt, rt, 0, 2, 1, 3); }
 EE_FN ee_v4 ee_pand(ee_v4 rs, ee_v4 rt) { return (ee_v4)((ee_ud2)rs & (ee_ud2)rt); }
 EE_FN ee_v4 ee_por(ee_v4 rs, ee_v4 rt) { return (ee_v4)((ee_ud2)rs | (ee_ud2)rt); }
 EE_FN ee_v4 ee_pxor(ee_v4 rs, ee_v4 rt) { return (ee_v4)((ee_ud2)rs ^ (ee_ud2)rt); }
@@ -533,8 +563,9 @@ template <class T> EE_FN T ee_load(uint64_t a) { T v; __builtin_memcpy(&v, (cons
 template <class T> EE_FN void ee_store(uint64_t a, T v) { __builtin_memcpy((void *)(uintptr_t)a, &v, sizeof v); }
 EE_FN ee_v4 ee_lq(uint64_t a) { return ee_load<ee_v4>(a & ~15ull); }
 EE_FN void ee_sq(uint64_t a, ee_v4 v) { ee_store(a & ~15ull, v); }
-EE_FN ee_v4 ee_lqc2(uint64_t a) { return ee_load<ee_v4>(a); } // the console stops at an unaligned address
-EE_FN void ee_sqc2(uint64_t a, ee_v4 v) { ee_store(a, v); }
+// The lowest four bits of the address count as 0 here too: the influences of a model's bones have other things in them (vertex_skinning.c).
+EE_FN ee_v4 ee_lqc2(uint64_t a) { return ee_load<ee_v4>(a & ~15ull); }
+EE_FN void ee_sqc2(uint64_t a, ee_v4 v) { ee_store(a & ~15ull, v); }
 EE_FN uint64_t ee_lb(uint64_t a) { return (uint64_t)(int64_t)ee_load<int8_t>(a); }
 EE_FN uint64_t ee_lbu(uint64_t a) { return ee_load<uint8_t>(a); }
 EE_FN uint64_t ee_lh(uint64_t a) { return (uint64_t)(int64_t)ee_load<int16_t>(a); }
@@ -544,7 +575,10 @@ EE_FN uint64_t ee_lwu(uint64_t a) { return ee_load<uint32_t>(a); }
 EE_FN uint64_t ee_ld(uint64_t a) { return ee_load<uint64_t>(a); }
 EE_FN void ee_sb(uint64_t a, uint64_t v) { ee_store(a, (uint8_t)v); }
 EE_FN void ee_sh(uint64_t a, uint64_t v) { ee_store(a, (uint16_t)v); }
-EE_FN void ee_sw(uint64_t a, uint64_t v) { ee_store(a, (uint32_t)v); }
+// The two that the statements use for registers of the hardware as well. Each access counts there, and a loop that reads one is not empty: without
+// `volatile` the compiler takes the wait for the DMA controller away.
+EE_FN uint64_t ee_register(uint64_t a) { return ee_sx32(*(volatile uint32_t *)(uintptr_t)a); }
+EE_FN void ee_sw(uint64_t a, uint64_t v) { *(volatile uint32_t *)(uintptr_t)a = (uint32_t)v; }
 EE_FN void ee_sd(uint64_t a, uint64_t v) { ee_store(a, v); }
 EE_FN float ee_lwc1(uint64_t a) { return ee_load<float>(a); }
 EE_FN void ee_swc1(uint64_t a, float v) { ee_store(a, v); }

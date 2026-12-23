@@ -108,6 +108,9 @@ struct Model {
     }
 };
 
+// For numbers whose w is not used, and may be anything.
+v4 xyz_of(v4 v) { return blend(EE_W, v, zero()); }
+
 // ---------------------------------------------------------------- vertices
 
 void Model::transform_vertices()
@@ -115,8 +118,10 @@ void Model::transform_vertices()
     const Matrix object = matrix(OBJECT_TO_WORLD), camera = matrix(WORLD_TO_CLIP);
     const Matrix m = {turn(camera, object.x), turn(camera, object.y), turn(camera, object.z), transform(camera, object.w)};
     const int n = vertices("transform vertices"), v = first();
+    const bool usual = ordinary(m);
     for (int i = 0; i < n; i++) {
-        data.set(v + CLIP + i, transform(m, data[v + POSITIONS + i]));
+        const v4 p = data[v + POSITIONS + i];
+        data.set(v + CLIP + i, usual && ordinary(p) ? transform<Ordinary>(m, p) : transform(m, p));
         data.set(v + LIGHT + i, zero());
     }
 }
@@ -269,10 +274,16 @@ void Model::light_sky()
     at += 3;
     const int n = vertices("sky light"), v = first();
     const v4 half = add(zero(), all(0.5f));
+    const auto light = [&](auto with, v4 before, v4 normal) {
+        using With = decltype(with);
+        const v4 facing = sum_plain<With>(With::mul(up, normal));
+        const v4 above = With::madd(half, facing, all(0.5f)), below = With::msub(half, facing, all(0.5f));
+        return With::madd(With::madd(With::add(before, zero()), sky, above), ground, below);
+    };
+    const bool usual = ordinary(up, sky, ground);
     for (int i = 0; i < n; i++) {
-        const v4 facing = sum_plain(mul(up, normal(i)));
-        const v4 above = madd(half, facing, all(0.5f)), below = msub(half, facing, all(0.5f));
-        data.set(v + LIGHT + i, madd(madd(add(data[v + LIGHT + i], zero()), sky, above), ground, below));
+        const v4 before = data[v + LIGHT + i], direction = xyz_of(normal(i));
+        data.set(v + LIGHT + i, usual && ordinary(before, direction) ? light(Ordinary{}, before, direction) : light(General{}, before, direction));
     }
 }
 
@@ -428,10 +439,14 @@ void Model::draw(bool generated)
     else draw_whole(generated, tag_y);
 }
 
-struct Screen { v4 scale, offset; v4 operator()(v4 p) const { return madd(mul(scale, p), offset, wwww(p)); } };
+struct Screen {
+    v4 scale, offset;
+    template <class With = General> v4 place(v4 p) const { return With::madd(With::mul(scale, p), offset, wwww(p)); }
+};
 
+template <class With = General> v4 to_color(v4 v) { return With::at_most(With::at_least_zero(v), 255.0f); }
 // Fog from 1 / w, 0 to 255.
-v4 fog_of(v4 fog, v4 q) { return clamp(madd(mul(all(1.0f), zzzz(fog)), wwww(fog), q), 0.0f, 255.0f); }
+template <class With = General> v4 fog_of(v4 fog, v4 q) { return to_color<With>(With::madd(With::mul(all(1.0f), zzzz(fog)), wwww(fog), q)); }
 
 // A strip that needs no clipping.
 void Model::draw_whole(bool generated, int tag_y)
@@ -440,17 +455,29 @@ void Model::draw_whole(bool generated, int tag_y)
     const int colors = base + data.integer(BATCH, Y), coordinates = base + data.integer(BATCH, X), packet = take_buffer();
     const Screen screen = {data[CLIP_TO_SCREEN], data[CLIP_TO_SCREEN + 1]};
     const v4 color_scale = data[COLOR_SCALE], ambient = data[AMBIENT], fog = data[FOG];
+    const bool usual = ordinary(screen.scale, screen.offset, color_scale, ambient, zzzz(fog), wwww(fog));
     for (int i = 0; i < n; i++) {
         const int index = data.integer(indices + i, X), out = packet + 1 + VERTEX_WORDS * i;
-        const v4 p = screen(data[CLIP + index]), q = divide(all(1.0f), 0, p, 3);
-        const v4 light = madd(mul(data[LIGHT + index], color_scale), ambient, color_scale);
-        const v4 texture = generated ? data[GENERATED + index] : data[coordinates + i];
-        const v4 place = to_int4(blend(EE_W, mul(p, q), fog_of(fog, q)));
-        data.set_w(out + FOG_WORD, place);
-        data.set_xyz(out + TEXTURE_WORD, mul(texture, q));
-        data.set(out + COLOR_WORD, to_int(clamp(mul(data[colors + i], light), 0.0f, 255.0f)));
-        data.set_xyz(out + PLACE_WORD, place);
-        data.set_integer(out + PLACE_WORD, W, index); // bit 15: do not draw the triangle that ends here
+        const v4 clip = data[CLIP + index], sum = data[LIGHT + index], color = data[colors + i];
+        const v4 texture = xyz_of(generated ? data[GENERATED + index] : data[coordinates + i]);
+        const auto write = [&](auto with, v4 p) {
+            using With = decltype(with);
+            const v4 q = With::one_by_w(p), light = With::madd(With::mul(sum, color_scale), ambient, color_scale);
+            const v4 place = to_int4(blend(EE_W, With::mul(p, q), fog_of<With>(fog, q)));
+            data.set_w(out + FOG_WORD, place);
+            data.set_xyz(out + TEXTURE_WORD, With::mul(texture, q));
+            data.set(out + COLOR_WORD, to_int(to_color<With>(With::mul(color, light))));
+            // Bit 15 of the index: do not draw the triangle that ends here
+            data.set(out + PLACE_WORD, blend(EE_W, place, all(ee_float((uint32_t)index & 0xFFFFu))));
+        };
+        if (usual && ordinary(clip, sum, color, texture)) {
+            const v4 p = screen.place<Ordinary>(clip);
+            if (ordinary_divisor(p)) {
+                write(Ordinary{}, p);
+                continue;
+            }
+        }
+        write(General{}, screen.place(clip));
     }
     data.set(packet, gif_tag(data[GIF_TAG], n | 0x8000, tag_y));
     swap_buffers(packet);
@@ -458,7 +485,16 @@ void Model::draw_whole(bool generated, int tag_y)
 }
 
 // Outside of the picture: bit 0 x > w, 1 x < -w, 2 y > w, 3 y < -w, 4 z > w, 5 z < -w.
-int outside(v4 p) { return (int)(ee_vclip(0, p, p) & 0x3F); }
+// The unit compares the sizes as integers, with denormals as zero.
+int outside(v4 p)
+{
+    const __m128i size = _mm_and_si128((__m128i)p, _mm_set1_epi32(0x7FFFFFFF));
+    const __m128i normal = _mm_and_si128(size, _mm_cmpgt_epi32(size, _mm_set1_epi32(0x007FFFFF)));
+    const int larger = _mm_movemask_ps((__m128)_mm_cmpgt_epi32(normal, _mm_shuffle_epi32(normal, 0xFF)));
+    const int negative = _mm_movemask_ps((__m128)p);
+    static const uint8_t apart[8] = {0, 1, 4, 5, 16, 17, 20, 21}; // bits 0 1 2 go to 0 2 4
+    return apart[larger & ~negative & 7] | apart[larger & negative & 7] << 1;
+}
 
 // A strip of which some triangles reach out of the picture. Those are left out of the strip and drawn one by one.
 void Model::draw_clipped(bool generated, int tag_y)
@@ -469,40 +505,48 @@ void Model::draw_clipped(bool generated, int tag_y)
     const v4 color_scale = data[COLOR_SCALE], ambient = data[AMBIENT], fog = data[FOG];
     data.set(packet, gif_tag(data[GIF_TAG], n | 0x8000, tag_y));
 
-    Corner corners[3] = {{ee_vf0(), {}, ee_vf0()}, {ee_vf0(), {}, ee_vf0()}, {}}; // the last three; corners[2] is the current one
+    const bool usual = ordinary(screen.scale, screen.offset, color_scale, ambient, zzzz(fog), wwww(fog));
+    Corner corners[3] = {}; // the last three; corners[2] is the current one
     int flags[3] = {0, 0, 0};
     for (int i = 0; i < n; i++) {
         const int raw = data.integer(indices + i, X), index = raw & 0x7FFF, out = packet + 1 + VERTEX_WORDS * i;
-        const v4 p = data[CLIP + index], s = screen(p), q = divide(all(1.0f), 0, s, 3);
-        const v4 scaled = mul(data[colors + i], color_scale);
-        v4 color = madd(mul(ambient, scaled), data[LIGHT + index], scaled);
+        const v4 p = data[CLIP + index], sum = data[LIGHT + index], own = data[colors + i];
         const v4 st = generated ? data[GENERATED + index] : data[coordinates + i];
-        corners[2] = {p, color, blend(EE_W, st, mul(all(1.0f), all(2048.0f)))};
         flags[2] = outside(p);
+        const auto write = [&](auto with, v4 s) {
+            using With = decltype(with);
+            const v4 q = With::one_by_w(s), scaled = With::mul(own, color_scale);
+            v4 color = With::madd(With::mul(ambient, scaled), sum, scaled);
+            corners[2] = {p, color, blend(EE_W, st, all(2048.0f))};
 
-        bool hidden = raw < 0; // bit 15
-        if (!hidden && i >= 2 && (flags[0] || flags[1] || flags[2])) {
-            hidden = true;
-            corners[2].color = minimum(color, all(255.0f));
-            if (!(flags[0] & flags[1] & flags[2])) { // not all three beyond the same side
-                const int outs = (flags[0] != 0) + (flags[1] != 0) + (flags[2] != 0);
-                const int link = generated ? 0x2720 / 8 : 0x24F8 / 8;
-                const int saved[10] = {n - i, out, raw, outs, flags[1] != 0, flags[2] != 0, 0x7FFF, link, at, return_address};
-                clip_triangle(corners, saved, fog);
+            bool hidden = raw < 0; // bit 15
+            if (!hidden && i >= 2 && (flags[0] || flags[1] || flags[2])) {
+                hidden = true;
+                corners[2].color = minimum(color, all(255.0f));
+                if (!(flags[0] & flags[1] & flags[2])) { // not all three beyond the same side
+                    const int outs = (flags[0] != 0) + (flags[1] != 0) + (flags[2] != 0);
+                    const int link = generated ? 0x2720 / 8 : 0x24F8 / 8;
+                    const int saved[10] = {n - i, out, raw, outs, flags[1] != 0, flags[2] != 0, 0x7FFF, link, at, return_address};
+                    // Here and in the clipper the program copies some registers by adding 0. That is visible only for -0 and denormals.
+                    const Corner cut[3] = {{corners[0].place, add(corners[0].color, zero()), add(corners[0].texture, zero())}, corners[1], corners[2]};
+                    clip_triangle(cut, saved, fog);
+                }
+                // The test for this side is the last one, and the program has already begun to park its numbers there.
+                else if ((flags[0] & flags[1] & flags[2]) == 1) data.set_integer(SAVED + 2, X, n - i);
             }
-            // The test for this side is the last one, and the program has already begun to park its numbers there.
-            else if ((flags[0] & flags[1] & flags[2]) == 1) data.set_integer(SAVED + 2, X, n - i);
-        }
-        color = maximum(minimum(color, all(255.0f)), zero());
-        const v4 fogged = add(fog_of(fog, q), hidden ? mul(all(1.0f), all(2048.0f)) : zero()); // 2048 * 16 = bit 15: do not draw
-        const v4 place = to_int4(blend(EE_W, mul(s, q), fogged));
-        data.set_xyz(out + TEXTURE_WORD, mul(st, q));
-        data.set(out + COLOR_WORD, to_int(color));
-        data.set(out + FOG_WORD, place);
-        data.set(out + PLACE_WORD, place);
-        corners[2].color = color;
-        // Here and in the clipper the program copies some registers by adding 0. That is visible only for -0 and denormals.
-        corners[0] = {corners[1].place, add(corners[1].color, zero()), add(corners[1].texture, zero())};
+            color = With::at_least_zero(With::at_most(color, 255.0f));
+            const v4 fogged = With::add(fog_of<With>(fog, q), all(hidden ? 2048.0f : 0.0f)); // 2048 * 16 = bit 15: do not draw
+            const v4 place = to_int4(blend(EE_W, With::mul(s, q), fogged));
+            data.set_xyz(out + TEXTURE_WORD, With::mul(xyz_of(st), q));
+            data.set(out + COLOR_WORD, to_int(color));
+            data.set(out + FOG_WORD, place);
+            data.set(out + PLACE_WORD, place);
+            corners[2].color = color;
+        };
+        const v4 s = usual && ordinary(p, sum, own, xyz_of(st)) ? screen.place<Ordinary>(p) : zero();
+        if (ordinary_divisor(s)) write(Ordinary{}, s);
+        else write(General{}, screen.place(p));
+        corners[0] = corners[1];
         corners[1] = corners[2];
         flags[0] = flags[1];
         flags[1] = flags[2];
@@ -571,7 +615,7 @@ void Model::clip_triangle(const Corner corners[3], const int saved[10], v4 fog)
     for (int i = 0; i < count; i++) {
         const Corner c = get(from + 3 * i);
         const int out = CLIPPED_PACKET + 1 + VERTEX_WORDS * i;
-        const v4 p = screen(c.place), q = divide(all(1.0f), 0, p, 3);
+        const v4 p = screen.place(c.place), q = divide(all(1.0f), 0, p, 3);
         data.set_w(out + FOG_WORD, to_int4(fog_of(fog, q)));
         data.set(out + TEXTURE_WORD, blend(EE_XYZ, c.texture, mul(c.texture, q)));
         data.set(out + COLOR_WORD, to_int(c.color));

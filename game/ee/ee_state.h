@@ -16,7 +16,9 @@
 //    624    16  lo       LO, LO1
 //    640    16  hi       HI, HI1
 //    656     4  status0  system control register Status ($12). ei and di change bit 16 (EIE), nothing else happens.
-//    660    60  unused, 0
+//    660    12  unused, 0
+//    672    16  vu0_word VU0 data memory, the first word
+//    688    32  unused, 0
 #ifndef EE_STATE_H
 #define EE_STATE_H
 
@@ -32,11 +34,14 @@ struct alignas(16) EeState {
     float facc;
     uint64_t lo[2], hi[2];
     uint32_t status0;
-    uint32_t unused[15];
+    uint32_t unused[3];
+    ee_v4 vu0_word;
+    uint32_t unused_too[8];
 };
 static_assert(sizeof(EeState) == 720, "documented layout");
 static_assert(offsetof(EeState, acc) == 512 && offsetof(EeState, vi) == 528 && offsetof(EeState, q) == 592, "documented layout");
-static_assert(offsetof(EeState, status) == 604 && offsetof(EeState, sa) == 616 && offsetof(EeState, lo) == 624 && offsetof(EeState, status0) == 656, "documented layout");
+static_assert(offsetof(EeState, status) == 604 && offsetof(EeState, sa) == 616 && offsetof(EeState, lo) == 624 && offsetof(EeState, status0) == 656
+    && offsetof(EeState, vu0_word) == 672, "documented layout");
 
 extern "C" EeState ee_state; // defined in ee_builtins.cpp
 

@@ -221,8 +221,11 @@ int main(int argc, char **argv)
 #if defined(VU_AS_RECORDED)
     printf("arithmetic: as recorded\n");
     _mm_setcsr(_mm_getcsr() | 0x6000);
+#elif defined(EE_SOFT)
+    printf("arithmetic: exact, in software\n");
 #elif defined(EE_EXACT)
     printf("arithmetic: exact\n");
+    _mm_setcsr(_mm_getcsr() | 0xE040);
 #else
     printf("arithmetic: fast\n");
     _mm_setcsr(_mm_getcsr() | 0xE040);

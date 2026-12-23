@@ -269,7 +269,7 @@ Random numbers: 23 bits; each step shifts left by one and puts bit 4 xor bit 22 
 
 - **0x0000 Lines** and **0x0A20 Flakes** draw two opposite corners of a rectangle with one depth. Alpha grows with the distance: `w / 100`, up to 1. Flakes
   also fade near the walls of the box: 6 times the distance as a fraction.
-- **0x04A8 LongLines** draws a line between two places with their own depth.
+- **0x04A0 LongLines** draws a line between two places with their own depth.
 - What is outside of the picture gets bit 15 in w of its place instead of being left out.
 - The loops of the original work on several particles at once, so there are always at least 3, 2 or 4 (Lines, Flakes, LongLines).
 

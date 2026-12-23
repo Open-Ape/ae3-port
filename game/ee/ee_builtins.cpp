@@ -6,7 +6,7 @@
 
 extern "C" {
 
-EeState ee_state = {{{0.0f, 0.0f, 0.0f, 1.0f}}, {}, {}, 0, 0, 0, 0, 0, 0, 0, 0, {}, {}, 0x00010001, {}}; // interrupts on
+EeState ee_state = {{{0.0f, 0.0f, 0.0f, 1.0f}}, {}, {}, 0, 0, 0, 0, 0, 0, 0, 0, {}, {}, 0x00010001, {}, {}, {}}; // interrupts on
 
 typedef float f4 __attribute__((vector_size(16)));
 typedef int i4 __attribute__((vector_size(16)));

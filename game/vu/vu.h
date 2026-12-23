@@ -30,7 +30,7 @@ void vu0_call(uint32_t address); // by the address in the vcallms instruction
 void vu1_model(Memory &memory, const Output &output, uint32_t top, bool single);
 
 // Rain, snow and dust. The three start addresses are three kinds of picture.
-enum class Particles { Lines = 0x0000, LongLines = 0x04A8, Flakes = 0x0A20 };
+enum class Particles { Lines = 0x0000, LongLines = 0x04A0, Flakes = 0x0A20 };
 void vu1_particles(Memory &memory, const Output &output, uint32_t top, Particles kind);
 
 // Movie pictures to RGB. `setup` reads the constants (start address 0x0000); they stay for all following blocks.

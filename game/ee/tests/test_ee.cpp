@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 #include "../ee_state.h"
-#ifndef EE_EXACT
+#ifndef EE_SOFT
 #include "../ps2float/ps2float.h" // here only for the expectations
 #endif
 #include "ee_shim.h"
@@ -783,6 +783,8 @@ static void other_fpu()
 #ifndef EE_EXACT // no infinity, no NaN other than the PS2's largest numbers
         for (float r : {ee_add_s(x, y), ee_sub_s(x, y), ee_mul_s(x, y), ee_div_s(x, y), ee_sqrt_s(x), ee_rsqrt_s(x, y), ee_madd_s(z, x, y), ee_msub_s(z, x, y)})
             result("no infinity, no NaN", false, !huge(ee_bits(r)) || (ee_bits(r) & 0x7FFFFFFF) == 0x7FFFFFFF, hex(a) + ", " + hex(b) + ": " + hex(ee_bits(r)));
+        for (float r : {ee_div_s(x, y), ee_div_s(x, 0.0f), ee_div_s(0.0f, 0.0f), ee_sqrt_s(x), ee_rsqrt_s(x, y), ee_rsqrt_s(x, 0.0f)})
+            result("a division gives a number for the PC", false, !huge(ee_bits(r)), hex(a) + ", " + hex(b) + ": " + hex(ee_bits(r)));
 #endif
     }
 }
@@ -804,12 +806,16 @@ int main(int argc, char **argv)
     if (argc < 2) { printf("usage: test_ee <folder \"tests\" of ps2autotests> [-v]\n"); return 2; }
     root = argv[1];
     verbose = argc > 2 && !strcmp(argv[2], "-v");
-#ifdef EE_EXACT
-    printf("exact form\n");
+#ifdef EE_SOFT
+    printf("exact form, software arithmetic\n");
     if (getenv("EE_TRUNCATE")) _mm_setcsr(_mm_getcsr() | 0xE040);
 #else
-    printf("fast form (truncate, flush to zero, denormals are zero)\n");
-    _mm_setcsr(_mm_getcsr() | 0xE040);
+#ifdef EE_EXACT
+    printf("exact form\n");
+#else
+    printf("fast form\n");
+#endif
+    _mm_setcsr(_mm_getcsr() | 0xE040); // truncate, flush to zero, denormals are zero
 #endif
     console_mmi();
     console_integer();

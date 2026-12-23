@@ -51,6 +51,7 @@ class Machine:
     def __init__(self, fl):
         self.fl = fl
         self.g, self.f = [0] * 32, [0] * 32
+        self.g[28] = 0x734070  # $gp never changes in the game
         self.vf, self.acc = [[0] * 4 for _ in range(32)], [0] * 4
         self.q = self.i = self.r = self.status = self.mac = self.clip = self.sa = self.facc = 0
         self.lo, self.hi, self.cond = [0, 0], [0, 0], False
@@ -138,6 +139,11 @@ def i2f(u, frac=0):
     return (0x80000000 if v < 0 else 0) | ((127 + top - frac) << 23) | (m & 0x7FFFFF)
 
 
+# What the interpreter leaves out, because it needs more than registers and memory.
+ELSEWHERE = {'vcallms': 'it runs a program of VU0, see game/vu/', 'vsqi': 'it writes to the memory of VU0', 'vlqi': 'it reads the memory of VU0',
+             'bc0f': 'it asks whether a transfer is finished', 'bc0t': 'it asks whether a transfer is finished'}
+
+
 def step(m, op, a):
     """One instruction that is not a jump."""
     def imm(t):
@@ -149,6 +155,8 @@ def step(m, op, a):
 
     if op in ('nop', 'sync', 'sync.l', 'sync.p', 'pref', 'vnop', 'vwaitq', 'ssnop'):
         return
+    if op.partition('.')[0] in ELSEWHERE:
+        raise Skip(ELSEWHERE[op.partition('.')[0]])
     if op.startswith('v') or op in ('lqc2', 'sqc2') or re.match(r'(qmtc2|qmfc2|cfc2|ctc2)', op):
         return vu(m, op, a, addr)
     lo = m.low
@@ -163,6 +171,8 @@ def step(m, op, a):
             return m.set_low(reg(a[0]), sx(m.status0))
         m.status0 = lo(reg(a[0])) & M32
         return
+    if op == 'mfc0' and a[1] == '$28':
+        raise Skip('it asks what the cache holds')
     if op in ('cache', 'mtps', 'mtpc'):
         return
     if op == 'break':
@@ -248,6 +258,9 @@ def step(m, op, a):
     if op == 'pinteh':
         s, t = (lanes(m.g[reg(x)], 16) for x in a[1:])
         return m.set_all(reg(a[0]), join([x for k in range(0, 8, 2) for x in (t[k], s[k])], 16))
+    if op == 'pexcw':
+        w = lanes(m.g[reg(a[1])])
+        return m.set_all(reg(a[0]), join([w[0], w[2], w[1], w[3]]))
     if op == 'prot3w':
         t = lanes(m.g[reg(a[1])])
         return m.set_all(reg(a[0]), join([t[1], t[2], t[0], t[3]]))
@@ -345,6 +358,8 @@ def vu(m, op, a, addr):
         n = int(re.fullmatch(r'\$?(?:vi)?(\d+)', a[1])[1])
         if n == 29 and op == 'cfc2':
             return m.set_low(reg(a[0]), 0)
+        if n == 28:
+            raise Skip('it stops VU0 or asks whether it runs')
         names = {16: 'status', 17: 'mac', 18: 'clip', 21: 'i', 22: 'q', 20: 'r'}
         if op == 'cfc2':
             return m.set_low(reg(a[0]), sx(getattr(m, names[n])))
@@ -606,6 +621,13 @@ SLOT = '''
 struct alignas(16) Slot { unsigned char b[16]; };
 template <class T> static T get(const Slot &s) { T v; memcpy(&v, s.b, sizeof v); return v; }
 template <class T> static void put(Slot &s, T v) { memset(s.b, 0, 16); memcpy(s.b, &v, sizeof v); }
+extern "C" void vu0_program(uint32_t) {} // the programs of VU0 have their own tests, game/vu/
+class Truncating { // as the game runs: truncate, flush to zero, denormals are zero
+    unsigned old = _mm_getcsr();
+public:
+    Truncating() { _mm_setcsr(old | 0xE040); }
+    ~Truncating() { _mm_setcsr(old); }
+};
 '''
 
 
@@ -624,7 +646,7 @@ def build(entries, folder, cxx):
             body = 'put(out[0], %s);' % call
         else:
             body = call + ';'
-        text += 'extern "C" void call_%s([[maybe_unused]] const Slot *in, [[maybe_unused]] Slot *out) { %s }\n' % (e['id'], body)
+        text += 'extern "C" void call_%s([[maybe_unused]] const Slot *in, [[maybe_unused]] Slot *out) { const Truncating mode; %s }\n' % (e['id'], body)
     path = os.path.join(folder, 'gen.cpp')
     with open(path, 'w') as f:
         f.write(text)

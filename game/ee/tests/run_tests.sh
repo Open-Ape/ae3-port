@@ -11,8 +11,8 @@ bad=0
 list=${CXX_LIST:-$(for c in g++ clang++; do command -v $c; done)}
 for cxx in $list; do
     $cxx -x c++ -O2 -c "$ee/ps2float/ps2float.c" -o "$tmp/ps2float.o" || exit 1
-    for form in fast exact; do
-        flag=; [ $form = exact ] && flag=-DEE_EXACT
+    for form in fast exact soft; do
+        case $form in fast) flag=;; exact) flag=-DEE_EXACT;; soft) flag=-DEE_SOFT;; esac
         for level in -O0 -O2; do
             echo "== $(basename "$cxx") $form $level"
             $cxx -std=c++17 $level -msse4.1 -Wall -Wextra $flag "$here/test_ee.cpp" "$ee/ee_builtins.cpp" "$tmp/ps2float.o" -o "$tmp/test_ee" || { bad=1; continue; }
@@ -20,9 +20,9 @@ for cxx in $list; do
             grep -E 'FAILED|^all' "$tmp/log"
         done
     done
-    # The exact form must not depend on the caller's rounding mode.
+    # The software arithmetic must not depend on the caller's rounding mode.
     EE_TRUNCATE=1 "$tmp/test_ee" "$tests" > "$tmp/log" || bad=1
-    echo "== $(basename "$cxx") exact, with MXCSR set to truncate"; grep -E 'FAILED|^all' "$tmp/log"
+    echo "== $(basename "$cxx") soft, with MXCSR set to truncate"; grep -E 'FAILED|^all' "$tmp/log"
     if [ -n "$decomp" ]; then
         src=$decomp/src/lib/libgcc-3.2
         # One file per function, as libgcc is built.

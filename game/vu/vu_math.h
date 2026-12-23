@@ -147,15 +147,59 @@ static inline v4 clamp(v4 v, float low, float high) { return minimum(maximum(v, 
 
 struct Matrix { v4 x, y, z, w; }; // the columns
 
-static inline v4 turn(const Matrix &m, v4 v) // without the offset
+// Two ways to calculate, for the loops that take the most time. They are chosen anew for each vertex, and their results are the same
+// to the last bit wherever Ordinary may be used.
+//
+// General is what stands above. In the fast form each of its operations limits its operands and its result, because the console has
+// neither infinity nor NaN. All of that has an effect only on numbers of 2^127 and more. Ordinary leaves it out, and so it is allowed
+// if every number that goes into a formula is ordinary(), below 2^30: no formula that uses it multiplies more than four of them.
+struct General {
+    static v4 add(v4 a, v4 b) { return vu::add(a, b); }
+    static v4 mul(v4 a, v4 b) { return vu::mul(a, b); }
+    static v4 madd(v4 sum, v4 a, v4 b) { return vu::madd(sum, a, b); }
+    static v4 msub(v4 sum, v4 a, v4 b) { return vu::msub(sum, a, b); }
+    static v4 one_by_w(v4 v) { return divide(all(1.0f), 0, v, 3); }
+    // Of results of the operations above
+    static v4 at_most(v4 v, float high) { return minimum(v, all(high)); }
+    static v4 at_least_zero(v4 v) { return maximum(v, zero()); }
+};
+#if defined(VU_AS_RECORDED) || defined(EE_EXACT)
+typedef General Ordinary;
+template <class... V> static inline bool ordinary(V...) { return false; }
+static inline bool ordinary_divisor(v4) { return false; }
+#else
+struct Ordinary {
+    static v4 add(v4 a, v4 b) { return (v4)_mm_add_ps((__m128)a, (__m128)b); }
+    static v4 mul(v4 a, v4 b) { return (v4)_mm_mul_ps((__m128)a, (__m128)b); }
+    static v4 madd(v4 sum, v4 a, v4 b) { return add(sum, mul(a, b)); }
+    static v4 msub(v4 sum, v4 a, v4 b) { return (v4)_mm_sub_ps((__m128)sum, (__m128)mul(a, b)); }
+    static v4 one_by_w(v4 v) { return (v4)_mm_div_ps((__m128)all(1.0f), (__m128)wwww(v)); }
+    // Of two equal numbers, 0 and -0 among them, these return the second.
+    static v4 at_most(v4 v, float high) { return (v4)_mm_min_ps((__m128)v, (__m128)all(high)); }
+    static v4 at_least_zero(v4 v) { return (v4)_mm_max_ps((__m128)v, (__m128)zero()); }
+};
+template <class... V> static inline bool ordinary(V... v) // every lane of all of them
 {
-    return madd(madd(mul(m.x, xxxx(v)), m.y, yyyy(v)), m.z, zzzz(v));
+    __m128i size = _mm_setzero_si128();
+    ((size = _mm_max_epi32(size, _mm_and_si128((__m128i)v, _mm_set1_epi32(0x7FFFFFFF)))), ...);
+    return _mm_movemask_epi8(_mm_cmpgt_epi32(size, _mm_set1_epi32(0x4E7FFFFF))) == 0;
 }
-static inline v4 transform(const Matrix &m, v4 v) { return madd(turn(m, v), m.w, wwww(v)); }
-static inline v4 transform_point(const Matrix &m, v4 v) { return madd(turn(m, v), m.w, all(1.0f)); } // as if v.w = 1
+static inline bool ordinary_divisor(v4 v) { return (bits_of(v, 3) & 0x7FFFFFFFu) > 0x30800000u; } // w: more than 2^-30
+#endif
+
+template <class With = General> static inline v4 turn(const Matrix &m, v4 v) // without the offset
+{
+    return With::madd(With::madd(With::mul(m.x, xxxx(v)), m.y, yyyy(v)), m.z, zzzz(v));
+}
+template <class With = General> static inline v4 transform(const Matrix &m, v4 v) { return With::madd(turn<With>(m, v), m.w, wwww(v)); }
+template <class With = General> static inline v4 transform_point(const Matrix &m, v4 v) // as if v.w = 1
+{
+    return With::madd(turn<With>(m, v), m.w, all(1.0f));
+}
+static inline bool ordinary(const Matrix &m) { return ordinary(m.x, m.y, m.z, m.w); }
 
 // The programs add the three products of a dot product in three ways. They differ in the last bits.
-static inline v4 sum_plain(v4 t) { return add(add(xxxx(t), yyyy(t)), zzzz(t)); }
+template <class With = General> static inline v4 sum_plain(v4 t) { return With::add(With::add(xxxx(t), yyyy(t)), zzzz(t)); }
 static inline v4 sum_ones(v4 t) { const v4 one = all(1.0f); return madd(madd(mul(one, xxxx(t)), one, yyyy(t)), one, zzzz(t)); }
 static inline v4 sum_mixed(v4 t) { return madd(add(xxxx(t), yyyy(t)), all(1.0f), zzzz(t)); }
 

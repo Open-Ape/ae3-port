@@ -14,7 +14,8 @@ How a statement is read:
 - $$vf4, ACC, Q, I, R, SA, HI, LO and the flags are the register state (ee_state.h). They are loaded at the start
   if the statement needs the old value and stored at the end if it changes them.
 - A named general or FPU register ($$8, $$f0) lives only inside the statement. If it is read before it is
-  written, it is 0 and the report says so.
+  written, it is 0 and the report says so. $gp holds the same address all the time.
+- vcallms calls the program of VU0 as a C++ function (game/vu/), with the register state as input and output.
 - A type of 64 bits or less fills the low half of a general register. If an instruction uses the upper half, it is
   0 and the report lists that under "assumes"; the original had there what the register held before.
 """
@@ -37,16 +38,17 @@ NAMES = {'zero': 0, 'at': 1, 'v0': 2, 'v1': 3, 'a0': 4, 'a1': 5, 'a2': 6, 'a3': 
          't4': 12, 't5': 13, 't6': 14, 't7': 15, 's0': 16, 's1': 17, 's2': 18, 's3': 19, 's4': 20, 's5': 21, 's6': 22,
          's7': 23, 't8': 24, 't9': 25, 'k0': 26, 'k1': 27, 'gp': 28, 'sp': 29, 'fp': 30, 'ra': 31}
 NOTHING = {'nop', 'vnop', 'vwaitq', 'sync', 'sync.l', 'sync.p', 'pref'}
+GLOBAL_POINTER = 0x00734070  # what the game's start code puts into $gp
 IMPOSSIBLE = {
     'syscall': 'calls the console\'s kernel; which operand is the service number is lost with the register pins',
-    'vcallms': 'runs a VU0 microprogram', 'vcallmsr': 'runs a VU0 microprogram',
-    'eret': 'returns from an exception', 'bc0f': 'waits for the DMA controller', 'bc0t': 'asks the DMA controller',
-    'vsqi': 'writes VU0 data memory', 'vlqi': 'reads VU0 data memory', 'jal': 'calls a function through registers',
+    'vcallmsr': 'runs a VU0 microprogram', 'eret': 'returns from an exception', 'jal': 'calls a function through registers',
 }
+# The condition of bc0t: all channels that D_PCR selects have finished their transfer (their bit in D_STAT is set).
+CHANNELS_DONE = '((ee_register(0x1000E010) | ~ee_register(0x1000E020)) & 0x3FF) == 0x3FF'
 MMI3 = {'ppacw', 'ppach', 'ppacb', 'pextlw', 'pextuw', 'pextlh', 'pextuh', 'pextlb', 'pextub', 'pcpyld', 'pcpyud', 'pinteh',
         'pand', 'por', 'pxor', 'pnor', 'paddw', 'paddh', 'paddb', 'psubw', 'psubb', 'pceqw', 'pceqb',
         'pmaxw', 'pminw', 'pmaxh', 'pminh'}
-MMI2 = {'pcpyh', 'prot3w'}
+MMI2 = {'pcpyh', 'prot3w', 'pexcw'}
 LOW_ONLY = {'pextlw', 'pextlh', 'pextlb', 'pcpyld'}     # use only the low halves of their sources
 HIGH_ONLY = {'pcpyud', 'pextuw', 'pextuh', 'pextub'}    # only the upper halves
 ALU3 = {'addu': 'addu', 'add': 'addu', 'subu': 'subu', 'daddu': 'daddu', 'and': 'and', 'or': 'or', 'xor': 'xor', 'nor': 'nor', 'sltu': 'sltu'}
@@ -299,7 +301,11 @@ class Statement:
         n = int(m[1]) if m[1].isdigit() else NAMES[m[1]]
         if n > 31:
             raise No('register "%s"' % text)
-        return self.name_var('r%d' % n, 'g', '$%s' % m[1]) if n else None
+        v = self.name_var('r%d' % n, 'g', '$%s' % m[1]) if n else None
+        if n == NAMES['gp']:
+            v.start = GLOBAL_POINTER
+            v.known.add('lo')
+        return v
 
     def name_var(self, name, kind, shown):
         if name not in self.named:
@@ -495,7 +501,7 @@ class Statement:
 
     @staticmethod
     def is_branch(op):
-        return op in ('b', 'j') or bool(re.fullmatch(r'(beq|bne|beqz|bnez|bc1f|bc1t)l?', op))
+        return op in ('b', 'j') or bool(re.fullmatch(r'(beq|bne|beqz|bnez|bc1f|bc1t|bc0f|bc0t)l?', op))
 
     def branch(self, line):
         """Condition, target number, likely."""
@@ -516,6 +522,9 @@ class Statement:
             cond = '%s %s %s' % (self.lo(args[0]), '==' if kind == 'beq' else '!=', self.lo(args[1]))
         elif kind in ('beqz', 'bnez'):
             cond = '%s %s 0' % (self.lo(args[0]), '==' if kind == 'beqz' else '!=')
+        elif kind in ('bc0f', 'bc0t'):
+            self.warn('asks the DMA controller, through its registers D_STAT and D_PCR')
+            cond = CHANNELS_DONE if kind == 'bc0t' else '!(%s)' % CHANNELS_DONE
         else:
             if not getattr(self, 'cond_known', False):
                 self.warn('the FPU condition is read before it is written: false')
@@ -564,8 +573,14 @@ class Statement:
         a = split_top(rest)
         if op in NOTHING:
             return
-        if op in IMPOSSIBLE or op.split('.')[0] in ('vsqi', 'vlqi'):
-            raise No('%s: %s' % (op, IMPOSSIBLE.get(op) or IMPOSSIBLE[op.split('.')[0]]))
+        if len(a) == 2 and (op in ALUI or op in ALU3):  # "addiu $4,8" is "addiu $4,$4,8"
+            a.insert(0, a[0])
+        if op in IMPOSSIBLE:
+            raise No('%s: %s' % (op, IMPOSSIBLE[op]))
+        if op == 'vcallms':
+            return self.vector_program(self.number(a[0]))
+        if op in ('vsqi.xyzw', 'vlqi.xyzw'):
+            return self.vector_memory(op, a)
         if op.startswith('v'):
             return self.vu(op, a)
         method = getattr(self, 'do_' + op.replace('.', '_'), None)
@@ -669,6 +684,25 @@ class Statement:
         self.emit('%s = %s %s;' % (self.state('status0', 'status0', True), old, change))
         self.warn('interrupts are only a bit in ee_state.status0; nothing is really switched')
 
+    def vector_program(self, address):
+        """vcallms: the program works on ee_state, so what this statement has set goes there first, and everything comes back."""
+        for name in sorted(self.state_written):
+            self.emit('ee_state.%s = %s;' % (self.state_names[name], name))
+        self.emit('vu0_program(%#xu);' % address)
+        self.body.append(None)  # function() puts the lines here that read everything again: only then is known what is used
+        self.q_pending = False
+
+    def vector_memory(self, op, a):
+        """The data memory of VU0. The game uses its first word, to keep a register: ($vi0++) stays 0."""
+        if a[1].replace(' ', '') != '($vi0++)':
+            raise No('%s: another place in VU0 data memory' % op)
+        if op == 'vsqi.xyzw':
+            value = self.vector(a[0])
+            self.emit('%s = %s;' % (self.state('word0', 'vu0_word', True), value))
+        else:
+            word = self.state('word0', 'vu0_word')
+            self.set_vector(a[0], 15, lambda old: word)
+
     def control_register(self, text):
         m = re.fullmatch(r'\$(\d+)', text)
         if not m or int(m[1]) != 12:
@@ -676,6 +710,9 @@ class Statement:
         self.warn('Status is ee_state.status0: only the interrupt bits 0 and 16 are set in it at the start')
 
     def do_mfc0(self, a):
+        if a[1] == '$28':
+            self.warn('there is no cache here: its tags say that no line is valid')
+            return self.set_lo(a[0], '0')
         self.control_register(a[1])
         self.set_lo(a[0], 'ee_sx32(%s)' % self.state('status0', 'status0'))
 
@@ -686,8 +723,8 @@ class Statement:
 
     def do_cache(self, a):
         kind = self.number(a[0])
-        if kind not in (0x14, 0x16):
-            raise No('cache %#x: reads a cache tag' % kind)
+        if kind not in (0x10, 0x14, 0x16):
+            raise No('cache %#x: unknown' % kind)
         self.warn('writing back or dropping a cache line does nothing here')
 
     def do_mtps(self, a): self.warn('performance counters do not exist here; no statement reads them')
@@ -802,8 +839,8 @@ class Statement:
         elif n in (21, 22):
             name = {21: 'i', 22: 'q'}[n]
             code = 'ee_sx32(ee_bits(%s))' % self.state(name, name)
-        elif n == 29:
-            self.warn('VPU_STAT is always 0: both vector units are idle')
+        elif n in (28, 29):
+            self.warn('FBRST is always 0' if n == 28 else 'VPU_STAT is always 0: both vector units are idle')
             code = '0'
         else:
             raise No('cfc2 $vi%d: reads the state of the VU hardware' % n)
@@ -825,6 +862,8 @@ class Statement:
         elif n in (21, 22):
             name = {21: 'i', 22: 'q'}[n]
             self.emit('%s = ee_float((uint32_t)%s);' % (self.state(name, name, True), value))
+        elif n == 28:
+            self.warn('a reset of the vector units: they have nothing to forget between two programs')
         else:
             raise No('ctc2 $vi%d: controls the VU hardware' % n)
 
@@ -948,15 +987,19 @@ class Statement:
                 out.append('// ' + re.sub(r'\s+', ' ', line.strip()).rstrip('\\'))
         out.append('extern "C" %s%see_asm_%s(%s)' % (result, '' if result.endswith('*') else ' ', ident, params))
         out.append('{')
+        again = ' '.join('%s = ee_state.%s;' % (name, self.state_names[name]) for name in sorted(self.state_names))
+        self.body = [again if line is None else line for line in self.body]
         used = ' '.join(self.body + values)
         for t, p in self.params:
             if not re.search(r'\b%s\b' % p, used):
                 out.append('    (void)%s;' % p)
         for v in self.vars:
             if re.search(r'\b%s\b' % v.name, used):
-                out.append('    [[maybe_unused]] %s %s%s;' % ('ee_u128' if v.kind == 'g' else 'ee_v4', v.name, ' = 0' if v.kind == 'g' else ' = {}'))
+                start = getattr(v, 'start', 0)
+                out.append('    [[maybe_unused]] %s %s%s;' % ('ee_u128' if v.kind == 'g' else 'ee_v4', v.name,
+                                                              ' = %#x' % start if start else ' = 0' if v.kind == 'g' else ' = {}'))
         for name in sorted(self.state_read | self.state_written):
-            kind = 'ee_v4' if re.match(r'vf|acc', name) else 'float' if name in ('q', 'i', 'facc') else 'EePair' if name in ('lo', 'hi') else 'uint32_t'
+            kind = 'ee_v4' if re.match(r'vf|acc|word', name) else 'float' if name in ('q', 'i', 'facc') else 'EePair' if name in ('lo', 'hi') else 'uint32_t'
             if name in ('lo', 'hi'):
                 value = '{{ee_state.%s[0], ee_state.%s[1]}}' % (name, name)
             else:
@@ -988,6 +1031,7 @@ HEAD = '''// Made by asm2cpp.py. Do not edit.
 #include "ee_state.h"
 
 union EePair { uint64_t d[2]; ee_v4 v; };
+extern "C" void vu0_program(uint32_t address); // vu::vu0_call of game/vu/
 '''
 
 

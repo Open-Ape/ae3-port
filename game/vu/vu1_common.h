@@ -4,6 +4,7 @@
 
 #include "vu.h"
 #include "vu_math.h"
+#include <string.h>
 
 namespace vu {
 
@@ -17,7 +18,12 @@ struct Data {
     void set_xyz(int address, v4 v) const { set_lanes(address, EE_XYZ, v); }
     void set_w(int address, v4 v) const { set_lanes(address, EE_W, v); }
     // The unit's integers have 16 bits: read with sign, written with zeros above.
-    int integer(int address, int lane) const { return (int16_t)bits_of((*this)[address], lane); }
+    int integer(int address, int lane) const
+    {
+        int16_t v; // the lower half of the lane
+        memcpy(&v, (const char *)&memory.word[address & 1023] + 4 * lane, sizeof v);
+        return v;
+    }
     void set_integer(int address, int lane, int value) const { set_lanes(address, 1 << lane, all(ee_float((uint32_t)value & 0xFFFFu))); }
 };
 

@@ -28,7 +28,6 @@ void unpack(const Picture& picture, std::uint32_t width, std::uint32_t rows, std
 Loaded& Textures::get(Format format, std::uint32_t block, std::uint32_t width64, std::uint32_t width,
                       std::uint32_t height, const PixelRect& read) {
     ++uses_;
-    if (bytes_ > most_bytes || sent_.size() + placed_.size() > most_textures) make_room();
     const auto texel_size = is_indexed(format) ? 1u : 4u;
     const auto rows = static_cast<std::uint32_t>(std::max(read.y1, 1));
     const auto* picture = mirror_.picture(block, width64, format);
@@ -77,14 +76,23 @@ Loaded& Textures::get(Format format, std::uint32_t block, std::uint32_t width64,
     return t;
 }
 
+// A film brings a large texture with every second field, and a driver can take a millisecond for making one and another for giving it back. So a new one gets
+// the texture of an old one with the same shape. What has been drawn with that stays as it is: the card does everything in its order.
 void Textures::make(Loaded& t, Format format, std::uint32_t width, std::uint32_t height) {
-    t.texture = pipeline_.texture(is_indexed(format) ? DXGI_FORMAT_R8_UINT : DXGI_FORMAT_R8G8B8A8_UNORM, width, height,
-                                  D3D11_BIND_SHADER_RESOURCE);
-    t.view = pipeline_.readable(t.texture.Get());
-    t.bytes = std::size_t{width} * height * (is_indexed(format) ? 1 : 4);
-    bytes_ += t.bytes;
-    ++made_;
-    t.width = width, t.height = height;
+    const auto bytes = std::size_t{width} * height * (is_indexed(format) ? 1 : 4);
+    const auto fitting = [&] { return std::ranges::find_if(spare_, [&](const Loaded& s) { return s.width == width && s.height == height && s.bytes == bytes; }); };
+    auto spare = fitting();
+    for (int i = 0; i < most_dropped && spare == spare_.end() && (bytes_ + bytes > most_bytes || sent_.size() + placed_.size() > most_textures); ++i)
+        drop_oldest(), spare = fitting();
+    if (spare != spare_.end()) {
+        t.texture = std::move(spare->texture), t.view = std::move(spare->view);
+        spare_.erase(spare);
+    } else {
+        t.texture = pipeline_.texture(is_indexed(format) ? DXGI_FORMAT_R8_UINT : DXGI_FORMAT_R8G8B8A8_UNORM, width, height, D3D11_BIND_SHADER_RESOURCE);
+        t.view = pipeline_.readable(t.texture.Get());
+        bytes_ += bytes, ++made_;
+    }
+    t.bytes = bytes, t.width = width, t.height = height;
 }
 
 void Textures::send(Loaded& t, Format format, std::uint32_t width) {
@@ -110,28 +118,16 @@ void Textures::send(Loaded& t, Format format, std::uint32_t width) {
     counts_.uploaded_bytes += texels_.size();
 }
 
-// Drops what was used longest ago until half of the room is free, so that this is seldom needed.
-void Textures::make_room() {
-    std::vector<std::pair<std::uint64_t, std::size_t>> ages; // each use has a number of its own
-    for (const auto& [key, t] : sent_) ages.emplace_back(t.last_use, t.bytes);
-    for (const auto& [key, t] : placed_) ages.emplace_back(t.last_use, t.bytes);
-    std::ranges::sort(ages);
-    std::uint64_t oldest_kept = uses_;
-    std::size_t bytes = 0, number = 0;
-    for (auto i = ages.rbegin(); i != ages.rend(); ++i) {
-        bytes += i->second;
-        if (bytes > most_bytes / 2 || ++number > most_textures / 2) break;
-        oldest_kept = i->first;
-    }
-    const auto drop_old = [&](auto& loaded) {
-        std::erase_if(loaded, [&](const auto& entry) {
-            if (entry.second.last_use >= oldest_kept) return false;
-            bytes_ -= entry.second.bytes;
-            ++dropped_;
-            return true;
-        });
+void Textures::drop_oldest() {
+    constexpr std::uint64_t just_now = 8; // uses: a draw has some textures at the same time
+    const auto age = [&](auto& loaded) { return loaded.size() ? uses_ - loaded.oldest().last_use : 0; };
+    const auto drop = [&](auto& loaded) {
+        if (auto& old = loaded.oldest(); old.view) spare_.push_back(std::move(old));
+        loaded.drop_oldest();
     };
-    drop_old(sent_), drop_old(placed_);
+    if (std::max(age(sent_), age(placed_)) < just_now) return;
+    age(sent_) > age(placed_) ? drop(sent_) : drop(placed_);
+    if (spare_.size() > most_spare) bytes_ -= spare_.front().bytes, ++dropped_, spare_.pop_front();
 }
 
 const Finished* Textures::finished(Loaded& t, std::span<Loaded* const> smaller, const std::array<std::uint32_t, 256>* colours, std::uint64_t palette,
@@ -144,12 +140,13 @@ const Finished* Textures::finished(Loaded& t, std::span<Loaded* const> smaller, 
     auto content = t.content;
     for (const auto* s : smaller) content = (content ^ s->content) * 0x9E3779B97F4A7C15u + 1;
     const std::array key{content, colours ? palette : 0, how};
-    if (const auto known = finished_.find(key); known != finished_.end()) return known->second.last_use = uses_, &known->second;
+    if (const auto* const known = finished_.find(key)) return known;
 
     if (t.counting_since + while_counting < uses_) t.counting_since = uses_, t.new_palettes = 0;
     if (t.new_palettes >= most_palettes) return nullptr;
     ++t.new_palettes;
-    if (finished_bytes_ > most_bytes || finished_.size() > most_textures) make_room_for_finished();
+    for (int i = 0; i < most_dropped && (finished_bytes_ > most_bytes || finished_.size() > most_textures); ++i)
+        finished_bytes_ -= finished_.oldest().bytes, ++dropped_, finished_.drop_oldest();
 
     const auto expanded = [&](std::uint32_t c) {
         if (alpha.bits == 8) return c;
@@ -186,29 +183,10 @@ const Finished* Textures::finished(Loaded& t, std::span<Loaded* const> smaller, 
     }
     f.view = pipeline_.readable(pipeline_.finished_texture(colours_.data(), t.width, t.height, static_cast<UINT>(smaller.size())).Get());
     f.bytes = count * 4;
-    f.last_use = uses_;
     finished_bytes_ += f.bytes, ++made_;
     ++counts_.uploads;
     counts_.uploaded_bytes += f.bytes;
-    return &finished_.emplace(key, std::move(f)).first->second;
-}
-
-// Drops the ones that nobody has used for the longest time, a quarter of all bytes.
-void Textures::make_room_for_finished() {
-    std::vector<std::pair<std::uint64_t, std::size_t>> by_age;
-    for (const auto& [key, f] : finished_) by_age.emplace_back(f.last_use, f.bytes);
-    std::ranges::sort(by_age);
-    std::size_t found = 0;
-    std::uint64_t last = 0;
-    for (const auto& [use, bytes] : by_age) {
-        if (found > finished_bytes_ / 4) break;
-        found += bytes, last = use;
-    }
-    std::erase_if(finished_, [&](const auto& entry) {
-        if (entry.second.last_use > last) return false;
-        finished_bytes_ -= entry.second.bytes, ++dropped_;
-        return true;
-    });
+    return &(finished_[key] = std::move(f));
 }
 
 Palettes::Palettes(Pipeline& pipeline, Mirror& mirror, Targets& targets, unsigned scale, Direct3D11::Counts& counts)

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdio>
 #include <functional>
 #include <iostream>
@@ -465,6 +466,44 @@ void limits(ID3D11Device* device) {
                 static_cast<unsigned long long>(k.palettes.dropped));
     CHECK(k.textures.dropped > start.textures.dropped && k.uploads.dropped && k.targets.dropped && k.palettes.dropped);
     CHECK(textures < 260 && uploads < 66 && targets <= 64);
+}
+
+// A film brings a new picture all the time, many more than are kept, beside a texture that stays. A new one takes the place of the oldest: from some time on the
+// card gets no more textures and gives none back. The same for little ones, of which the number is limited.
+void film(ID3D11Device* device) {
+    for (const bool little : {false, true}) {
+        Pair p(device, 39);
+        const int steps = little ? 12000 : 400, enough = little ? 9000 : 200;
+        const std::uint16_t w = little ? 8 : 512, h = little ? 8 : 512;
+        const auto all = p.some({0, 8, Format::C32, 0, 0, 1024, 512});
+        const Area stays{8000, 1, Format::C32, 0, 0, 64, 32};
+        p.upload(stays);
+        const auto sprite = [&](unsigned block, std::uint8_t width64, std::uint8_t log2_width, std::uint8_t log2_height, int x, int y, int u, int v) {
+            p.texture(Format::C32, block);
+            p.state.texture.width64 = width64, p.state.texture.log2_width = log2_width, p.state.texture.log2_height = log2_height;
+            p.sprite(x, y, 8, 8, u, v);
+        };
+        Direct3D11::Kept::Group then;
+        for (int i = 0; i < steps; ++i) {
+            const auto now = static_cast<std::uint16_t>(i % 3 == 2 ? h / 2 : h); // two shapes
+            const Area a{texture_page * 32, 8, Format::C32, 0, 0, w, now};
+            const auto from = all.begin() + i * 64; // no picture is like another one
+            p.upload(a, {from, from + w * now * 4});
+            (void)p.card->take_counts();
+            const int x = i % 31 * 8, y = i / 31 % 15 * 8;
+            sprite(a.block, a.width64, static_cast<std::uint8_t>(std::countr_zero(w)), static_cast<std::uint8_t>(std::countr_zero(now)), x, y, int(p.number(w - 7u)), int(p.number(now - 7u + (now < 8 ? 4 : 0))));
+            CHECK(p.card->take_counts().uploads == 1);
+            sprite(stays.block, 1, 6, 5, 248, y, int(p.number(56)), int(p.number(24)));
+            CHECK(p.card->take_counts().uploads == (i ? 0u : 1u)); // it is still there
+            const auto kept = p.card->kept().textures;
+            if (i == enough) then = kept;
+            if (i > enough) CHECK(kept.made == then.made && kept.dropped == then.dropped);
+            if (i % (steps / 4) == steps / 4 - 1) p.check_equal("film " + std::to_string(i));
+        }
+        std::printf("  %d pictures: %zu textures, %.0f MB; made %llu, given back %llu\n", steps, then.number, static_cast<double>(then.bytes) / (1 << 20),
+                    static_cast<unsigned long long>(then.made), static_cast<unsigned long long>(then.dropped));
+        CHECK(then.number <= 8192 + 8 && then.bytes <= 130u << 20);
+    }
 }
 
 // A filtered sprite with a pixel for each texel shows nothing of what lies beside it in the texture, also between the pixels of
@@ -1675,7 +1714,7 @@ int main(int count, char** arguments) try {
         {"blending", blending}, {"tests", tests}, {"texture formats and palettes", textures}, {"wrapping", wrapping}, {"combining and fog", combining},
         {"kinds of primitives", kinds}, {"scenes", scenes}, {"palettes that change", changing_palettes}, {"clearing", clearing},
         {"overlapping", self_reading}, {"lettering", lettering}, {"thin triangles", slivers},
-        {"copies and targets as textures", reuse}, {"lifetimes", long_life}, {"limits", limits}, {"other widths", other_widths}, {"edges of sprites", sprite_edges}, {"turned sprites", turned_sprites}, {"smaller pictures", smaller_pictures}, {"refused", refused}, {"showing", showing}, {"places and fields", places_and_fields}, {"reading back", reading_back}, {"palettes", palettes},
+        {"copies and targets as textures", reuse}, {"lifetimes", long_life}, {"limits", limits}, {"a film", film}, {"other widths", other_widths}, {"edges of sprites", sprite_edges}, {"turned sprites", turned_sprites}, {"smaller pictures", smaller_pictures}, {"refused", refused}, {"showing", showing}, {"places and fields", places_and_fields}, {"reading back", reading_back}, {"palettes", palettes},
         {"showing exactly", showing_exactly}, {"rows that nobody reads", unread_rows}, {"copies with a shift", shifted_copies}, {"shown edges", shown_edges},
         {"small uploads into a picture", small_uploads}, {"two widths", two_widths}, {"beside a picture", beside_a_picture}, {"colours as alpha", colours_as_alpha},
         {"alpha of a palette", alpha_of_a_palette}, {"behind a texture", behind_a_texture}, {"sent over a picture", sent_over_a_picture},

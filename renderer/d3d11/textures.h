@@ -1,13 +1,14 @@
 // The game's own textures and palettes, unpacked for the card and kept until something writes to their place.
 #pragma once
 
+#include "by_use.h"
 #include "mirror.h"
 #include "pipeline.h"
 #include "targets.h"
 
 #include "palette.h"
 
-#include <map>
+#include <deque>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -36,7 +37,6 @@ struct Finished {
     ComPtr<ID3D11ShaderResourceView> view;
     std::uint32_t lowest_alpha = 255, highest_alpha = 0;
     std::size_t bytes = 0;
-    std::uint64_t last_use = 0;
 };
 struct AlphaExpansion {
     std::uint32_t bits = 8; // 8: as it is, 1, or 0: none
@@ -58,30 +58,32 @@ public:
     // `smaller`: its smaller pictures, each half as large as the one before.
     [[nodiscard]] const Finished* finished(Loaded& t, std::span<Loaded* const> smaller, const std::array<std::uint32_t, 256>* colours, std::uint64_t palette,
                                            const AlphaExpansion& alpha);
-    [[nodiscard]] Direct3D11::Kept::Group kept() const {
-        return {sent_.size() + placed_.size() + finished_.size(), bytes_ + finished_bytes_, made_, dropped_};
+    [[nodiscard]] Direct3D11::Kept::Group kept() const { // those on the card
+        return {static_cast<std::size_t>(made_ - dropped_), bytes_ + finished_bytes_, made_, dropped_};
     }
 
 private:
     void make(Loaded& t, Format format, std::uint32_t width, std::uint32_t height);
     void send(Loaded& t, Format format, std::uint32_t width);
-    void make_room();
-    void make_room_for_finished();
-    // A movie brings a new picture with every field, so an age alone does not limit what is kept.
-    // Finished ones have as much room again.
+    void drop_oldest();
+    // A film brings a new picture with every second field, so an age alone does not limit what is kept. Finished ones have as much room again.
+    // Those that nobody has used for the longest time make room, and only a few at once: a driver can take a millisecond for each.
     static constexpr std::size_t most_bytes = 128u << 20, most_textures = 8192;
+    static constexpr int most_dropped = 32;
+    static constexpr std::size_t most_spare = 4;
 
     Pipeline& pipeline_;
     Mirror& mirror_;
     Direct3D11::Counts& counts_;
     // Games send many textures one after another to the same place. So what one upload brought is known by its content, and
     // only everything else by its place.
-    std::map<std::array<std::uint64_t, 7>, Loaded> sent_;
-    std::map<std::array<std::uint32_t, 5>, Loaded> placed_;
+    ByUse<std::array<std::uint64_t, 7>, Loaded> sent_;
+    ByUse<std::array<std::uint32_t, 5>, Loaded> placed_;
+    std::deque<Loaded> spare_; // the last ones that have been dropped, for new ones of the same shape
     std::vector<std::uint8_t> texels_; // of the one that is being unpacked
     std::size_t bytes_ = 0;
     std::uint64_t uses_ = 0, made_ = 0, dropped_ = 0;
-    std::map<std::array<std::uint64_t, 3>, Finished> finished_; // by the sums of texels and palette, and the alpha
+    ByUse<std::array<std::uint64_t, 3>, Finished> finished_; // by the sums of texels and palette, and the alpha
     std::vector<std::uint32_t> colours_; // of the one that is being finished
     std::size_t finished_bytes_ = 0;
 };

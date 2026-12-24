@@ -228,6 +228,7 @@ struct Screen::Parts { // they go in the opposite order
     CardLoad load;
     Fineness fineness; // for a scale that nobody has set
     double card_time = 0, card_longest = 0; // seconds that the card has worked
+    double card_now = 1;                    // for one of the last fields; long, as long as it has not said anything
     std::uint64_t card_fields = 0;          // for so many fields
     std::string card;
     bool shown = false;
@@ -251,7 +252,11 @@ struct Screen::Parts { // they go in the opposite order
     std::atomic<std::uint64_t> read_backs{0}; // how often the processor has waited for the card
 
     renderer::Pacer pacer;
+    renderer::Reserve reserve;
+    std::atomic<double> refresh{renderer::Pacer::field}; // seconds
     unsigned due = 1; // fields that the game may still run before it has to ask for a refresh
+    double due_since = 0; // the refresh for which they are due
+    double began = 0; // when the game has begun with this field
     double told = 0;
     std::uint64_t told_field = 0;
     unsigned marks = 0;
@@ -335,6 +340,7 @@ void Screen::make_device(bool again)
             p.looks_for_better = again && p.had_card;
             p.fineness.new_card(again || !p.card_number || renderer::is_integrated(device.Get())); // a card that was lost may have had too much to do
             p.looked = renderer::Presenter::now();
+            p.card_now = 1;
             p.scale = 0;
             fit_scale();
             p.new_device = true;
@@ -414,7 +420,7 @@ void Screen::draw(bool shows, bool late, const std::array<std::uint64_t, 15> &r,
             const double seconds = p.load.field_ends(p.presenter->device());
             if (seconds < 0)
                 return;
-            p.card_time += seconds, p.card_fields++;
+            p.card_time += seconds, p.card_fields++, p.card_now = seconds;
             p.card_longest = std::max(p.card_longest, seconds);
             if (!p.options.scale && !minimized) // a picture that nobody sees stays as fine as it is
                 p.fineness.field({seconds, p.scale, p.wanted, done.draws, late});
@@ -426,6 +432,7 @@ void Screen::draw(bool shows, bool late, const std::array<std::uint64_t, 15> &r,
         p.load.work_ends(); // from here on the card may have to wait for the screen, and that says nothing about how fast it is
         fit_scale();
         const auto surface = p.presenter->begin(form);
+        p.reserve.waited(p.presenter->waited(), p.card_now, p.refresh);
         if (r[0] & 3) { // a circuit is switched on: before the game's first picture there is nothing to show
             auto display = renderer::decode_display({r[0], r[2], r[7], r[8], r[9], r[10]});
             display.second_field = second_field;
@@ -568,14 +575,16 @@ void Screen::field()
     if (const auto presenter = p.presenter_now()) {
         if (p.window.screens_changed.exchange(false))
             presenter->screens_changed();
-        refresh = presenter->refresh();
+        p.refresh = refresh = presenter->refresh();
     }
     if (p.new_device.exchange(false))
         p.pacer.restart();
     if (p.due)
         p.due--;
     late = p.due && refresh < 1.02 * renderer::Pacer::field; // on a slower screen that says nothing: the game always runs some fields there that it cannot show
-    const bool shows = saves || renderer::Pacer::shows(p.due, refresh, p.done_count != p.asked_count);
+    const double done = renderer::Presenter::now();
+    const bool wanted = p.pacer.shows(p.due, refresh, p.done_count != p.asked_count, done - p.due_since, done - p.began);
+    const bool shows = saves || (wanted && !p.reserve.takes_one());
     end(shows);
     wait_for_all_but(1); // the picture before has to be on its way: never more than one behind
     speed.shown(shows, late);
@@ -584,14 +593,14 @@ void Screen::field()
             throw std::runtime_error("the window has been closed");
         try {
             if (const auto presenter = p.presenter_now()) {
-                p.due = p.pacer.due(presenter->wait_for_refresh(false), refresh);
+                p.due = p.pacer.due(p.due_since = presenter->wait_for_refresh(false), refresh);
                 continue;
             }
         } catch (const renderer::DeviceLost &) { // the drawing thread notices as well, at its next picture
         }
         constexpr double step = 0.005; // a new device is being made. Until then a clock keeps the game at its speed
         Sleep(static_cast<DWORD>(step * 1000));
-        p.due = p.pacer.due(renderer::Presenter::now(), step);
+        p.due = p.pacer.due(p.due_since = renderer::Presenter::now(), step);
     }
     const double now = renderer::Presenter::now();
     if (p.options.show_speed && now - p.told > 1) {
@@ -605,6 +614,7 @@ void Screen::field()
         p.told_field = hardware.fields();
     }
     speed.field_starts();
+    p.began = renderer::Presenter::now();
 }
 
 } // namespace ae3

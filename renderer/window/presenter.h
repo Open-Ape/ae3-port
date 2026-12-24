@@ -56,6 +56,7 @@ public:
     // The surface for the next picture, as large as the window is now. Waits until the picture before the last one has left the
     // queue, so that the player never sees more than one picture late. Not for a minimized window.
     [[nodiscard]] Surface begin(Form form = Form::normal);
+    [[nodiscard]] double waited() const { return waited_; } // so many seconds, the last time
     // `at_once`: do not wait for the last picture's turn. For drawing while the user changes the size.
     void present(bool at_once = false);
 
@@ -83,6 +84,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> view_;
     HANDLE room_ = nullptr, timer_ = nullptr;
     bool has_room_ = false;
+    double waited_ = 0;
     unsigned owed_ = 0; // waits that ended without a signal: it comes later
     std::atomic<double> taken_ = 0; // when the screen has taken a picture for which the next one had to wait, for the thread in wait_for_refresh
     std::uint32_t width_ = 0, height_ = 0;

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace renderer {
 
@@ -21,24 +22,34 @@ unsigned Pacer::due(double now, double refresh) {
     return fields;
 }
 
+bool Pacer::shows(unsigned more, double refresh, bool waits, double since, double took) {
+    // A game often does most of its work in every second field. So the next one takes as long as the one before this did.
+    const double next = std::exchange(before_, took);
+    return !more || !(waits || since + next < refresh) || refresh < 0.6 * field;
+}
+
 double Refreshes::missing(double now, bool waited, double refresh) {
     // One short wait only means that this thread was woken late the time before. A timer would then keep it beside the
     // refreshes. A real screen cannot give two of them in a row.
     const bool early = now - woken_ < refresh * 0.25, off = early && early_;
-    early_ = early;
-    return !waited || off ? std::clamp(last_ + refresh - now, 0.001, refresh) : 0;
+    early_ = early, slept_ = !waited || off;
+    return slept_ ? std::clamp(last_ + refresh - now, 0.001, refresh) : 0;
 }
 
-void Refreshes::begin(double now, double refresh) { woken_ = now, begun(now, refresh); }
+// Windows gives the rate as a whole number, and 60 can mean 59.94 or 59.79. So the real time between two refreshes may be a little longer than `refresh`. Without
+// room for that, this clock would get ahead of the screen by a millisecond in a second. A timer keeps to what it is told.
+void Refreshes::begin(double now, double refresh) { woken_ = now, begun(now, refresh, slept_ ? refresh : 1.02 * refresh); }
 
-void Refreshes::begun(double now, double refresh) {
+void Refreshes::begun(double now, double refresh, double longest) {
     // A thread is woken late now and then, but never early. So a refresh is where the one before lets expect it, unless this one was there sooner.
-    last_ = std::min(now, last_ + std::max(0.0, std::round((now - last_) / refresh)) * refresh);
+    last_ = known_ ? std::min(now, last_ + std::max(0.0, std::round((now - last_) / refresh)) * longest) : now;
+    known_ = true;
 }
 
 double Refreshes::passed(double now, double refresh, double taken) {
     const bool counts = taken > last_ + refresh / 2; // else it is the refresh that is known already
-    if (counts) begun(taken, refresh);
+    if (counts) begun(taken, refresh, 1.02 * refresh);
+    if (!known_) return 0;
     const double since = std::floor((now - last_) / refresh);
     return since >= 1 ? last_ += since * refresh : counts ? taken : 0;
 }

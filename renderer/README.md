@@ -382,11 +382,18 @@ while (window.pump()) {
   with DXGI's frame statistics on a desktop that no screen shows).
 - **A PC that is hardly fast enough.** If a refresh has begun while a field was at work, `wait_for_refresh` gives its time at once. It used to
   wait for the next one, so a field that was late by a moment cost a whole refresh. It knows the refreshes from its own waits, and from `begin`,
-  when that has to wait until the screen has taken a picture. If another thread draws, as in the port, ask
-  `Pacer::shows` for each field: it leaves a picture out only if that one would have to wait for the one before. Leaving out every picture that
+  when that has to wait until the screen has taken a picture. Before the first of them it knows nothing. Windows gives the rate as a whole number, and 60
+  can mean 59.79, so a refresh may last 2 % longer than that says. If another thread draws, as in the port, ask
+  `Pacer::shows` for each field. It leaves a picture out in two cases: if that one would have to wait for the one before, or if the next field will be done
+  before the next refresh as well, as on a screen slower than the television. It takes the next field to be as long as the one before the present one, because a
+  game often does most of its work in every second field. Leaving out every picture that
   was late gained nothing. On a 60 Hz screen one hiccup was enough, and a PC that needed more than half of a refresh for a field showed only every
   second one from then on, for seconds. Now the picture after a hiccup waits for the screen instead, and the next hiccup is not seen.
-  That makes the way from a list to the screen one refresh longer, but only on such a PC. The test "busy pc" plays this on a made-up screen.
+- **The queue becomes short again.** After such a hiccup the way from a list to the screen is one refresh longer. A PC that needs nearly all of its time is
+  better off that way. On a faster one the player would only see later what a button does. So tell `Reserve` how long each picture has waited (`Presenter::waited`)
+  and how long the card works for one. One that has not waited would have been late without the queue. After two seconds without such a one it leaves a picture
+  out. One that has waited for hardly longer than the card works counts for a quarter there, and one that has waited for less takes two back.
+  The tests "busy pc", "quick pc", "slower screen" and "after a stop" play all this with a made-up PC and screen: how many pictures the player sees, and how old they are.
 - **While `begin` waits.** The queue takes one picture. As long as that one waits for the screen, `begin` waits as well, up to a whole refresh.
   Before that it hands the card all that has been drawn. Otherwise a driver may keep the last part of it until `present`, and then a weak card has
   nothing to do for up to 15 ms and has to hurry afterwards. The test "work before a wait" looks whether the card is done when the wait is over.

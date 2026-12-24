@@ -433,7 +433,7 @@ void waiting_for_refreshes(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
             const double from = time;
             int turns = 0;
             for (; time - from < 1; ++turns) turn(false, 0.00001);
-            CHECK(turns <= rate + 2 && turns >= (late < length / 2 ? rate : 1 / (length + late)) * 0.9);
+            CHECK(turns <= rate + 2 && turns >= (late < length / 2 ? rate - 2 : 0.9 / (length + late)));
         }
     }
     // Windows says 59 for a screen with 59.94. The clock must not get ahead of the screen by that: a refresh that has begun counts at once.
@@ -450,68 +450,243 @@ void waiting_for_refreshes(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
     CHECK(queue.passed(begun + 0.8 * length, length, begun + 0.7 * length) == begun + 0.7 * length);
     CHECK(!queue.passed(begun + 1.2 * length, length, 0));
     CHECK(queue.passed(begun + 1.75 * length, length, 0));
+    // A PC that is always late never waits for a refresh. It only hears when the screen takes a picture. Windows says 60 for 59.79 here, and that must not add up.
+    Refreshes signals;
+    signals.begin(0, 1 / 60.0);
+    for (int i = 1; i < 2000; ++i) {
+        CHECK(signals.passed((i + 0.3) / 59.79, 1 / 60.0, i / 59.79) == i / 59.79);
+        CHECK(!signals.passed((i + 0.9) / 59.79, 1 / 60.0, 0));
+    }
 }
 
-// A PC that needs longer for some fields than the screen gives it, or for all of them. A made-up screen takes one picture at each refresh, and the one
-// behind it waits, as in Presenter::begin(). The game goes on when the picture before is on its way.
-void busy_pc(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
-    struct Result {
-        double speed, pictures; // of the television's; pictures that the player sees, for each second
+// Which of the fields that are due gets a picture, and when the queue in front of the screen is too long: the two rules by themselves.
+void rules(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
+    for (const double rate : {40.0, 50.0, 59.0, 60.0, 75.0, 120.0, 144.0, 240.0}) {
+        const double refresh = 1 / rate;
+        Pacer p;
+        const auto shows = [&](unsigned more, double took, bool waits = false) { return p.shows(more, refresh, waits, took * refresh, took * refresh); }; // it has begun with the refresh
+        const bool fast = rate > 100; // there is room for each picture
+        CHECK(shows(0, 0.55) && shows(0, 0.15));
+        CHECK(shows(1, 0.55) == fast); // the next one takes 0.15 of a refresh again, so it is ready in time, and it is newer
+        CHECK(shows(1, 0.15) == fast); // and that one 0.55
+        CHECK(shows(0, 0.55) && shows(0, 0.6, true)); // nothing else is due
+        CHECK(shows(1, 0.5));                         // the next one would be too late
+        CHECK(shows(1, 0.6, true) == fast);           // this one would have to wait for the one before
+    }
+    Reserve queue;
+    const auto wait = [&](int pictures, double part, double worked = 0) { while (pictures--) queue.waited(part / 60, worked / 60, 1 / 60.0); }; // in parts of a refresh
+    wait(115, 0.5);
+    CHECK(!queue.takes_one()); // less than two seconds
+    wait(10, 0.5);
+    CHECK(queue.takes_one() && !queue.takes_one());
+    wait(3, 0.5); // these were on their way already
+    CHECK(!queue.takes_one());
+    wait(1, 0), wait(100, 0.5), wait(1, 0), wait(100, 0.5); // one would have been late without the queue
+    CHECK(!queue.takes_one());
+    wait(25, 0.5), wait(1, 0); // and here one is late before another one is left out
+    CHECK(!queue.takes_one());
+    for (int i = 0; i < 14; ++i) wait(9, 0.5), wait(1, 0.05); // some had little time to spare, but none was late
+    CHECK(queue.takes_one());
+    wait(1, 0), wait(470, 0.2); // all of them had little
+    CHECK(!queue.takes_one());
+    wait(15, 0.2);
+    CHECK(queue.takes_one());
+    wait(1, 0);
+    for (int i = 0; i < 4; ++i) wait(40, 0.5, 0.1), wait(8, 0.1, 0.2); // for some of them nobody knows
+    CHECK(!queue.takes_one());
+    wait(40, 0.5, 0.1), wait(8, 0.1, 0.2);
+    CHECK(queue.takes_one());
+    for (int i = 0; i < 300; ++i) wait(2, 0.5, 0.1), wait(1, 0.1, 0.2); // for every third one
+    CHECK(!queue.takes_one());
+    wait(300, 0.1, 0.2), wait(125, 0.5, 0.1); // for none of them, and then for all
+    CHECK(queue.takes_one());
+}
+
+// A made-up PC with the three threads of the port, and a screen that takes one picture at each refresh. The one behind it waits, as in Presenter::begin().
+// The game goes on when the picture before is on its way.
+struct Needs { double game, lists = 0, drawing = 0.001, card = 0.001, early = 0; }; // seconds for a field. early: work of the card while the processor does its own
+struct Played {
+    double speed, pictures; // of the television's; pictures that the player sees, for each second
+    double age;             // seconds from the start of a field, when the game asks for the buttons, until its picture is on the screen
+    int left_out;           // fields without a picture
+};
+struct PlayedAt {
+    double rate, said; // refreshes a second, and in whole numbers, as Windows gives it: that can lie on either side of the real one
+    double phase = 0;  // of the screen's refreshes to the clock, in seconds
+    bool simply = false; // each field ends with a wait for the next refresh, and only the last of those that are due is shown
+    int late = 50; // one of so many wakes comes late. 0: none does
+    double late_by = 0.004;
+};
+Played play(const PlayedAt& at, int fields, int first, const std::function<Needs(int)>& needs) { // counted from the field `first` on
+    const double length = 1 / at.rate, refresh = 1 / at.said, start = 1000 + at.phase;
+    const auto next = [&](double time) { return start + (std::floor((time - start) / length + 1e-6) + 1) * length; };
+    std::mt19937 random(7);
+    Refreshes refreshes;
+    Pacer pacer;
+    Reserve reserve;
+    double time = 1000, due_since = 0;
+    double lists = 0, drawing = 0, before = 0, last = 0, taken = 0; // when the threads are done; `before`, `last`: with the last two pictures. taken: the last one is on the screen
+    struct Begin { double end, waited, card; };
+    std::vector<Begin> begins; // of pictures that have had to wait for room in the queue, or not. The game's thread hears of each one when that is over
+    double signal = 0;
+    const auto hear = [&] {
+        std::erase_if(begins, [&](const Begin& b) {
+            if (b.end > time) return false;
+            if (b.waited > 0) signal = b.end;
+            reserve.waited(b.waited, b.card, refresh);
+            return true;
+        });
     };
-    const auto play = [](double rate, double said, bool counts_missed, const std::function<double(int)>& needs) {
-        constexpr int fields = 6000;
-        const double length = 1 / rate, start = 1000;
-        const auto next = [length](double time) { return (std::floor(time / length + 1e-6) + 1) * length; };
-        std::mt19937 random(7);
-        Refreshes refreshes;
-        Pacer pacer;
-        double time = start, taken = start, before = 0, last = 0; // taken: when the screen takes the last picture. The other two: when the drawing thread is done with the last ones
-        std::vector<double> signals; // when that thread has waited until the screen took one
-        unsigned due = 0;
-        int shown = 0;
-        for (int field = 0; field < fields; ++field) {
-            while (!due) {
-                double newest = 0;
-                std::erase_if(signals, [&](double s) { return s <= time && (newest = s, true); });
-                double refresh = counts_missed ? refreshes.passed(time, 1 / said, newest) : 0;
-                if (!refresh) {
-                    time = next(time) + (random() % 50 ? random() % 300 * 1e-6 : 0.004); // some wakes are late
-                    refreshes.begin(time, 1 / said), refresh = time;
-                }
-                CHECK(refresh < time + 1e-9 && refresh > time - 1 / said - 1e-9);
-                due = pacer.due(refresh, 1 / said);
+    unsigned due = 1;
+    int shown = 0;
+    double ages = 0, counted_from = 0;
+    for (int field = 0; field < fields; ++field) {
+        while (!due) {
+            hear();
+            due_since = at.simply ? 0 : refreshes.passed(time, refresh, signal);
+            if (!due_since) {
+                time = next(time) + (!at.late || random() % static_cast<unsigned>(at.late) ? random() % 300 * 1e-6 : at.late_by);
+                refreshes.begin(time, refresh), due_since = time;
             }
-            --due, time += needs(field), before = last, last = std::max(time, last) + 0.001;
-            if (Pacer::shows(due, 1 / said, before > time || !counts_missed)) {
-                if (taken > last) signals.push_back(last = taken + 0.00006);
-                last += 0.0002, taken = std::max(next(last + 0.001), taken + length), ++shown;
-            }
-            time = std::max(time, before);
+            CHECK(due_since < time + 1e-9 && due_since > time - 2 * refresh);
+            due = pacer.due(due_since, refresh);
         }
-        return Result{fields * Pacer::field / (time - start), shown / (time - start)};
-    };
+        if (field == first) counted_from = time, ages = 0, shown = 0;
+        const Needs n = needs(field);
+        const double began = time, lists_before = lists;
+        time += n.game, lists = std::max(lists + n.lists, time), time = std::max(time, lists_before);
+        --due, hear();
+        const bool shows = pacer.shows(due, refresh, last > time, time - due_since, time - began) && !reserve.takes_one();
+        drawing = std::max(lists, drawing) + n.drawing;
+        if (at.simply ? !due : shows) {
+            const double ready = drawing;
+            if (taken > ready) drawing = taken + 0.00006;
+            const Needs told = needs(std::max(field - 4, 0)); // the card says it so much later
+            begins.push_back({drawing, drawing - ready, told.card + told.early});
+            drawing += 0.0002, taken = std::max(next(drawing + n.card), taken + length), ages += taken - began, ++shown;
+        }
+        before = last, last = drawing;
+        time = std::max(time, before);
+    }
+    return {(fields - first) * Pacer::field / (time - counted_from), shown / (time - counted_from), ages / shown, fields - first - shown};
+}
+
+// A PC that needs longer for some fields than the screen gives it, or for all of them.
+void busy_pc(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
     const struct {
         const char* what;
         double needs[2]; // for most fields, and for some
         int every;
     } loads[]{{"fast", {0.005, 0.005}, 1}, {"one stop", {0.014, 0.045}, 1000}, {"uneven", {0.010, 0.021}, 5}, {"half of them slow", {0.007, 0.024}, 2}, {"too slow", {0.018, 0.018}, 1}, {"heavy", {0.014, 0.014}, 0}};
-    std::vector<double> heavy(6000); // on average 14 milliseconds, seldom more than 30
+    constexpr int fields = 6000;
+    std::vector<double> heavy(fields); // on average 14 milliseconds, seldom more than 30
     std::mt19937 random(3);
     for (double& needs : heavy) needs = 0.007 - 0.0035 * std::log((random() + 1.0) / 4294967297.0 * ((random() + 1.0) / 4294967297.0));
-    // `said` is the rate in whole numbers, as Windows gives it: it can lie on either side of the real one.
     for (const auto& [rate, said] : {std::pair{50.0, 50.0}, {59.79, 59.0}, {59.79, 60.0}, {59.94, 59.0}, {59.94, 60.0}, {60.0, 60.0}, {75.0, 75.0}, {119.88, 119.0}, {143.86, 143.0}, {240.0, 240.0}}) {
         std::printf("  %6.2f Hz, pictures a second:", rate);
         for (const auto& load : loads) {
-            const auto needs = [&](int i) { return load.every ? load.needs[i % load.every == load.every / 2 && (load.every < 1000 || i > 100)] : heavy[i]; };
-            const Result now = play(rate, said, true, needs), old = play(rate, said, false, needs);
+            const auto needs = [&](int i) { return Needs{load.every ? load.needs[i % load.every == load.every / 2 && (load.every < 1000 || i > 100)] : heavy[i]}; };
+            const Played now = play({rate, said}, fields, 0, needs), old = play({rate, said, 0, true}, fields, 0, needs);
             std::printf(" %s %.1f (%.1f),", load.what, now.pictures, old.pictures);
             const double can = std::min(1.0, Pacer::field / load.needs[0]), most = std::min(rate, 1 / Pacer::field);
             CHECK(now.speed < can + 0.002 && now.speed > can - (rate > 59 ? 0.002 : 0.03)); // on 50 Hz the pictures that wait cost a little time
-            CHECK(now.pictures > can * most - 0.3);
+            CHECK(now.pictures > can * most - 0.5);
             if (rate < 61 && (load.needs[1] > Pacer::field || !load.every)) CHECK(old.pictures < 0.7 * now.pictures); // else this test sees nothing
         }
         std::printf(" in brackets: if it waited for the next refresh each time and left out all that are late\n");
     }
+}
+
+// What the player does is seen as soon as it can be, from the start on, whatever Windows says about the rate, and again soon after a stop: never later than if each field
+// waited for the next refresh, unless that way shows fewer pictures.
+void quick_pc(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
+    bool quick = true;
+    for (const auto& [rate, said] : {std::pair{40.0, 40.0}, {48.0, 48.0}, {50.0, 50.0}, {59.79, 60.0}, {59.94, 59.0}, {59.94, 60.0}, {60.0, 60.0}, {60.02, 60.0}, {75.0, 75.0}, {143.86, 144.0}}) {
+        double fewer = 0;
+        std::printf("  %6.2f Hz, called %.0f:", rate, said);
+        for (const Needs& pc : {Needs{0.002, 0.001, 0.001}, Needs{0.005, 0.002, 0.002}, Needs{0.008, 0.002, 0.002}, Needs{0.012, 0.001, 0.001}, Needs{0.008, 0.004, 0.005, 0.003}}) {
+            double age[2]{}, later[2]{}; // the longest; and how much longer than that way
+            for (const double phase : {0.0, 0.003, 0.007, 0.011, 0.015})
+                for (const bool stops : {false, true}) { // three, one after another, and then five seconds until it counts
+                    const auto needs = [&](int i) { Needs n = pc; if (stops && (i == 100 || i == 200 || i == 300)) n.game = i == 300 ? 0.045 : 0.06; return n; };
+                    const int first = stops ? 600 : 0;
+                    const Played now = play({rate, said, phase}, 1800, first, needs), old = play({rate, said, phase, true}, 1800, first, needs);
+                    fewer = std::max(fewer, old.pictures - now.pictures);
+                    age[stops] = std::max(age[stops], now.age);
+                    if (rate > 100) quick &= !play({rate, said, phase}, 1800, 0, needs).left_out; // there is room for each of them, also for those that are late
+                    if (old.pictures > now.pictures - 1) later[stops] = std::max(later[stops], now.age - old.age);
+                }
+            std::printf(" %.1f (%+.1f) %.1f (%+.1f),", age[0] * 1000, later[0] * 1000, age[1] * 1000, later[1] * 1000);
+            quick &= later[0] < 0.001 && later[1] < 0.002;
+        }
+        std::printf(" at most %.2f pictures a second fewer\n", fewer);
+        quick &= fewer < 0.2; // in twenty seconds it leaves out one for each stop, and perhaps one more
+    }
+    std::printf("  milliseconds, for five PCs: without and after some stops; in brackets the difference to waiting for the next refresh each time\n");
+    CHECK(quick);
+}
+
+// On a screen slower than the television two fields share a refresh now and then. The newer of the two is seen if it is done in time, and after a stop the
+// queue in front of the screen becomes short again there as well. Compared with a wait for the next refresh after each field, where of those that are due only
+// the last one is seen: the pictures are no older, unless there are more of them.
+void slower_screen(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
+    bool good = true;
+    for (const double rate : {40.0, 48.0, 50.0, 55.0, 59.0}) {
+        double older = 0, fewer = 0, more = 0;
+        int cases = 0;
+        for (const Needs& pc : {Needs{0.002, 0, 0.006, 0.003}, Needs{0.003, 0, 0.006, 0.001}, Needs{0.005}, Needs{0.006}, Needs{0.005, 0.002, 0.002}, Needs{0.008, 0.002, 0.002}})
+            for (const double other : {0.0, 0.002, 0.004, 0.008}) // every second field takes so much longer
+                for (const double phase : {0.0, 0.005, 0.014})
+                    for (const double stop : {0.0, 0.045, 0.06}) { // one, and then six seconds until it counts
+                        const auto needs = [&](int i) { Needs n = pc; if (i % 2) n.game += other; if (i == 120 && stop) n.game = stop; return n; };
+                        const Played now = play({rate, rate, phase}, 3000, 480, needs), old = play({rate, rate, phase, true}, 3000, 480, needs);
+                        fewer = std::max(fewer, old.pictures - now.pictures), more = std::max(more, now.pictures - old.pictures), ++cases;
+                        // A PC that needs more than two thirds of a refresh keeps the longer queue: it hides the next stop
+                        if (pc.game + other + pc.lists + pc.drawing + pc.card < 2 / rate / 3 && now.pictures < old.pictures + 0.05) older = std::max(older, now.age - old.age);
+                    }
+        std::printf("  %.0f Hz, %d PCs: at most %.1f ms older with as many pictures, at most %.2f pictures a second fewer and %.1f more\n", rate, cases, older * 1000, fewer, more);
+        good &= older < 0.002 && fewer < 0.35;
+    }
+    CHECK(good);
+}
+
+// One single stop, as when a stage is loaded, on a PC with time to spare. Some seconds later its pictures are as new as if nothing had been. A short wait now
+// and then does not keep the queue long: because a thread has woken up late, or because two fields share a refresh. Nor does it if all waits are short.
+void after_a_stop(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
+    const struct { double rate, said; int late; Needs needs; double late_by = .004; Needs others = {}; int every = 1, so_many = 0; } all[]{ // so_many of every fields are others
+        {59.94, 60, 60, {.006, .001}}, {59.94, 59, 60, {.006, .001}}, {60, 60, 60, {.006, .001}},
+        {48, 48, 0, {.0085}}, {50, 50, 0, {.008}}, {59, 59, 0, {.00675}}, {60, 60, 0, {.00675}}, {60, 60, 0, {.012}}, {60, 60, 0, {.0125}},
+        {59.94, 60, 60, {.00575, 0, .001, .0015, .002}, .007}, {48, 48, 0, {.0082, 0, .001, .002, .002}}, {50, 50, 0, {.00825, 0, .001, .0015, .0015}},
+        {48, 48, 0, {.00725, 0, .001, .00275}, 0, {.00375, 0, .001, .0059}, 6, 3}, {50, 50, 0, {.00725, 0, .001, .00275}, 0, {.00375, 0, .001, .0059}, 5, 2}};
+    bool good = true;
+    for (const auto& pc : all)
+        for (const bool stop : {false, true}) {
+            const auto needs = [&](int field) {
+                Needs n = field % pc.every < pc.so_many ? pc.others : pc.needs;
+                if (stop && field == 120) n.game = .06;
+                return n;
+            };
+            const PlayedAt at{pc.rate, pc.said, 0, false, pc.late, pc.late_by}, simply{pc.rate, pc.said, 0, true, pc.late, pc.late_by};
+            const Played now = play(at, 6000, 900, needs), before = play(simply, 6000, 900, needs);
+            std::printf("  %.2f Hz, %4.1f ms, %s: %4.1f ms old, simply %4.1f. Without a picture %d, simply %d\n", pc.rate, pc.needs.game * 1000, stop ? "after a stop" : "without one ",
+                        now.age * 1000, before.age * 1000, now.left_out, before.left_out);
+            good &= now.left_out <= before.left_out + 3 && (now.left_out < before.left_out - 1 || now.age < before.age + 0.002);
+        }
+    // For a slow card every second field is just too much, or nearly. Without the queue the late ones would be seen, so none is left out.
+    std::mt19937 random(7);
+    const auto noise = [&] { return static_cast<double>(random()) / 2147483648.0 - 1; };
+    std::vector<Needs> slow(6000);
+    for (std::size_t i = 0; i < slow.size(); ++i) {
+        const double work = i % 2 ? .002 + .0005 * noise() : .0085 + .00125 * noise(), game = (i % 2 ? .005 : .0065) + .0005 * noise();
+        slow[i] = {game, 0, i % 2 ? .0007 : .0011, work, .00075};
+    }
+    for (const double rate : {59.94, 60.0}) {
+        const auto needs = [&](int field) { return slow[static_cast<std::size_t>(field)]; };
+        const Played now = play({rate, 60, 0, false, 0}, 6000, 480, needs), before = play({rate, 60, 0, true, 0}, 6000, 480, needs);
+        std::printf("  %.2f Hz, a slow card: %4.1f ms old, simply %4.1f. Without a picture %d, simply %d\n", rate, now.age * 1000, before.age * 1000, now.left_out, before.left_out);
+        good &= now.left_out <= before.left_out + 3;
+    }
+    CHECK(good);
 }
 
 // Direct3D 11 ignores the calls for a lost device. The layer over Direct3D 12 that the tests below use crashes in Flush
@@ -867,9 +1042,8 @@ void work_before_a_wait(ComPtr<ID3D11Device> device, ComPtr<ID3D11Device>, bool 
     for (int i = 0; i < 300 && waits < 40; ++i) {
         (void)window.pump();
         context->End(done.Get());
-        const double from = Presenter::now();
         (void)presenter.begin();
-        const bool waited = Presenter::now() - from > 0.002;
+        const bool waited = presenter.waited() > 0.002; // by its own clock: Windows can stop this thread for as long at any other place
         BOOL is_done = FALSE;
         waits += waited, early += waited && context->GetData(done.Get(), &is_done, sizeof is_done, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
         presenter.present();
@@ -941,7 +1115,7 @@ int main(int count, char** arguments) try {
         void (*test)(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool);
         bool hidden;
     } all[]{{"borders", borders, true}, {"choice of the card", choice_of_card, true}, {"times of the fields", pacing, true}, {"window and player", window_and_player, true},
-            {"irregular clock", irregular_clock, true}, {"waiting for refreshes", waiting_for_refreshes, true}, {"busy pc", busy_pc, true},
+            {"irregular clock", irregular_clock, true}, {"waiting for refreshes", waiting_for_refreshes, true}, {"rules for pictures", rules, true}, {"busy pc", busy_pc, true}, {"quick pc", quick_pc, true}, {"slower screen", slower_screen, true}, {"after a stop", after_a_stop, true},
             {"end of a source", end_of_a_source, true}, {"removed device", removed_device, true}, {"minimized", minimized, true},
             {"odd sizes", odd_sizes, true}, {"density after full screen", density_after_full_screen, true}, {"changed form", changed_form, true},
             {"lost signal", lost_signal, true}, {"work before a wait", work_before_a_wait, true},

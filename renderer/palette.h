@@ -31,15 +31,19 @@ void fill_palette(PaletteMemory& memory, const PaletteLoad& load, Pixel&& pixel)
     }
 }
 
+// The half word at which an entry lies: its lower one, if it has two.
+[[nodiscard]] inline std::uint32_t palette_place(const PaletteUse& use, bool four_bit, std::uint32_t index) {
+    if (is_16bit(use.format)) return ((use.offset & 31u) * 16 + index) & 511;
+    const auto first = (use.offset & 15u) * 16;
+    // The rows of a large palette stop at the last one instead of starting again.
+    return use.straight || four_bit ? (first + index) & 255 : std::min((index & 0xF0) + first, 240u) + (index & 15);
+}
+
 // As it lies in the palette: 16 or 32 bits.
 [[nodiscard]] inline std::uint32_t palette_entry(const PaletteMemory& memory, const PaletteUse& use, bool four_bit,
                                                  std::uint32_t index) {
-    if (is_16bit(use.format)) return memory[((use.offset & 31u) * 16 + index) & 511];
-    const auto first = (use.offset & 15u) * 16;
-    // The rows of a large palette stop at the last one instead of starting again.
-    const auto at = use.straight || four_bit ? (first + index) & 255
-                                             : std::min((index & 0xF0) + first, 240u) + (index & 15);
-    return memory[at] | std::uint32_t{memory[at + 256]} << 16;
+    const auto at = palette_place(use, four_bit, index);
+    return is_16bit(use.format) ? memory[at] : memory[at] | std::uint32_t{memory[at + 256]} << 16;
 }
 
 } // namespace renderer

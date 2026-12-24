@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 
 namespace renderer::d3d11 {
 namespace {
@@ -11,6 +12,7 @@ struct Cell {
     int x, y;
     std::uint32_t block;
 };
+[[nodiscard]] int column_height(Size block) { return static_cast<int>(block.height) / 4; }
 std::vector<Cell> cells_of(Format format, int page_height) {
     const auto size = block_size(format);
     std::vector<Cell> cells;
@@ -150,11 +152,12 @@ void Targets::need(Target& t, const PixelRect& rect, bool replaced) {
     struct Wanted {
         int x, y;
         std::uint32_t page;
-        std::uint32_t blocks; // one bit for each
+        bool whole; // the page
+        std::array<Columns, blocks_in_page> columns; // of each block
     };
     std::vector<Wanted> wanted;
     std::vector<std::uint16_t> others; // pages with bytes of another target that this one does not replace
-    std::vector<BlockUse> uses;
+    std::vector<BlockUse> uses, parts; // blocks that are wanted as a whole, and those of which only the columns that are here
     PixelRect area;
     for (int row = rect.y0 / ph; row * ph < rect.y1; ++row) {
         for (int column = rect.x0 / 64; column * 64 < rect.x1; ++column) {
@@ -171,11 +174,16 @@ void Targets::need(Target& t, const PixelRect& rect, bool replaced) {
                     others.push_back(static_cast<std::uint16_t>(page));
                 continue;
             }
-            Wanted w{place.x0, place.y0, page, 0};
+            Wanted w{place.x0, place.y0, page, true, {}};
             for (std::uint32_t i = 0; i < blocks_in_page; ++i) {
-                if (seen && !all && mirror_.uploaded(page * blocks_in_page + i) <= seen) continue;
-                w.blocks |= 1u << i;
-                uses.push_back({static_cast<std::uint16_t>(page * blocks_in_page + i), true});
+                const BlockUse block{static_cast<std::uint16_t>(page * blocks_in_page + i), true};
+                const bool knows_last_draw = seen && !all;
+                if (!knows_last_draw || mirror_.uploaded(block.number) > seen) {
+                    // The columns that nobody has uploaded since the last draw are in the texture already.
+                    w.columns[i] = knows_last_draw ? static_cast<Columns>(all_columns & ~mirror_.missing(block.number)) : all_columns;
+                    (w.columns[i] == all_columns ? uses : parts).push_back(block);
+                }
+                w.whole &= w.columns[i] == all_columns;
             }
             wanted.push_back(w);
             area = bounds(area, place);
@@ -184,6 +192,7 @@ void Targets::need(Target& t, const PixelRect& rect, bool replaced) {
     if (!others.empty()) bring_back(others);
     if (wanted.empty()) return;
 
+    (void)mirror_.read_here(parts);
     const auto& memory = mirror_.read(uses); // may ask other targets
     const auto cells = cells_of(t.format, ph);
     const auto size = block_size(t.format);
@@ -200,8 +209,9 @@ void Targets::need(Target& t, const PixelRect& rect, bool replaced) {
     std::uint32_t highest = 0;
     for (const auto& page : wanted) {
         for (const auto& cell : cells) {
-            if (!(page.blocks >> cell.block & 1)) continue;
+            const auto columns = page.columns[cell.block];
             for (int y = 0; y < bh; ++y) {
+                if (!(columns >> y / column_height(size) & 1)) continue;
                 const std::span row(&words[static_cast<std::size_t>(page.y - area.y0 + cell.y + y) * w + (page.x - area.x0 + cell.x)],
                                     static_cast<std::size_t>(bw));
                 memory.read_row(t.format, page.page * blocks_in_page, 1, static_cast<std::uint32_t>(cell.x), static_cast<std::uint32_t>(cell.y + y), row);
@@ -210,9 +220,13 @@ void Targets::need(Target& t, const PixelRect& rect, bool replaced) {
                     highest = std::max(highest, word >> 24);
                 }
             }
-            if (page.blocks != ~0u) add_quad(page.x + cell.x, page.y + cell.y, bw, bh);
+            if (!page.whole)
+                for (int first = 0, end; first < 4; first = end + 1) { // columns one after another
+                    for (end = first; end < 4 && columns >> end & 1; ++end) {}
+                    if (end > first) add_quad(page.x + cell.x, page.y + cell.y + first * column_height(size), bw, (end - first) * column_height(size));
+                }
         }
-        if (page.blocks == ~0u) add_quad(page.x, page.y, 64, ph);
+        if (page.whole) add_quad(page.x, page.y, 64, ph);
         const auto index = page.y / ph * columns + page.x / 64;
         t.seen[static_cast<std::size_t>(index)] = mirror_.now();
     }
@@ -239,6 +253,29 @@ bool Targets::others_have(const Target& t, const PixelRect& rect) const {
             if (const auto* owner = owner_[page]; owner && owner != &t && has_newest(*owner, page)) return true;
         }
     return false;
+}
+
+Target* Targets::newest(Format format, std::uint32_t first, std::uint32_t width64, const PixelRect& rect) const {
+    const auto size = block_size(format);
+    const int ph = is_16bit(format) ? 64 : 32;
+    std::vector<Cell> cells;
+    std::map<Target*, int> pixels;
+    for (int row = rect.y0 / ph; row * ph < rect.y1; ++row)
+        for (int column = rect.x0 / 64; column * 64 < rect.x1; ++column) {
+            const auto page = (first + static_cast<std::uint32_t>(row) * width64 + static_cast<std::uint32_t>(column)) % page_count;
+            auto* const owner = owner_[page];
+            if (!owner || !has_newest(*owner, page)) continue;
+            if (cells.empty()) cells = cells_of(format, ph);
+            for (const auto& cell : cells) {
+                if (mirror_.holds(page * blocks_in_page + cell.block)) continue;
+                const int x = column * 64 + cell.x, y = row * ph + cell.y;
+                const auto part = intersection(rect, {x, y, x + static_cast<int>(size.width), y + static_cast<int>(size.height)});
+                if (!part.empty()) pixels[owner] += (part.x1 - part.x0) * (part.y1 - part.y0);
+            }
+        }
+    for (const auto& [target, number] : pixels)
+        if (number * 2 > (rect.x1 - rect.x0) * (rect.y1 - rect.y0)) return target;
+    return nullptr;
 }
 
 void Targets::drawn(Target& t, const PixelRect& rect) {
@@ -333,8 +370,10 @@ void Targets::fetch(std::span<const std::uint16_t> pages) {
             const int px = index % columns * 64 - area.x0, py = index / columns * ph - area.y0;
             for (const auto& cell : cells) {
                 const auto block = page * blocks_in_page + cell.block;
-                if (mirror_.holds(block)) continue; // an upload has replaced it since
+                const auto missing = mirror_.missing(block); // the others an upload has replaced since
+                if (!missing) continue;
                 for (int y = cell.y; y < cell.y + static_cast<int>(size.height); ++y) {
+                    if (!(missing >> (y - cell.y) / column_height(size) & 1)) continue;
                     const auto* row = reinterpret_cast<const std::uint32_t*>(static_cast<const std::uint8_t*>(mapped.pData) +
                                                                              std::size_t{mapped.RowPitch} * (py + y));
                     std::array<std::uint32_t, 32> words; // a block is at most so wide

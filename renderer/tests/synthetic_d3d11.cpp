@@ -29,10 +29,10 @@ constexpr unsigned width = 256, height = 128;
 // Both backends, each with a memory of its own that starts with the same random numbers.
 class Pair {
 public:
-    Pair(ID3D11Device* device, unsigned seed, unsigned scale = 1) : random(seed), software(mine) {
+    Pair(ID3D11Device* device, unsigned seed, unsigned scale = 1, bool exact = true) : random(seed), software(mine) {
         for (auto& byte : mine.bytes()) byte = static_cast<std::uint8_t>(random() >> 11);
         std::ranges::copy(mine.bytes(), cards.bytes().begin());
-        card = std::make_unique<Direct3D11>(device, cards, scale);
+        card = std::make_unique<Direct3D11>(device, cards, scale, exact);
         state.frame = {frame_page, width / 64, Format::C32, 0};
         state.depth = {depth_page, Format::Z24, DepthTest::always, false};
         state.scissor = {0, 0, width - 1, height - 1};
@@ -1074,11 +1074,11 @@ void unread_rows(ID3D11Device* device) {
 }
 
 // A picture of the card is copied with a shift of half a pixel, so that the filter reads a column and a line beside it, and another picture of the
-// card lies behind it. Factor 1 has to mix them in as the memory has them. Above that nothing may be fetched for them.
+// card lies behind it. Factor 1 has to mix them in as the memory has them, if that is asked for. Otherwise nothing may be fetched for them.
 void shifted_copies(ID3D11Device* device) {
-    for (const unsigned scale : {1u, 2u, 4u})
+    for (const auto& [scale, exact] : {std::pair{1u, true}, {1u, false}, {2u, true}, {4u, true}})
         for (const auto mode : {Wrap::clamp, Wrap::region_clamp}) {
-            Pair p(device, 17, scale);
+            Pair p(device, 17, scale, exact);
             constexpr unsigned page = 64;
             const std::vector<std::uint8_t> grey(std::size_t{width} * 64 * 4, 0x80);
             const Upload one{{texture_page * 32, width / 64, Format::C32, 0, 0, width, 64}, 0, width * 64, grey};
@@ -1094,7 +1094,7 @@ void shifted_copies(ID3D11Device* device) {
             auto a = Pair::vertex(0, 0), b = Pair::vertex(width, 64);
             a.u = a.v = 8, b.u = width * 16 + 8, b.v = 64 * 16 + 8;
             p.draw(Kind::sprites, {a, b});
-            if (scale == 1) {
+            if (scale == 1 && exact) {
                 p.check_equal("shifted copy");
                 continue;
             }
@@ -1103,6 +1103,64 @@ void shifted_copies(ID3D11Device* device) {
             p.card->show({{0, width / 64, Format::C32, 0, 0, width, 64}, false}, screen.view.Get(), {0, 0, screen.width, screen.height});
             const auto pixels = screen.pixels(device);
             for (std::size_t k = 0; k < pixels.size(); ++k) CHECK(k % 4 == 3 || pixels[k] == 0x80);
+        }
+}
+
+// The game puts palettes and small textures into the memory of a picture that the card has drawn, and asks for 256 colours where it has sent only 16.
+// Nothing of the picture may be fetched for that, and what is left of it stays a part of the picture.
+void small_uploads(ID3D11Device* device) {
+    for (const unsigned scale : {1u, 3u}) {
+        Pair p(device, 18, scale);
+        constexpr std::uint16_t page = 64;
+        for (int i = 0; i < 40; ++i) {
+            p.state.frame.page = page;
+            p.texture(Format::C32), p.sprite(0, 0, width, height, 0, 0); // new colours in all pages
+            (void)p.card->take_counts();
+            const auto block = static_cast<std::uint16_t>((page + p.number(8)) * 32 + p.number(8) * 4), beside = static_cast<std::uint16_t>(block + p.number(4));
+            p.upload({block, 1, Format::C32, 0, 0, 8, 2}); // 16 colours: a quarter of a block
+            p.upload({beside, 1, Format::C32, 0, static_cast<std::uint16_t>(2 * p.number(4)), 8, static_cast<std::uint16_t>(i % 2 ? 2 : 8)});
+            p.upload({static_cast<std::uint16_t>((page + 8 + p.number(8)) * 32), 1, Format::P4, 0, static_cast<std::uint16_t>(4 * p.number(4)), 64, 4});
+            p.palette({block, Format::C32, true, 0, false, 0, 0, 0});  // these 16 for one half of the entries
+            p.palette({block, Format::C32, false, 0, false, 0, 0, 0}); // and all 256
+            p.state.frame.page = frame_page;
+            p.texture(Format::P4), p.state.texture.palette = {Format::C32, 0, false};
+            p.cover();
+            CHECK(p.card->take_counts().read_backs == 0);
+            if (i % 4 == 1) { // now a colour that nobody has sent
+                p.texture(Format::P8), p.state.texture.palette = {Format::C32, 0, false};
+                p.cover();
+                CHECK(p.card->take_counts().read_backs == 1);
+            }
+            p.state.frame.page = page + 16;
+            p.texture(Format::C32, page * 32), p.cover(); // the picture with all that has come into it
+            CHECK(p.card->take_counts().read_backs == 0);
+            if (i % 3 == 2) p.state.frame.page = page, p.texture(Format::C32), p.sprite(30, 20, 100, 60, 0, 0); // and more over it
+            CHECK(p.card->take_counts().read_backs == 0);
+            if (scale == 1 && i % 5 == 4) p.check_equal("small uploads " + std::to_string(i));
+        }
+    }
+}
+
+// A picture of the card is read together with a column of the page to its left, where something else lies: the filter mixes it into the edge. The picture
+// must not go through the memory for that.
+void beside_a_picture(ID3D11Device* device) {
+    for (const unsigned scale : {1u, 3u})
+        for (int i = 0; i < 4; ++i) {
+            Pair p(device, 19 + i, scale);
+            constexpr unsigned page = 64;
+            p.state.frame.page = page;
+            p.texture(Format::C32), p.sprite(64, 0, 128, 64, 0, 0);
+            if (i % 2) p.upload({page * 32, width / 64, Format::C32, 0, 0, 64, 32});                                         // the page is the memory's
+            if (i / 2) p.upload({static_cast<std::uint16_t>((page + 1) * 32), 1, Format::C32, 0, 0, 8, 2});                  // and a little of the picture as well
+            p.state.frame.page = frame_page;
+            p.texture(Format::C32, page * 32);
+            p.state.texture.linear = true;
+            (void)p.card->take_counts();
+            auto a = Pair::vertex(0, 0), b = Pair::vertex(65, 32);
+            a.u = 63 * 16 + 8, a.v = 8, b.u = 193 * 16 + 8, b.v = 64 * 16 + 8; // half as large
+            p.draw(Kind::sprites, {a, b});
+            CHECK(p.card->take_counts().read_backs == 0);
+            if (scale == 1) p.check_equal("beside a picture");
         }
 }
 
@@ -1127,6 +1185,7 @@ int main(int count, char** arguments) try {
         {"overlapping", self_reading}, {"lettering", lettering}, {"thin triangles", slivers},
         {"copies and targets as textures", reuse}, {"lifetimes", long_life}, {"limits", limits}, {"other widths", other_widths}, {"edges of sprites", sprite_edges}, {"turned sprites", turned_sprites}, {"smaller pictures", smaller_pictures}, {"refused", refused}, {"showing", showing}, {"places and fields", places_and_fields}, {"reading back", reading_back}, {"palettes", palettes},
         {"showing exactly", showing_exactly}, {"rows that nobody reads", unread_rows}, {"copies with a shift", shifted_copies},
+        {"small uploads into a picture", small_uploads}, {"beside a picture", beside_a_picture},
         {"nothing of the source", nothing_of_the_source}, {"palettes that stay", palettes_that_stay},
         {"starting again with another device", starting_again}};
     if (count > 4) first_life = static_cast<unsigned>(std::stoul(arguments[3])), lives = static_cast<unsigned>(std::stoul(arguments[4]));

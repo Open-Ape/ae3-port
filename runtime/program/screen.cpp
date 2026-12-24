@@ -376,7 +376,7 @@ void Screen::fit_scale()
         p.backend.reset();
         tell("The picture is drawn with %u times the game's resolution now", wanted);
     }
-    p.backend = std::make_unique<renderer::Direct3D11>(p.presenter->device(), p.memory, wanted);
+    p.backend = std::make_unique<renderer::Direct3D11>(p.presenter->device(), p.memory, wanted, false);
     p.backend->set_palettes(p.palettes);
     p.drawing.to = p.backend.get();
     p.scale = wanted;

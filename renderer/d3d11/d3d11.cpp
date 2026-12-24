@@ -135,8 +135,8 @@ private:
 
 class Direct3D11::Work {
 public:
-    Work(ID3D11Device* device, Memory& memory, unsigned scale)
-        : scale(static_cast<int>(scale)), console_memory(memory), pipeline(device), mirror(memory, [this](auto pages) { targets.fetch(pages); }),
+    Work(ID3D11Device* device, Memory& memory, unsigned scale, bool exact)
+        : scale(static_cast<int>(scale)), exact_edges(exact && scale == 1), console_memory(memory), pipeline(device), mirror(memory, [this](auto pages) { targets.fetch(pages); }),
           targets(pipeline, mirror, scale, counts), textures(pipeline, mirror, counts),
           palettes(pipeline, mirror, targets, scale, counts), mixes_up_triangles_(mixes_up_triangles(device)) {}
 
@@ -165,6 +165,7 @@ public:
     [[nodiscard]] bool lost() const { return lost_ != nullptr; }
 
     const int scale;
+    const bool exact_edges; // of pictures that are copied: with the column and the line beside them
     Memory& console_memory;
     std::optional<Area> last_download;
     unsigned woven = 0; // so many pictures more show one field of a film
@@ -192,7 +193,11 @@ private:
     struct Clamps { // a coordinate that never begins again at the other side
         bool u, v;
     };
-    [[nodiscard]] Source find_target(Format format, std::uint32_t block, std::uint32_t width64, const PixelRect& read, Clamps clamps = {false, false});
+    [[nodiscard]] Source find_target(Format format, std::uint32_t block, std::uint32_t width64, const PixelRect& read) {
+        auto* const target = target_at(format, block, width64, read);
+        return target ? inside(*target, format, block, width64, read) : Source{};
+    }
+    [[nodiscard]] Source inside(Target& target, Format format, std::uint32_t block, std::uint32_t width64, const PixelRect& read, Clamps clamps = {false, false});
     [[nodiscard]] Source find_texture(const Texture& t, std::span<const Vertex> vertices, bool sprites, DrawConstants& constants);
 
     Shapes shapes_;
@@ -265,35 +270,39 @@ struct CardWrap {
 
 } // namespace
 
-// The target that has the newest bytes where a draw begins to read. At the beginning of the texture there may be something else by now: the game puts
-// several small pictures beside each other into one that it never fills.
+// The target in which a texture lies, if it can lie in one: the target with the newest bytes where a draw begins to read. At the beginning of the texture
+// there may be something else by now, because the game puts several small pictures beside each other into one that it never fills. For the same reason the
+// draw may begin beside the picture, where the filter only mixes a column into its edge. Then it is the target with the larger part of what is read: that
+// gets the rest from the memory, while the memory would have to wait for the card.
 Target* Direct3D11::Work::target_at(Format format, std::uint32_t block, std::uint32_t width64, const PixelRect& read) const {
-    const auto row = static_cast<std::uint32_t>(read.y0) / (is_16bit(format) ? 64 : 32), column = static_cast<std::uint32_t>(read.x0) / 64;
-    return targets.newest((block / blocks_in_page + row * width64 + column) % page_count * blocks_in_page);
-}
-
-// A texture that lies in a target with the same rows of pages can be read there, at the card's resolution.
-Direct3D11::Work::Source Direct3D11::Work::find_target(Format format, std::uint32_t block, std::uint32_t width64,
-                                                       const PixelRect& read, Clamps clamps) {
     const bool fits = format == Format::C32 || format == Format::C24 || format == Format::P8H || format == Format::P4HL ||
                       format == Format::P4HH || format == Format::C16 || format == Format::C16S;
-    auto* t = fits && block % blocks_in_page == 0 ? target_at(format, block, width64, read) : nullptr;
-    if (!t || t->depth || t->width64 != width64 || t->format != (is_16bit(format) ? format : Format::C32)) return {};
-    const auto index = static_cast<int>((block / blocks_in_page + page_count - t->page) % page_count);
+    if (!fits || block % blocks_in_page) return nullptr;
+    const auto page = block / blocks_in_page;
+    const auto row = static_cast<std::uint32_t>(read.y0) / (is_16bit(format) ? 64 : 32), column = static_cast<std::uint32_t>(read.x0) / 64;
+    auto* const first = targets.newest((page + row * width64 + column) % page_count * blocks_in_page);
+    return first ? first : targets.newest(format, page, width64, read);
+}
+
+// If the target has the same rows of pages, the texture can be read there, at the card's resolution.
+Direct3D11::Work::Source Direct3D11::Work::inside(Target& t, Format format, std::uint32_t block, std::uint32_t width64,
+                                                  const PixelRect& read, Clamps clamps) {
+    if (t.depth || t.width64 != width64 || t.format != (is_16bit(format) ? format : Format::C32)) return {};
+    const auto index = static_cast<int>((block / blocks_in_page + page_count - t.page) % page_count);
     const int columns = static_cast<int>(width64);
     Source s;
-    s.x = index % columns * 64, s.y = index / columns * t->page_height();
+    s.x = index % columns * 64, s.y = index / columns * t.page_height();
     s.read = {read.x0 + s.x, read.y0 + s.y, read.x1 + s.x, read.y1 + s.y};
     // Pictures are copied with a shift of half a pixel, and the filter mixes a column and a line from beside them into the last ones. The column
-    // is the left edge, 32 lines further down, and the line the first one of whatever lies behind the picture. Above factor 1 they are left out:
-    // to have them, a picture would have to go through the main memory at the game's resolution, and the processor would wait for the card.
-    if (scale > 1 && clamps.u && s.read.x1 == t->width + 1 && s.read.x0 < t->width) --s.read.x1;
-    if (const int line = s.read.y1 - 1; scale > 1 && clamps.v && line > s.read.y0 && line % t->page_height() == 0 && s.read.x1 <= t->width &&
-                                        (line == t->height || targets.others_have(*t, {s.read.x0, line, s.read.x1, line + 1})))
+    // is the left edge, 32 lines further down, and the line the first one of whatever lies behind the picture. They are left out: to have them, a
+    // picture would have to go through the main memory at the game's resolution, and the processor would wait for the card.
+    if (!exact_edges && clamps.u && s.read.x1 == t.width + 1 && s.read.x0 < t.width) --s.read.x1;
+    if (const int line = s.read.y1 - 1; !exact_edges && clamps.v && line > s.read.y0 && line % t.page_height() == 0 && s.read.x1 <= t.width &&
+                                        (line == t.height || targets.others_have(t, {s.read.x0, line, s.read.x1, line + 1})))
         --s.read.y1;
-    if (s.read.x1 > t->width || s.read.y1 > t->height) return {};
-    s.target = t;
-    targets.used(*t); // reading is a use as well
+    if (s.read.x1 > t.width || s.read.y1 > t.height) return {};
+    s.target = &t;
+    targets.used(t); // reading is a use as well
     return s;
 }
 
@@ -314,20 +323,20 @@ Direct3D11::Work::Source Direct3D11::Work::find_texture(const Texture& t, std::s
     const auto keep_inside = [](WrapAxis& axis, int first, int end) {
         axis = {Wrap::region_clamp, static_cast<std::uint16_t>(first), static_cast<std::uint16_t>(end - 1)};
     };
-    if (scale > 1 && inside_u) keep_inside(wrap_u, read.x0, read.x1);
-    if (scale > 1 && inside_v) keep_inside(wrap_v, read.y0, read.y1);
+    if (!exact_edges && inside_u) keep_inside(wrap_u, read.x0, read.x1);
+    if (!exact_edges && inside_v) keep_inside(wrap_v, read.y0, read.y1);
     Source s;
-    if (target_at(t.format, t.block, t.width64, read)) {
+    if (auto* const target = target_at(t.format, t.block, t.width64, read)) {
         const auto clamps = [](const WrapAxis& axis) { return axis.mode == Wrap::clamp || axis.mode == Wrap::region_clamp; };
-        s = find_target(t.format, t.block, t.width64, read, {clamps(wrap_u), clamps(wrap_v)});
+        s = inside(*target, t.format, t.block, t.width64, read, {clamps(wrap_u), clamps(wrap_v)});
         const auto first = [](const WrapAxis& axis) { return axis.mode == Wrap::clamp ? 0 : axis.min; };
         if (s.target && s.read.x1 < read.x1 + s.x) keep_inside(wrap_u, first(wrap_u), s.read.x1 - s.x);
         if (s.target && s.read.y1 < read.y1 + s.y) keep_inside(wrap_v, first(wrap_v), s.read.y1 - s.y);
-        if (!s.target && scale > 1 && read.x1 - read.x0 > 1 && read.y1 - read.y0 > 1) {
+        if (!s.target && !exact_edges && read.x1 - read.x0 > 1 && read.y1 - read.y0 > 1) {
             // The same for a picture that lies in a corner of a larger one, or whose coordinates begin again at its end: if the draw reads every
             // place only once, the last line of the target stands in for the one behind it.
             const auto [exact, once_u, once_v] = reach(t, vertices, sprites, false);
-            if (once_u && once_v) s = find_target(t.format, t.block, t.width64, {read.x0, read.y0, read.x1 - 1, read.y1 - 1});
+            if (once_u && once_v) s = inside(*target, t.format, t.block, t.width64, {read.x0, read.y0, read.x1 - 1, read.y1 - 1});
             if (s.target) {
                 s.read = {read.x0 + s.x, read.y0 + s.y, read.x1 + s.x, read.y1 + s.y};
                 if (s.read.x1 > s.target->width) keep_inside(wrap_u, read.x0, read.x1 - 1), s.read.x1 = s.target->width;
@@ -751,9 +760,9 @@ void Direct3D11::Work::show(const Display& display, ID3D11RenderTargetView* to, 
     pipeline.unbind();
 }
 
-Direct3D11::Direct3D11(ID3D11Device* device, Memory& memory, unsigned scale) {
+Direct3D11::Direct3D11(ID3D11Device* device, Memory& memory, unsigned scale, bool exact) {
     if (!device || scale < 1 || scale > highest_scale) throw std::invalid_argument("Direct3D 11: scale from 1 to 8");
-    work_ = std::make_unique<Work>(device, memory, scale);
+    work_ = std::make_unique<Work>(device, memory, scale, exact);
 }
 Direct3D11::~Direct3D11() = default;
 

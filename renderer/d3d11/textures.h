@@ -97,19 +97,21 @@ public:
     };
     [[nodiscard]] Row row(const PaletteUse& use, bool four_bit);
     [[nodiscard]] const PaletteMemory& memory() const { return memory_; }
-    void set_memory(const PaletteMemory& memory) { waiting_.clear(), last_use_.reset(), memory_ = memory; }
-    void finish_waiting();
+    void set_memory(const PaletteMemory& memory) { from_card_.fill(0), any_from_card_ = false, last_use_.reset(), memory_ = memory; }
+    void finish_waiting(); // brings all colours that only the card has
     [[nodiscard]] ID3D11ShaderResourceView* view() const { return view_.Get(); }
     [[nodiscard]] Direct3D11::Kept::Group kept() const { return {known_.size(), std::size_t{rows} * 1024, made_, made_ - known_.size()}; }
 
 private:
-    // A palette that the card has drawn. Games load palettes they never use, often from the picture itself. So the colours
-    // are only put aside, and the processor waits for them when a draw needs them.
-    struct Waiting {
+    // Colours that the card has drawn. Games load palettes they never use, often from the picture itself, and 256 colours where they have
+    // sent only 16, into a place where a picture was before. So these colours are only put aside, and the processor waits for them when a
+    // draw needs them.
+    struct Aside {
         PaletteLoad load;
         ComPtr<ID3D11Texture2D> colours;
     };
-    [[nodiscard]] bool put_aside(const PaletteLoad& load, std::span<const BlockUse> blocks);
+    [[nodiscard]] std::uint16_t put_aside(const PaletteLoad& load, std::span<const BlockUse> blocks); // its number, or 0 if that is not possible
+    void bring(std::uint16_t number);
     // What a load has brought, by its place: most are done again for every picture.
     struct Done {
         PaletteLoad load;
@@ -127,8 +129,9 @@ private:
     int scale_;
     Direct3D11::Counts& counts_;
     PaletteMemory memory_{};
-    std::vector<Waiting> waiting_;
-    std::vector<ComPtr<ID3D11Texture2D>> free_; // for the next ones that wait: making a texture takes long
+    PaletteMemory from_card_{};  // for each half word of memory_: 0, or the number of the colours put aside in which it is
+    bool any_from_card_ = false; // so that most palettes need not look
+    std::vector<Aside> aside_;   // the first has number 1. Those that nobody names any more are for the next ones: making a texture takes long
     std::unordered_map<std::uint64_t, Done> done_;
     ComPtr<ID3D11Texture2D> texture_; // one palette in each row
     ComPtr<ID3D11ShaderResourceView> view_;

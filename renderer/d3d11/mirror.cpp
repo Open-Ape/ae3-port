@@ -73,13 +73,21 @@ void put_block(Memory& memory, const Picture& p, std::uint32_t index) {
 
 std::vector<BlockUse> blocks_of(const Area& a) {
     const auto size = block_size(a.format);
-    const bool full = fills_its_pixels(a.format);
+    const bool fills = fills_its_pixels(a.format);
     std::vector<BlockUse> blocks;
-    const std::uint32_t right = a.x + a.width, bottom = a.y + a.height;
+    const std::uint32_t right = a.x + a.width, bottom = a.y + a.height, column = size.height / 4;
     for (auto y = a.y / size.height * size.height; y < bottom; y += size.height)
-        for (auto x = a.x / size.width * size.width; x < right; x += size.width)
-            blocks.push_back({static_cast<std::uint16_t>(locate(a.format, a.block, a.width64, x, y).byte / 256),
-                              full && x >= a.x && y >= a.y && x + size.width <= right && y + size.height <= bottom});
+        for (auto x = a.x / size.width * size.width; x < right; x += size.width) {
+            BlockUse b{static_cast<std::uint16_t>(locate(a.format, a.block, a.width64, x, y).byte / 256), false, 0, 0};
+            const bool across = fills && x >= a.x && x + size.width <= right;
+            for (std::uint32_t i = 0; i < 4; ++i) {
+                const auto first = y + i * column, end = first + column;
+                if (end <= a.y || first >= bottom) continue;
+                (across && first >= a.y && end <= bottom ? b.full : b.torn) |= static_cast<Columns>(1u << i);
+            }
+            b.whole = b.full == all_columns;
+            blocks.push_back(b);
+        }
     return blocks;
 }
 
@@ -95,10 +103,14 @@ bool Mirror::unchanged_since(std::uint64_t time, std::span<const BlockUse> block
     });
 }
 
+// A column of which it is only some pixels is here already: see fetch_missing().
 void Mirror::changed(std::span<const BlockUse> blocks) {
     ++time_;
     for (const auto b : blocks) {
-        uploaded_[b.number] = held_[b.number] = page_uploaded_[b.number / blocks_in_page] = time_;
+        uploaded_[b.number] = page_uploaded_[b.number / blocks_in_page] = time_;
+        const auto left = missing(b.number) & ~b.full;
+        if (!left) held_[b.number] = time_;
+        else columns_[b.number] = static_cast<Columns>(all_columns & ~left), added_[b.number] = time_;
     }
 }
 
@@ -107,7 +119,7 @@ bool Mirror::upload(const Upload& upload) {
     const bool complete = upload.first == 0 && upload.count == std::uint32_t{a.width} * a.height;
     if (!complete) {
         auto blocks = blocks_of(a);
-        for (auto& b : blocks) b.whole = false; // which ones this part fills is not worth finding out: it is rare
+        for (auto& b : blocks) b = {b.number, false}; // which ones this part fills is not worth finding out: it is rare
         auto& memory = write(blocks);
         for (std::uint32_t i = 0; i < upload.count; ++i) {
             const auto pixel = upload.first + i;
@@ -160,15 +172,15 @@ void Mirror::make_room() {
     settle(all);
 }
 
-void Mirror::fetch_missing(std::span<const BlockUse> blocks, bool only_partly_used) {
+void Mirror::fetch_missing(std::span<const BlockUse> blocks, bool replaced) {
     std::vector<std::uint16_t> pages;
     for (const auto b : blocks)
-        if (!holds(b.number) && !(only_partly_used && b.whole))
+        if (missing(b.number) & (replaced ? b.torn : b.columns()))
             pages.push_back(static_cast<std::uint16_t>(b.number / blocks_in_page));
     if (pages.empty()) return;
     std::ranges::sort(pages);
     pages.erase(std::ranges::unique(pages).begin(), pages.end());
-    // The card's bytes come after those of the uploads that are waiting for the same pages.
+    // The card's bytes come after those of the uploads that are waiting for the same pages, and only into the columns that are missing.
     std::vector<BlockUse> all;
     for (const auto page : pages)
         for (std::uint32_t i = 0; i < blocks_in_page; ++i)
@@ -188,6 +200,11 @@ void Mirror::settle(std::span<const BlockUse> blocks) {
 Memory& Mirror::read(std::span<const BlockUse> blocks) {
     settle(blocks);
     fetch_missing(blocks, false);
+    return memory_;
+}
+
+Memory& Mirror::read_here(std::span<const BlockUse> blocks) {
+    settle(blocks);
     return memory_;
 }
 

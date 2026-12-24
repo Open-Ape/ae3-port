@@ -66,6 +66,8 @@ public:
     [[nodiscard]] Target* newest(std::uint32_t block) const {
         return mirror_.holds(block) ? nullptr : owner_[block / blocks_in_page];
     }
+    // The target that has the newest bytes of more than half of a rectangle in a picture that begins at `page` and lies like a target. Often there is none.
+    [[nodiscard]] Target* newest(Format format, std::uint32_t page, std::uint32_t width64, const PixelRect& rect) const;
     // Whether another target has the newest bytes of a page that a rectangle touches.
     [[nodiscard]] bool others_have(const Target& target, const PixelRect& rect) const;
     void refresh_copy(Target& target, const PixelRect& rect, bool colour);

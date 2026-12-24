@@ -205,18 +205,11 @@ Palettes::Palettes(Pipeline& pipeline, Mirror& mirror, Targets& targets, unsigne
 }
 
 void Palettes::load(const PaletteLoad& load) {
-    std::erase_if(waiting_, [&](Waiting& old) {
-        const bool replaced = old.load.format == load.format && old.load.offset == load.offset &&
-                              old.load.straight == load.straight && (old.load.four_bit || !load.four_bit);
-        if (replaced) free_.push_back(std::move(old.colours));
-        return replaced;
-    });
     last_use_.reset();
     const auto width64 = load.straight ? std::max<std::uint8_t>(load.width64, 1) : std::uint8_t{1};
     auto& known = done(load);
     const std::span<const BlockUse> blocks = known.blocks;
-    if (put_aside(load, blocks)) return;
-    finish_waiting();
+    if (any_from_card_) fill_palette(from_card_, load, [](std::uint32_t, std::uint32_t) { return 0u; });
     // The colours in the order in which fill_palette() asks for them, which is always the same for one load.
     std::size_t next = 0;
     if (known.time && mirror_.unchanged_since(known.time, blocks)) {
@@ -235,17 +228,26 @@ void Palettes::load(const PaletteLoad& load) {
         known.time = mirror_.now();
         return;
     }
-    const auto& memory = mirror_.read(blocks);
     // Games ask for 256 colours also where only 16 have been sent, so many loads end here.
     if (known.places.empty())
         fill_palette(memory_, load, [&](std::uint32_t x, std::uint32_t y) {
             return known.places.emplace_back(locate(load.format, load.block, width64, x, y).byte);
         });
+    const std::uint32_t aside = put_aside(load, blocks);
+    if (aside) {
+        any_from_card_ = true;
+        fill_palette(from_card_, load, [&](std::uint32_t, std::uint32_t) {
+            const auto place = known.places[next++];
+            return mirror_.missing(place / 256) >> place / 64 % 4 & 1 ? aside | aside << 16 : 0;
+        });
+        next = 0;
+    }
+    const auto& memory = aside ? mirror_.read_here(blocks) : mirror_.read(blocks);
     fill_palette(memory_, load, [&](std::uint32_t, std::uint32_t) -> std::uint32_t {
         const auto* at = memory.bytes().data() + known.places[next];
         return known.colours[next++] = read_pixel(load.format, at, 0);
     });
-    known.time = mirror_.now();
+    known.time = aside ? 0 : mirror_.now();
 }
 
 Palettes::Done& Palettes::done(const PaletteLoad& load) {
@@ -258,17 +260,23 @@ Palettes::Done& Palettes::done(const PaletteLoad& load) {
     known.load = load, known.time = 0, known.places.clear();
     const auto entries = load.four_bit ? 16u : 256u;
     const auto width64 = load.straight ? std::max<std::uint8_t>(load.width64, 1) : std::uint8_t{1};
-    // A square of 16 entries needs two rows of 8.
-    known.blocks = blocks_of(load.straight ? Area{load.block, width64, load.format, load.x, load.y, static_cast<std::uint16_t>(entries), 1}
-                                           : Area{load.block, 1, load.format, 0, 0, 16, static_cast<std::uint16_t>(load.four_bit ? 2 : 16)});
+    // Of a square, 16 entries are two rows of 8.
+    known.blocks = blocks_of(load.straight    ? Area{load.block, width64, load.format, load.x, load.y, static_cast<std::uint16_t>(entries), 1}
+                             : load.four_bit ? Area{load.block, 1, load.format, 0, 0, 8, 2}
+                                             : Area{load.block, 1, load.format, 0, 0, 16, 16});
     return known;
 }
 
-bool Palettes::put_aside(const PaletteLoad& load, std::span<const BlockUse> blocks) {
-    auto* target = targets_.newest(load.block);
-    if (!target || target->depth || target->format != Format::C32 || load.straight || is_16bit(load.format) || load.block % 4 ||
-        std::ranges::any_of(blocks, [&](BlockUse b) { return targets_.newest(b.number) != target; }))
-        return false;
+std::uint16_t Palettes::put_aside(const PaletteLoad& load, std::span<const BlockUse> blocks) {
+    if (load.straight || is_16bit(load.format) || load.block % 4) return 0;
+    Target* target = nullptr;
+    for (const auto b : blocks) {
+        if (!(mirror_.missing(b.number) & b.columns())) continue;
+        auto* const from = targets_.newest(b.number);
+        if (!from || (target && from != target)) return 0;
+        target = from;
+    }
+    if (!target || target->depth || target->format != Format::C32) return 0;
     // Four blocks one after another are a square of 16 by 16 pixels in their page.
     const auto index = (load.block / blocks_in_page + page_count - target->page) % page_count;
     int x = static_cast<int>(index % target->width64 * 64), y = static_cast<int>(index / target->width64 * 32);
@@ -278,36 +286,48 @@ bool Palettes::put_aside(const PaletteLoad& load, std::span<const BlockUse> bloc
         if (x % 64 == 0) x -= 64, y += 16;
     }
     const auto size = static_cast<UINT>(16 * scale_);
-    if (free_.empty()) free_.push_back(pipeline_.texture(DXGI_FORMAT_R8G8B8A8_UNORM, size, size, 0, D3D11_USAGE_STAGING));
-    Waiting w{load, std::move(free_.back())};
-    free_.pop_back();
+    std::size_t free = 0;
+    while (free < aside_.size() && std::ranges::find(from_card_, free + 1) != from_card_.end()) ++free;
+    if (free == aside_.size()) aside_.push_back({load, pipeline_.texture(DXGI_FORMAT_R8G8B8A8_UNORM, size, size, 0, D3D11_USAGE_STAGING)});
+    aside_[free].load = load;
     const auto at = [&](int v) { return static_cast<UINT>(v * scale_); };
     const D3D11_BOX box{at(x), at(y), 0, at(x) + size, at(y) + size, 1};
-    pipeline_.context->CopySubresourceRegion(w.colours.Get(), 0, 0, 0, 0, target->texture.Get(), 0, &box);
-    waiting_.push_back(std::move(w));
-    return true;
+    pipeline_.context->CopySubresourceRegion(aside_[free].colours.Get(), 0, 0, 0, 0, target->texture.Get(), 0, &box);
+    return static_cast<std::uint16_t>(free + 1);
+}
+
+void Palettes::bring(std::uint16_t number) {
+    const auto& [load, from] = aside_[number - 1u];
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    check(pipeline_.context->Map(from.Get(), 0, D3D11_MAP_READ, 0, &mapped), pipeline_.device.Get(), "Map");
+    ++counts_.read_backs;
+    const auto middle = static_cast<std::uint32_t>(scale_ / 2), scale = static_cast<std::uint32_t>(scale_);
+    const auto part = load.format == Format::C24 ? 0xFFFFFFu : ~0u; // the target has an alpha, the palette gets none
+    PaletteMemory colours{};
+    fill_palette(colours, load, [&](std::uint32_t x, std::uint32_t y) {
+        return part & renderer::load<std::uint32_t>(static_cast<const std::uint8_t*>(mapped.pData) +
+                                                    std::size_t{y * scale + middle} * mapped.RowPitch + (x * scale + middle) * 4);
+    });
+    pipeline_.context->Unmap(from.Get(), 0);
+    any_from_card_ = false;
+    for (std::size_t i = 0; i < memory_.size(); ++i) {
+        if (from_card_[i] == number) memory_[i] = colours[i], from_card_[i] = 0; // not where a later load has put something else
+        any_from_card_ |= from_card_[i] != 0;
+    }
 }
 
 void Palettes::finish_waiting() {
-    for (const auto& w : waiting_) {
-        D3D11_MAPPED_SUBRESOURCE mapped;
-        check(pipeline_.context->Map(w.colours.Get(), 0, D3D11_MAP_READ, 0, &mapped), pipeline_.device.Get(), "Map");
-        ++counts_.read_backs;
-        const auto middle = static_cast<std::uint32_t>(scale_ / 2), scale = static_cast<std::uint32_t>(scale_);
-        const auto part = w.load.format == Format::C24 ? 0xFFFFFFu : ~0u; // the target has an alpha, the palette gets none
-        fill_palette(memory_, w.load, [&](std::uint32_t x, std::uint32_t y) {
-            return part & renderer::load<std::uint32_t>(static_cast<const std::uint8_t*>(mapped.pData) +
-                                                        std::size_t{y * scale + middle} * mapped.RowPitch + (x * scale + middle) * 4);
-        });
-        pipeline_.context->Unmap(w.colours.Get(), 0);
-        free_.push_back(w.colours);
-    }
-    waiting_.clear();
+    for (const auto& number : from_card_)
+        if (number) bring(number);
 }
 
 Palettes::Row Palettes::row(const PaletteUse& use, bool four_bit) {
     if (last_use_ && *last_use_ == std::pair{use, four_bit}) return last_row_;
-    finish_waiting();
+    for (std::uint32_t i = 0; any_from_card_ && i < (four_bit ? 16u : 256u); ++i) {
+        const auto at = palette_place(use, four_bit, i);
+        if (from_card_[at]) bring(from_card_[at]);
+        if (!is_16bit(use.format) && from_card_[at + 256]) bring(from_card_[at + 256]);
+    }
     std::array<std::uint32_t, 256> colours{};
     std::uint64_t hash = 1469598103934665603u;
     std::uint32_t lowest = 255, highest = 0;

@@ -38,7 +38,9 @@ public:
 
     // `memory` is what the GS's memory holds at the start. It is only brought up to date when a list reads it back, or by
     // write_back().
-    Direct3D11(ID3D11Device* device, Memory& memory, unsigned scale);
+    // `exact`, only at factor 1: a copied picture that is shifted by half a pixel mixes a column and a line into its edge that do not belong to
+    // it. To have them as the console, the processor often has to wait for the card. Without it they are left out, as at every other factor.
+    Direct3D11(ID3D11Device* device, Memory& memory, unsigned scale, bool exact = true);
     ~Direct3D11() override;
 
     void draw(const Draw&) override;

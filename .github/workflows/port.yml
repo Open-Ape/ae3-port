@@ -12,8 +12,9 @@ on:
 permissions:
   contents: read
 
+# A newer push stops the run of an older one, but not on main: there every run goes to its end, because the page shows a stopped one as "failing".
 concurrency:
-  group: port-${{ github.ref }}
+  group: port-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:

@@ -7,6 +7,7 @@ cbuffer CopyConstants : register(b0) {
     int4 inside;         // show: the picture's edges
     float field;         // show_field: 0 for the even lines, 1 for the odd ones
     float line_height;   // and how many pixels of the picture make a line of the game
+    float channel;       // to_alpha: 0 to 3
 };
 Texture2D<uint> words : register(t0);
 Texture2D<float4> colours : register(t1);
@@ -41,6 +42,12 @@ uint store_colour(Corner c) : SV_Target {
 uint store_depth(Corner c) : SV_Target {
     const float d = depths.Load(int3((floor(c.source) + 0.5) * scale, 0));
     return d >= 1 ? 0xFFFFFFFF : uint(d * 4294967296.0);
+}
+
+// One channel of a picture for the alpha of another one.
+float4 to_alpha(Corner c) : SV_Target {
+    const float4 v = colours.Load(int3(c.source, 0));
+    return channel < 1 ? v.rrrr : channel < 2 ? v.gggg : channel < 3 ? v.bbbb : v.aaaa;
 }
 
 // The average of evenly spread, linearly filtered samples: sharp when enlarged, smooth when made smaller.

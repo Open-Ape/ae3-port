@@ -80,6 +80,8 @@ public:
     // Whether another target has the newest bytes of a page that a rectangle touches.
     [[nodiscard]] bool others_have(const Target& target, const PixelRect& rect) const;
     void refresh_copy(Target& target, const PixelRect& rect, bool colour);
+    // Copies one channel of some blocks of 32-bit colours into the alpha of others. False, and nothing done, if they do not lie in two different targets.
+    [[nodiscard]] bool copy_to_alpha(int channel, std::span<const BlockUse> from, std::span<const BlockUse> to);
     void fetch(std::span<const std::uint16_t> pages); // from the card into the memory
     // Has the card write a part of a target as plain words, at the game's resolution, into a texture that the processor can
     // read. Does not wait for it. `to` is made, or made anew if it is too small.

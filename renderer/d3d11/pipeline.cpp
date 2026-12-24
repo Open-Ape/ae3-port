@@ -43,8 +43,9 @@ Pipeline::Pipeline(ID3D11Device* d) : device(d) {
     const std::pair<const unsigned char*, std::size_t> copies[]{
         {shaders::load_colour, sizeof shaders::load_colour}, {shaders::load_depth, sizeof shaders::load_depth},
         {shaders::store_colour, sizeof shaders::store_colour}, {shaders::store_depth, sizeof shaders::store_depth},
-        {shaders::show, sizeof shaders::show}, {shaders::show_field, sizeof shaders::show_field}};
-    for (int i = 0; i < 6; ++i)
+        {shaders::show, sizeof shaders::show}, {shaders::show_field, sizeof shaders::show_field}, {shaders::to_alpha, sizeof shaders::to_alpha}};
+    static_assert(std::size(copies) == std::extent_v<decltype(copy_pixel_)>);
+    for (std::size_t i = 0; i < std::size(copies); ++i)
         check(d->CreatePixelShader(copies[i].first, copies[i].second, nullptr, &copy_pixel_[i]), d, "pixel shader");
 
     // The card reads the vertices as they came out of the packets.
@@ -239,6 +240,12 @@ void Pipeline::copy(CopyKind kind, ID3D11ShaderResourceView* from, std::span<con
     CopyConstants constants{};
     constants.scale = scale;
     draw_quads(kind, from, quads, constants, colour, alpha);
+}
+
+void Pipeline::copy_to_alpha(int channel, ID3D11ShaderResourceView* from, std::span<const Quad> quads) {
+    CopyConstants constants{};
+    constants.channel = static_cast<float>(channel);
+    draw_quads(CopyKind::to_alpha, from, quads, constants, false, true);
 }
 
 void Pipeline::show(CopyKind kind, ID3D11ShaderResourceView* from, const CopyConstants& constants, const Rectangle& where, float right, float down) {

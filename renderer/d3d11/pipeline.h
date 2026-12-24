@@ -52,7 +52,7 @@ struct CopyConstants {
     float to_clip[2], scale, samples;
     float first[2], step[2];
     std::int32_t inside[4];
-    float field, line, unused[2];
+    float field, line, channel, unused;
 };
 static_assert(sizeof(CopyConstants) % 16 == 0);
 
@@ -61,7 +61,7 @@ struct Quad { // from a rectangle of the source to one of the target, in pixels
     float u0, v0, u1, v1;
 };
 
-enum class CopyKind { load_colour, load_depth, store_colour, store_depth, show, show_field };
+enum class CopyKind { load_colour, load_depth, store_colour, store_depth, show, show_field, to_alpha };
 
 class Pipeline {
 public:
@@ -89,6 +89,7 @@ public:
     void end_indices();
 
     void copy(CopyKind kind, ID3D11ShaderResourceView* from, std::span<const Quad> quads, float scale, bool colour = true, bool alpha = true);
+    void copy_to_alpha(int channel, ID3D11ShaderResourceView* from, std::span<const Quad> quads);
     void show(CopyKind kind, ID3D11ShaderResourceView* from, const CopyConstants& constants, const Rectangle& where, float right, float down); // moved by so many pixels
     void unbind(); // leaves nothing of ours bound
 
@@ -101,7 +102,7 @@ private:
     UINT place(ComPtr<ID3D11Buffer>& ring, UINT& used, UINT& size, UINT bytes, UINT alignment, UINT bind, void*& to);
 
     ComPtr<ID3D11VertexShader> draw_vertex_, copy_vertex_;
-    ComPtr<ID3D11PixelShader> copy_pixel_[6];
+    ComPtr<ID3D11PixelShader> copy_pixel_[7];
     ComPtr<ID3D11InputLayout> draw_layout_, copy_layout_;
     ComPtr<ID3D11Buffer> draw_constants_, copy_constants_, vertices_, indices_;
     UINT vertices_used_ = 0, vertices_size_ = 0, indices_used_ = 0, indices_size_ = 0;

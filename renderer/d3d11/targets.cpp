@@ -358,6 +358,52 @@ void Targets::refresh_copy(Target& t, const PixelRect& rect, bool colour) {
     ++counts_.target_copies;
 }
 
+bool Targets::copy_to_alpha(int channel, std::span<const BlockUse> from, std::span<const BlockUse> to) {
+    const auto cells = cells_of(Format::C32, 32);
+    struct Side {
+        Target* target = nullptr;
+        std::vector<PixelRect> pages, blocks;
+    };
+    const auto side = [&](std::span<const BlockUse> uses) {
+        Side s;
+        const auto newer = std::ranges::find_if(uses, [&](BlockUse b) { return newest(b.number) != nullptr; });
+        if (newer == uses.end()) return s; // nothing of it is on the card
+        auto* const t = newest(newer->number);
+        for (const auto b : uses) {
+            const auto page = t->place_of(Format::C32, b.number / blocks_in_page, t->width64, {0, 0, 64, 32});
+            if (!page || page->y1 > t->height) return s;
+            const auto& cell = *std::ranges::find(cells, b.number % blocks_in_page, &Cell::block);
+            if (s.pages.empty() || !s.pages.back().contains(*page)) s.pages.push_back(*page);
+            s.blocks.push_back({page->x0 + cell.x, page->y0 + cell.y, page->x0 + cell.x + 8, page->y0 + cell.y + 8});
+        }
+        s.target = t;
+        return s;
+    };
+    const auto source = side(from), goal = side(to);
+    if (!source.target || !goal.target || source.target == goal.target || source.blocks.size() != goal.blocks.size()) return false;
+    std::array<bool, page_count> read{};
+    for (const auto b : from) read[b.number / blocks_in_page] = true;
+    if (std::ranges::any_of(to, [&](BlockUse b) { return read[b.number / blocks_in_page]; })) return false;
+
+    auto& t = *goal.target;
+    for (const auto& page : source.pages) need(*source.target, page);
+    for (const auto& page : goal.pages) need(t, page);
+    std::vector<Quad> quads;
+    for (std::size_t i = 0; i < goal.blocks.size(); ++i) {
+        const auto f = [&](int v) { return static_cast<float>(v * scale_); };
+        const auto &a = goal.blocks[i], &b = source.blocks[i];
+        quads.push_back({f(a.x0), f(a.y0), f(a.x1), f(a.y1), f(b.x0), f(b.y0), f(b.x1), f(b.y1)});
+    }
+    set(t);
+    pipeline_.copy_to_alpha(channel, source.target->read_view.Get(), quads);
+    t.highest_alpha = 255;
+    t.changed(false, true);
+    for (const auto& page : goal.pages) drawn(t, page);
+    used(*source.target), used(t);
+    ++counts_.target_copies;
+    return true;
+}
+
 void Targets::store(Target& t, const PixelRect& area, ComPtr<ID3D11Texture2D>& to) {
     const int w = area.x1 - area.x0, h = area.y1 - area.y0;
     if (w > drawn_width_ || h > drawn_height_) {

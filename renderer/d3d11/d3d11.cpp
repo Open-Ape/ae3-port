@@ -672,6 +672,10 @@ void Direct3D11::Work::copy(const Copy& c) {
             return;
         }
     }
+    // Eight 4-bit pixels side by side are the same byte of eight 32-bit words, and two rows of blocks have all of them. So the game copies one colour of its
+    // picture after the other into the alpha of another picture, which it then reads as one of 256 colours: this makes the picture behind its menus.
+    const auto one_channel = [](const Area& a) { return a.format == Format::P4 && a.x % 8 == 0 && a.width == 8 && a.y % 16 == 0 && a.height % 16 == 0; };
+    if (one_channel(c.from) && one_channel(c.to) && c.to.x / 8 % 4 == 3 && targets.copy_to_alpha(c.from.x / 8 % 4, from_blocks, to_blocks)) return;
     (void)mirror.read(from_blocks);
     copy_area(mirror.write(to_blocks), c);
 }

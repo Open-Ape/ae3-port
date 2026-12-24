@@ -1164,6 +1164,39 @@ void two_widths(ID3D11Device* device) {
     }
 }
 
+// One colour of a picture after the other goes into the alpha of another one, as 4-bit pixels, and is read there as an index: the game does this for the picture
+// behind its menus. The card can do all of it.
+void colours_as_alpha(ID3D11Device* device) {
+    for (const unsigned scale : {1u, 3u}) {
+        Pair p(device, 24, scale);
+        constexpr std::uint16_t from = 64, to = 96;
+        for (int i = 0; i < 12; ++i) {
+            const auto colour = static_cast<std::uint16_t>(i % 4 * 8);
+            for (const auto page : {from, to}) {
+                p.state.frame = {page, width / 64, Format::C32, page == to && i % 3 ? 0xFF000000u : 0};
+                p.texture(Format::C32), p.sprite(int(p.number(9)), int(p.number(9)), width - 9, height - 9, int(p.number(20)), int(p.number(20)));
+            }
+            if (i % 4 == 3) p.upload({static_cast<std::uint16_t>((from + p.number(8)) * 32), 1, Format::C32, 0, 0, 16, 16}); // some of it from the memory
+            (void)p.card->take_counts();
+            for (std::uint16_t row = 0; row < 4; ++row) // of pages: here one of 4-bit pixels is as wide as two of the picture
+                for (std::uint16_t x = 0; x < 128; x += 32)
+                    p.copy({{static_cast<std::uint16_t>((from + row * 4) * 32), 2, Format::P4, static_cast<std::uint16_t>(x + colour), 0, 8, 512},
+                            {static_cast<std::uint16_t>((to + row * 4) * 32), 2, Format::P4, static_cast<std::uint16_t>(x + 24), 0, 8, 512}, false, false});
+            p.state.frame = {frame_page, width / 64, Format::C32, 0};
+            p.texture(Format::P8H, to * 32);
+            p.cover();
+            CHECK(p.card->take_counts().read_backs == 0);
+            if (i % 5 == 4) p.check_equal("colours as alpha " + std::to_string(i));
+            // Other pieces: not whole, not into the alpha, or within one picture
+            const auto y = static_cast<std::uint16_t>(p.number(4) * 8), x = static_cast<std::uint16_t>(p.number(16) * 8);
+            p.copy({{from * 32, 2, Format::P4, x, y, 8, 48}, {to * 32, 2, Format::P4, static_cast<std::uint16_t>(p.number(16) * 8), 16, 8, 48}, false, false});
+            p.copy({{from * 32, 2, Format::P4, x, 0, 8, 32}, {from * 32, 2, Format::P4, 24, 64, 8, 32}, false, false});
+            if (i % 3 == 2) p.check_equal("other pieces " + std::to_string(i));
+        }
+        p.check_equal("colours as alpha");
+    }
+}
+
 // A picture of the card is read together with a column of the page to its left, where something else lies: the filter mixes it into the edge. The picture
 // must not go through the memory for that.
 void beside_a_picture(ID3D11Device* device) {
@@ -1208,7 +1241,7 @@ int main(int count, char** arguments) try {
         {"overlapping", self_reading}, {"lettering", lettering}, {"thin triangles", slivers},
         {"copies and targets as textures", reuse}, {"lifetimes", long_life}, {"limits", limits}, {"other widths", other_widths}, {"edges of sprites", sprite_edges}, {"turned sprites", turned_sprites}, {"smaller pictures", smaller_pictures}, {"refused", refused}, {"showing", showing}, {"places and fields", places_and_fields}, {"reading back", reading_back}, {"palettes", palettes},
         {"showing exactly", showing_exactly}, {"rows that nobody reads", unread_rows}, {"copies with a shift", shifted_copies},
-        {"small uploads into a picture", small_uploads}, {"two widths", two_widths}, {"beside a picture", beside_a_picture},
+        {"small uploads into a picture", small_uploads}, {"two widths", two_widths}, {"beside a picture", beside_a_picture}, {"colours as alpha", colours_as_alpha},
         {"nothing of the source", nothing_of_the_source}, {"palettes that stay", palettes_that_stay},
         {"starting again with another device", starting_again}};
     if (count > 4) first_life = static_cast<unsigned>(std::stoul(arguments[3])), lives = static_cast<unsigned>(std::stoul(arguments[4]));

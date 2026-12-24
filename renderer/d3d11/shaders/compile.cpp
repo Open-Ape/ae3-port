@@ -53,7 +53,7 @@ int wmain(int count, wchar_t** arguments) {
         }
         std::fprintf(header, "};\n");
         compile(header, folder / "copy.hlsl", "vertex", "vs_5_0", nullptr, "copy_vertex");
-        for (const char* entry : {"load_colour", "load_depth", "store_colour", "store_depth", "show", "show_field"})
+        for (const char* entry : {"load_colour", "load_depth", "store_colour", "store_depth", "show", "show_field", "to_alpha"})
             compile(header, folder / "copy.hlsl", entry, "ps_5_0", nullptr, entry);
         std::fprintf(header, "}\n");
     } catch (HRESULT) {

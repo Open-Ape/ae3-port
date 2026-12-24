@@ -210,21 +210,23 @@ void Pipeline::set_blend(const BlendPlan& plan, bool colour, bool alpha, FactorF
         D3D11_BLEND_DESC desc{};
         auto& b = desc.RenderTarget[0];
         b.BlendEnable = blends;
-        constexpr D3D11_BLEND factors[3][4]{
+        constexpr D3D11_BLEND factors[4][4]{
             {D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_BLEND_SRC1_COLOR, D3D11_BLEND_INV_SRC1_COLOR},
             {D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA},
-            {D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_BLEND_BLEND_FACTOR, D3D11_BLEND_INV_BLEND_FACTOR}};
+            {D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_BLEND_BLEND_FACTOR, D3D11_BLEND_INV_BLEND_FACTOR},
+            {D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA}};
         constexpr D3D11_BLEND_OP operations[]{D3D11_BLEND_OP_ADD, D3D11_BLEND_OP_SUBTRACT, D3D11_BLEND_OP_REV_SUBTRACT};
         b.SrcBlend = D3D11_BLEND_ONE;
         b.DestBlend = blends ? factors[int(from)][int(plan.target)] : D3D11_BLEND_ZERO;
         b.BlendOp = blends ? operations[int(plan.combining)] : D3D11_BLEND_OP_ADD;
-        b.SrcBlendAlpha = D3D11_BLEND_ONE; // the GS never blends alpha
+        // The GS never blends alpha. A factor of alpha / 128 times the constant is alpha / 255, which the target takes.
+        b.SrcBlendAlpha = blends && from == FactorFrom::written_alpha ? D3D11_BLEND_BLEND_FACTOR : D3D11_BLEND_ONE;
         b.DestBlendAlpha = D3D11_BLEND_ZERO;
         b.BlendOpAlpha = D3D11_BLEND_OP_ADD;
         b.RenderTargetWriteMask = static_cast<UINT8>((colour ? 7 : 0) | (alpha ? 8 : 0));
         check(device->CreateBlendState(&desc, &state), device.Get(), "blend state");
     }
-    const auto part = std::min(static_cast<float>(constant) / 128, 1.0f);
+    const auto part = from == FactorFrom::written_alpha ? 128.0f / 255 : std::min(static_cast<float>(constant) / 128, 1.0f);
     const float parts[4]{part, part, part, part};
     context->OMSetBlendState(state.Get(), parts, ~0u);
 }

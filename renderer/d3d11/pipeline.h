@@ -45,8 +45,8 @@ struct DrawConstants {
 static_assert(sizeof(DrawConstants) == 16 * 16);
 
 // Who tells the card's blending by how much it multiplies the target. A second output of the shader can always do it, but
-// needs a shader that has one.
-enum class FactorFrom : std::uint8_t { second_output, alpha, constant };
+// needs a shader that has one. `written_alpha` is the factor too, and the blending makes the alpha to write of it.
+enum class FactorFrom : std::uint8_t { second_output, alpha, constant, written_alpha };
 
 struct CopyConstants {
     float to_clip[2], scale, samples;

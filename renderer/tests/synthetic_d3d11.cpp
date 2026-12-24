@@ -86,7 +86,7 @@ public:
 
     // Bytes that differ in the whole memory. Afterwards both are equal again.
     struct Result {
-        std::size_t different = 0;
+        std::size_t different = 0, alphas = 0; // every fourth byte: the alpha, if there are only pictures of 32 bits
         int highest = 0;
         std::map<int, std::size_t> by; // card minus Software
     };
@@ -96,7 +96,7 @@ public:
         for (std::size_t i = 0; i < Memory::size; ++i) {
             const int d = cards.bytes()[i] - mine.bytes()[i];
             if (!d) continue;
-            ++r.different, ++r.by[d];
+            ++r.different, ++r.by[d], r.alphas += i % 4 == 3;
             r.highest = std::max(r.highest, std::abs(d));
         }
         if (r.different) std::ranges::copy(mine.bytes(), cards.bytes().begin()), card->forget();
@@ -151,6 +151,7 @@ void blending(ID3D11Device* device) {
             pixels += std::size_t{width} * height;
             for (const auto& [d, n] : r.by) by[d] += n;
             if (r.highest > 1) throw std::runtime_error(text + " differs by " + std::to_string(r.highest));
+            if (r.alphas) throw std::runtime_error(text + ": " + std::to_string(r.alphas) + " alphas differ"); // nobody blends them
         }
     }
     std::printf("  of %zu colours that the card has blended", pixels * 3);
@@ -793,6 +794,82 @@ void self_reading(ID3D11Device* device) { // triangles of one draw that cover ea
         p.draw(Kind::sprites, v);
         const auto r = p.compare();
         if (r.highest > 0) throw std::runtime_error("overlapping sprites " + std::to_string(i) + ": " + std::to_string(r.different) + " by up to " + std::to_string(r.highest));
+    }
+}
+
+// The alpha of a pixel is also the factor of its blending. The card gets both in one number, which must not change what is written: draws ask later whether
+// an alpha is 0x80. With the shader that draws most of a scene, and with all the alphas that a factor up to 1.0 can have, in a texture. The alpha of the
+// target as the factor is another number than the one that is written.
+void alpha_as_factor(ID3D11Device* device) {
+    Pair p(device, 21);
+    for (int i = 0; i < 3 * 3 * 3 * 4 * 2; ++i) {
+        const bool by_target = i >= 3 * 3 * 3 * 4;
+        const Area to{texture_page * 32, 1, Format::C32, 0, 0, 64, 64};
+        auto texels = p.some(to);
+        for (std::size_t k = 0; k < texels.size(); k += 4) texels[k + 3] = static_cast<std::uint8_t>(k / 4 < 0x81 ? k / 4 : p.number(0x81));
+        p.upload(to, texels);
+        auto& t = p.state.texture;
+        t = {};
+        t.on = true, t.block = to.block, t.width64 = 1, t.format = Format::C32, t.log2_width = t.log2_height = 6, t.use_alpha = true, t.linear = true;
+        p.state.smooth = true;
+        if (by_target) { // a whole picture without an alpha above 1.0, so that the card can blend by it
+            p.state.blend = {}, p.state.alpha_test = {}, p.state.set_alpha = false;
+            t.texel_coordinates = true, t.combine = Combine::decal, t.linear = false;
+            p.sprite(0, 0, width, height, int(p.number(64)), int(p.number(64)));
+            t.texel_coordinates = false, t.combine = Combine::modulate, t.linear = true;
+        }
+        p.state.blend = {true, BlendColour(i % 3), BlendColour(i / 3 % 3), BlendColour(i / 9 % 3), by_target ? BlendFactor::target_alpha : BlendFactor::source_alpha, 0, false};
+        const int more = i / 27 % 4;
+        p.state.set_alpha = more == 1;
+        p.state.alpha_test = more == 2 ? AlphaTest{Compare::greater_equal, 0x41, AlphaFail::keep} : more == 3 ? AlphaTest{Compare::greater, 0x20, AlphaFail::colour_only} : AlphaTest{};
+        // One triangle over the whole picture: two would share an edge, whose pixels Software draws twice. Each pixel is one texel.
+        std::vector<Vertex> v{Pair::vertex(0, 0), Pair::vertex(2 * width, 0), Pair::vertex(0, 2 * height)};
+        v[1].s = 2 * width / 64, v[2].t = 2 * height / 64;
+        for (auto& c : v) c.r = 0x47, c.g = 0x80, c.b = 0xB0;
+        p.draw(Kind::triangles, v);
+        const auto r = p.compare();
+        if (r.highest > 1 || r.alphas) throw std::runtime_error("form " + std::to_string(i) + ": by up to " + std::to_string(r.highest) + ", " + std::to_string(r.alphas) + " alphas");
+    }
+}
+
+// Triangles of a few pixels that cover each other keep their order within one draw. A card that packs them together can lose it.
+void small_triangles(ID3D11Device* device) {
+    Pair p(device, 22);
+    Memory another;
+    Direct3D11 one_by_one(device, another, 1);
+    for (int i = 0; i < 36; ++i) {
+        // First every kind of blending. Then many larger ones, which blend by the alpha that they write: with a factor in a second output, one of Intel's chips
+        // mixed up about one pixel in a thousand of them.
+        const bool many = i >= 24, written = i % 2 || many, depth = i / 2 % 2;
+        const int factor = many ? 0 : i / 4 % 3, more = i / 12 == 1;
+        std::ranges::copy(p.mine.bytes(), p.cards.bytes().begin()), std::ranges::copy(p.mine.bytes(), another.bytes().begin());
+        p.card->forget(), one_by_one.forget();
+        auto s = p.state;
+        s.smooth = true;
+        s.frame.keep = written ? 0 : 0xFF000000;
+        s.depth = {depth_page, Format::Z24, depth ? DepthTest::greater_equal : DepthTest::always, depth};
+        s.blend = {true, BlendColour::source, BlendColour::target, BlendColour::target, factor == 2 ? BlendFactor::fixed : BlendFactor::source_alpha, 0x47, false};
+        s.set_alpha = factor == 1;
+        if (more) s.alpha_test = {Compare::greater_equal, 0x30, AlphaFail::keep};
+        std::vector<Vertex> v;
+        for (int k = 0; k < (many ? 1500 : 500); ++k) {
+            const int x = int(p.number(many ? width - 24 : 90)), y = int(p.number(many ? height - 24 : 60));
+            const auto z = p.number(1u << 24), size = many ? 24u * 16 : 6u * 16;
+            for (int j = 0; j < 3; ++j) {
+                auto c = Pair::vertex(x, y);
+                c.x = static_cast<std::uint16_t>(c.x + p.number(size)), c.y = static_cast<std::uint16_t>(c.y + p.number(size)), c.z = z;
+                c.r = static_cast<std::uint8_t>(p.number(256)), c.g = static_cast<std::uint8_t>(p.number(256)), c.b = static_cast<std::uint8_t>(p.number(256)), c.a = static_cast<std::uint8_t>(p.number(0x81));
+                v.push_back(c);
+            }
+        }
+        std::vector<std::uint32_t> indices(v.size());
+        for (std::uint32_t k = 0; k < indices.size(); ++k) indices[k] = k;
+        p.card->draw({Kind::triangles, Path::list, s, v, indices});
+        for (std::size_t k = 0; k < indices.size(); k += 3) one_by_one.draw({Kind::triangles, Path::list, s, v, std::span(indices).subspan(k, 3)});
+        p.card->write_back(), one_by_one.write_back();
+        std::size_t different = 0;
+        for (std::size_t k = 0; k < Memory::size; ++k) different += p.cards.bytes()[k] != another.bytes()[k];
+        if (different) throw std::runtime_error("small triangles " + std::to_string(i) + ": " + std::to_string(different) + " bytes differ from the same triangles one by one");
     }
 }
 
@@ -1939,7 +2016,7 @@ int main(int count, char** arguments) try {
     const std::pair<const char*, void (*)(ID3D11Device*)> all[]{
         {"blending", blending}, {"tests", tests}, {"texture formats and palettes", textures}, {"wrapping", wrapping}, {"combining and fog", combining},
         {"kinds of primitives", kinds}, {"scenes", scenes}, {"palettes that change", changing_palettes}, {"clearing", clearing},
-        {"overlapping", self_reading}, {"lettering", lettering}, {"thin triangles", slivers},
+        {"overlapping", self_reading}, {"small triangles", small_triangles}, {"alpha as the factor", alpha_as_factor}, {"lettering", lettering}, {"thin triangles", slivers},
         {"copies and targets as textures", reuse}, {"lifetimes", long_life}, {"limits", limits}, {"a film", film}, {"textures of mixed sizes", mixed_sizes}, {"other widths", other_widths}, {"edges of sprites", sprite_edges}, {"turned sprites", turned_sprites}, {"smaller pictures", smaller_pictures}, {"refused", refused}, {"showing", showing}, {"places and fields", places_and_fields}, {"reading back", reading_back}, {"palettes", palettes},
         {"showing exactly", showing_exactly}, {"rows that nobody reads", unread_rows}, {"copies with a shift", shifted_copies}, {"shown edges", shown_edges},
         {"small uploads into a picture", small_uploads}, {"two widths", two_widths}, {"beside a picture", beside_a_picture}, {"colours as alpha", colours_as_alpha},

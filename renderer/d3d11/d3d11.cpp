@@ -122,8 +122,9 @@ private:
     }
 };
 
-// Intel's cards lose the order of two small triangles of one draw in single pixels when the shader gives the factor of the
-// target: the depth is that of the last one and the colour that of the one before. Between draws the order is kept.
+// Some of Intel's cards lose the order of two small triangles in single pixels when the shader gives the factor of the target in a
+// second output: the depth is that of the last one and the colour that of the one before. That happens within a draw and also from
+// one draw to the next, but least where the triangles of a draw do not cover each other. Without a second output it does not happen.
 [[nodiscard]] bool mixes_up_triangles(ID3D11Device* device) {
     ComPtr<IDXGIDevice> dxgi;
     ComPtr<IDXGIAdapter> adapter;
@@ -672,9 +673,14 @@ void Direct3D11::Work::draw(const Draw& d) {
     // One run of triangles, or several if they cover each other and need to see what the ones before have done
     std::vector<std::pair<UINT, UINT>> runs{{0, static_cast<UINT>(indices.size())}};
     const bool copies = reads_colour || reads_alpha || own_texture;
-    const bool factor_from_shader = writes_colour && !plan.by_shader &&
-                                    (plan.target == TargetFactor::factor || plan.target == TargetFactor::one_minus_factor);
-    if (reads_colour || (reads_alpha && writes_alpha) || steps.size() > 1 || (mixes_up_triangles_ && factor_from_shader)) {
+    const auto factor_from = [&](const Step& step) {
+        const bool multiplies = step.colour && !plan.by_shader && (plan.target == TargetFactor::factor || plan.target == TargetFactor::one_minus_factor);
+        if (!multiplies || form.factor == BlendFactor::fixed) return FactorFrom::constant;
+        if (!step.alpha) return FactorFrom::alpha;
+        // Nearly every draw of a scene that blends also writes its alpha, and that is the factor. Up to 1.0 one number is enough for both.
+        return form.factor == BlendFactor::source_alpha && !s.set_alpha && alpha <= 0x80 ? FactorFrom::written_alpha : FactorFrom::second_output;
+    };
+    if (reads_colour || (reads_alpha && writes_alpha) || steps.size() > 1 || (mixes_up_triangles_ && factor_from(steps.front()) == FactorFrom::second_output)) {
         ordered_.assign(indices.begin(), indices.end());
         runs = split_into_runs(layers_, vertices, ordered_);
         indices = ordered_;
@@ -699,12 +705,8 @@ void Direct3D11::Work::draw(const Draw& d) {
         c.keep_failing = step.pixels == Pixels::failing;
         c.alpha_compare = step.pixels == Pixels::all ? std::uint32_t(Compare::always) : std::uint32_t(s.alpha_test.compare);
         for (int i = 0; i < 4; ++i) c.keep[i] = s.frame.keep >> (i * 8) & 0xFF;
-        const bool multiplies = step.colour && !plan.by_shader &&
-                                (plan.target == TargetFactor::factor || plan.target == TargetFactor::one_minus_factor);
-        const auto from = !multiplies || form.factor == BlendFactor::fixed ? FactorFrom::constant
-                          : !step.alpha                                    ? FactorFrom::alpha
-                                                                           : FactorFrom::second_output;
-        c.alpha_is_factor = from == FactorFrom::alpha;
+        const auto from = factor_from(step);
+        c.alpha_is_factor = from == FactorFrom::alpha || from == FactorFrom::written_alpha;
         pipeline.set_constants(c);
         pipeline.set_blend(plan, step.colour, step.alpha, from, form.fixed);
         pipeline.set_depth(s.depth.test, step.depth, depth != nullptr);

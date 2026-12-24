@@ -304,11 +304,12 @@ every size, so a new window size only needs new buffers for the swap chain. The 
 - **Primitives of one draw that cover each other** and read the target are split into runs. Each one goes into the first run
   after all those it covers (`Layers` finds these, and compares only triangles that are near each other), so things side by side share a run and the order stays where it matters. The copies for one
   draw end at the size of 64 pictures, or after 1024 runs; the rest is one run then, and may have wrong pixels.
-- **Intel** loses the order of small triangles that cover each other in one draw, in single pixels, when the shader gives
-  the factor for the target. Such draws are split into the same runs there, without copies.
+- **Intel.** Some of its chips lose the order of small triangles that cover each other, in single pixels, when the shader gives
+  the factor for the target in a second output. The few draws that need one are split into the same runs there, without copies: fewer pixels are wrong then.
 - **Shaders.** A short pixel shader draws most of a scene: smooth, modulated, filtered, in perspective, in a 32-bit
   frame. The long one knows every state. Where the alpha shows that every pixel passes the alpha test, there is no test.
-  Only shaders for draws that blend with a number from the shader have the second output for it. A picture that is shown enlarged has a shader of its
+  A factor up to 1.0 that comes from the alpha goes to the card as the alpha itself, and a constant of the blending makes the alpha to write of it.
+  Only shaders for the few other draws that blend with a number from the shader have a second output for it. A picture that is shown enlarged has a shader of its
   own, without the loops of the one for smaller windows, because it draws every pixel of the window.
 - **Clearing.** A sprite of one colour over a whole target is a clear, unless the target holds something of use beside it.
 - **Alpha test with "otherwise"** is drawn in two steps. **Depth** is a 32-bit float with 24 significant bits.

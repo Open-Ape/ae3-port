@@ -36,7 +36,7 @@ cbuffer DrawConstants : register(b0) {
     uint4 keep;            // bits of the target that stay
     float4 inside;         // of a finished texture: the middles of the outermost texels that clamping lets through, x0 y0 x1 y1
     float2 to_unit;        // 1 / size of the finished texture
-    uint alpha_is_factor;  // nobody writes the alpha, so it takes the factor to the card's blending
+    uint alpha_is_factor;  // it takes the factor to the card's blending: nobody writes it, or the blending makes the alpha of it again
     uint ordinary;         // for the short form of the pixel shader: the vertex shader does what it can do before
     float last_level;      // of a finished texture's smaller pictures; 0: it has none
     float level_slope;     // how much further for twice the distance

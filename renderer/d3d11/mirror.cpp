@@ -145,27 +145,32 @@ bool Mirror::upload(const Upload& upload) {
     const Key key{a.block, a.width64, std::uint32_t(a.format), a.x, a.y, a.width, a.height};
     if (pictures_.size() > block_count + 4096 || *bytes_ > (64u << 20)) make_room();
     auto& known = pictures_[key];
-    if (known && known->data.size() == upload.data.size() && unchanged_since(known->time, known->blocks) &&
-        std::memcmp(known->data.data(), upload.data.data(), upload.data.size()) == 0)
-        return false; // most textures are sent again for every picture
-
-    const std::shared_ptr<Picture> picture(new Picture, [bytes = bytes_, dropped = dropped_](Picture* p) {
-        *bytes -= p->data.size(), ++*dropped;
-        delete p;
-    });
-    ++made_;
-    picture->area = a;
-    picture->data.assign(upload.data.begin(), upload.data.end());
-    *bytes_ += picture->data.size();
-    picture->hash = hash_of(upload.data);
-    if (known) picture->blocks = known->blocks, picture->covers_itself = known->covers_itself;
-    else picture->blocks = blocks_of(a), picture->covers_itself = names_one_twice(picture->blocks);
+    // Most textures are sent again for every picture. If something else has been sent over one in between, its blocks have to be written again, but the bytes,
+    // their sum and the list of blocks are the same. A block that waits only uses the bytes, never the time.
+    std::shared_ptr<Picture> picture;
+    if (known && known->data.size() == upload.data.size() && !std::memcmp(known->data.data(), upload.data.data(), upload.data.size())) {
+        if (unchanged_since(known->time, known->blocks)) return false;
+        picture = known;
+    } else {
+        picture.reset(new Picture, [bytes = bytes_, dropped = dropped_](Picture* p) {
+            *bytes -= p->data.size(), ++*dropped;
+            delete p;
+        });
+        ++made_;
+        picture->area = a;
+        picture->data.assign(upload.data.begin(), upload.data.end());
+        *bytes_ += picture->data.size();
+        picture->hash = hash_of(upload.data);
+        if (known) picture->blocks = known->blocks, picture->covers_itself = known->covers_itself;
+        else picture->blocks = blocks_of(a), picture->covers_itself = names_one_twice(picture->blocks);
+    }
     fetch_missing(picture->blocks, true);
     changed(picture->blocks);
     picture->time = time_;
     for (std::uint32_t i = 0; i < picture->blocks.size(); ++i) {
         const auto block = picture->blocks[i];
         auto& waiting = waiting_[block.number];
+        if (block.whole && waiting.size() == 1 && waiting.front().picture == picture && waiting.front().index == i) continue;
         if (block.whole) waiting.clear(); // nothing is left of what came before
         else if (waiting.size() >= 32) settle({&block, 1});
         waiting.push_back({picture, i});

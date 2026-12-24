@@ -1698,6 +1698,33 @@ void left_out(ID3D11Device* device) {
     std::printf("  of %u pixels %u are darker\n", pixels, darker);
 }
 
+// Pictures that the game sends again in every field, although others come over them in between and much else is sent. Their bytes need not be copied once more, and the
+// memory has what came last.
+void sent_again(ID3D11Device* device) {
+    Pair p(device, 40);
+    constexpr std::uint16_t place = texture_page * 32;
+    constexpr Area whole{place, 2, Format::C32, 0, 0, 128, 64}, top{place, 2, Format::P8H, 3, 1, 90, 60}, corner{place, 2, Format::C32, 0, 0, 8, 8};
+    auto bytes = p.some(whole);
+    const auto over = p.some(top), little = p.some(corner);
+    std::size_t most = 0;
+    for (int field = 0; field < 60; ++field) {
+        const auto made = p.card->kept().uploads.made;
+        p.upload(whole, bytes), p.upload(top, over);
+        if (field % 5 == 2) p.check_equal("sent again " + std::to_string(field)); // now nothing waits any more
+        p.upload(corner, little), p.upload(corner, little);
+        CHECK(p.card->kept().uploads.made == made + (field ? 0 : 3));
+        for (int k = 0; k < 4; ++k) // each has a size of its own and lies over others
+            p.upload({static_cast<std::uint16_t>((k * 64 + 32) * 32), 4, Format::C32, 0, 0, 256, static_cast<std::uint16_t>(200 - field)});
+        most = std::max(most, p.card->kept().uploads.bytes);
+    }
+    CHECK(most > 14 << 20 && p.card->kept().uploads.dropped > 100);
+    const auto made = p.card->kept().uploads.made;
+    bytes.back() ^= 1;
+    p.upload(whole, bytes);
+    CHECK(p.card->kept().uploads.made == made + 1);
+    p.check_equal("sent again, with another last byte");
+}
+
 } // namespace
 
 int main(int count, char** arguments) try {
@@ -1725,6 +1752,7 @@ int main(int count, char** arguments) try {
         {"a piece of a texture", piece_of_a_texture}, {"turned regions", turned_regions}, {"left out", left_out},
         {"sent and copied", sent_and_copied},
         {"nothing of the source", nothing_of_the_source}, {"palettes that stay", palettes_that_stay},
+        {"sent again", sent_again},
         {"starting again with another device", starting_again}};
     if (count > 4) first_life = static_cast<unsigned>(std::stoul(arguments[3])), lives = static_cast<unsigned>(std::stoul(arguments[4]));
     const auto before = references(device.Get());

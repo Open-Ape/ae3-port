@@ -180,7 +180,7 @@ void Targets::set(Target& t) {
 
 void Targets::need(Target& t, const PixelRect& rect, bool replaced) {
     const int ph = t.page_height(), columns = static_cast<int>(t.width64);
-    t.used_height = std::max(t.used_height, rect.y1);
+    t.used_height = std::max(t.used_height, (rect.y1 + ph - 1) / ph * ph);
     struct Wanted { // from the memory
         int x, y;
         std::uint32_t page;

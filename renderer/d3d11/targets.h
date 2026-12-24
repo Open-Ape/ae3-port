@@ -32,7 +32,7 @@ struct Target {
 
     std::vector<std::uint64_t> seen; // for each page the time of the last change that is in the texture
     std::uint32_t highest_alpha = 0; // no pixel has more
-    int used_height = 0;
+    int used_height = 0; // whole pages: what is loaded of one is all of it
     std::uint64_t last_use = 0;
 
     // A copy for shaders that read the target they draw to

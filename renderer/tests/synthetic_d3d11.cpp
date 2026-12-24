@@ -547,8 +547,9 @@ void mixed_sizes(ID3D11Device* device) {
         CHECK(p.card->kept().textures.made == made); // the last one is still there
         for (int i = 0; i < 512; ++i) (void)kept(3); // and once more, now without an end of a field
         for (int i = 0; i < 60; ++i) most = std::max(most, last = kept(10));
-        std::printf("  %s: at most %zu MB, at the end %zu MB\n", format == Format::P8 ? "finished" : "as sent", most >> 20, last >> 20);
-        CHECK(most > limit && most <= limit + limit / 4 && last <= limit);
+        std::printf("  %s: %zu MB, after five seconds without a new one %zu MB; at most %zu MB, at the end %zu MB\n", format == Format::P8 ? "finished" : "as sent",
+                    above >> 20, same >> 20, most >> 20, last >> 20);
+        CHECK(above > limit && same <= limit && same > limit * 3 / 4 && most > limit && most <= limit + limit / 4 && last <= limit);
         p.check_equal("mixed sizes");
     }
 
@@ -829,6 +830,95 @@ void alpha_as_factor(ID3D11Device* device) {
         p.draw(Kind::triangles, v);
         const auto r = p.compare();
         if (r.highest > 1 || r.alphas) throw std::runtime_error("form " + std::to_string(i) + ": by up to " + std::to_string(r.highest) + ", " + std::to_string(r.alphas) + " alphas");
+    }
+}
+
+// How much alpha a picture has at most says how the card may blend by it. The alpha comes from the memory, from draws over a part of the picture, and from
+// draws that keep some bits of the old one. After each of these the next picture is drawn with it, or it blends by its own.
+void most_alpha(ID3D11Device* device) {
+    // Two sprites in the same place: the second one is blended by the alpha that the first one has written, and that is more than any in the picture before
+    for (const unsigned scale : {1u, 3u})
+        for (const bool together : {false, true}) {
+            Pair p(device, 59, scale, false);
+            p.cover();
+            p.state.blend = {true, BlendColour::source, BlendColour::target, BlendColour::target, BlendFactor::target_alpha, 0, false};
+            const auto a = Pair::vertex(0, 0), b = Pair::vertex(32, 16);
+            auto c = a, d = b;
+            c.a = d.a = 0xC0, c.r = d.r = 0x40;
+            if (together) p.draw(Kind::sprites, {c, d, a, b});
+            else p.draw(Kind::sprites, {c, d}), p.draw(Kind::sprites, {a, b});
+            const auto r = p.compare();
+            if (r.highest > 1 || r.alphas) throw std::runtime_error(std::string(together ? "in one draw" : "one after the other") + ": by up to " + std::to_string(r.highest));
+        }
+    // A draw that keeps the highest bit of the old alpha: with the new bits it is more than the old one was, and more than the draw has
+    for (const auto [keep, before, now] : {std::array{0x80u, 0x80u, 0x40u}, std::array{0x40u, 0x40u, 0x7Fu}, std::array{0xC0u, 0x80u, 0x3Fu}, std::array{0x80u, 0x80u, 0xFFu}}) {
+        Pair p(device, 58, 1, false);
+        p.cover();
+        const auto fill = [&](std::uint32_t alpha, std::uint32_t red) {
+            auto a = Pair::vertex(0, 0), b = Pair::vertex(width, height);
+            a.a = b.a = static_cast<std::uint8_t>(alpha), a.r = b.r = static_cast<std::uint8_t>(red);
+            p.draw(Kind::sprites, {a, b});
+        };
+        p.state.texture.on = false;
+        p.state.frame = {texture_page, width / 64, Format::C32, 0};
+        fill(before, 0x30);
+        p.state.frame.keep = keep << 24;
+        fill(now, 0x60);
+        p.state.frame = {frame_page, width / 64, Format::C32, 0};
+        p.texture(Format::C32, texture_page * 32u);
+        p.state.blend = {true, BlendColour::source, BlendColour::target, BlendColour::target, BlendFactor::source_alpha, 0, false};
+        p.sprite(0, 0, width, 64, 0, 0);
+        const auto r = p.compare();
+        if (r.highest > 1 || r.alphas) throw std::runtime_error("with the bits " + std::to_string(keep) + " kept: by up to " + std::to_string(r.highest));
+    }
+    for (int round = 0; round < 32; ++round) {
+        Pair p(device, 60 + round, round % 4 == 3 ? 3 : 1, false);
+        const auto alpha = [&] {
+            constexpr std::uint8_t special[]{0, 0x40, 0x7F, 0x80, 0x80, 0x81, 0xFF};
+            return p.number(2) ? special[p.number(std::size(special))] : p.number(4) ? p.number(0x81) : p.number(0x100);
+        };
+        p.cover();
+        for (int i = 0; i < 24; ++i) {
+            const auto page = static_cast<std::uint16_t>(texture_page + 16 * p.number(8)); // the first draw into a picture often leaves rows of a page as they are
+            const bool whole = !p.number(3);
+            const int h = whole ? int(height) : 8 * int(1 + p.number(height / 8)), y = p.number(2) ? 0 : 8 * int(p.number(unsigned(int(height) - h) / 8 + 1));
+            const int w = whole || p.number(2) ? int(width) : 8 * int(1 + p.number(width / 8)), x = 8 * int(p.number(unsigned(int(width) - w) / 8 + 1));
+            const auto what = p.number(5);
+            int more = 0;
+            std::vector<Vertex> corners;
+            p.state.texture.on = false, p.state.blend = {};
+            p.state.frame = {page, width / 64, Format::C32, 0};
+            if (what == 0) {
+                const auto n = [](int v) { return static_cast<std::uint16_t>(v); };
+                const Area to{n(page * 32), width / 64, Format::C32, n(x), n(y), n(w), n(h)};
+                auto data = p.some(to);
+                const auto most = alpha() + 1;
+                for (std::size_t k = 3; k < data.size(); k += 4) data[k] = static_cast<std::uint8_t>(data[k] % most);
+                p.upload(to, data);
+            } else {
+                constexpr std::uint32_t some_bits[]{0x80000000, 0x40000000, 0x7F000000, 0xFF000000};
+                if (what == 1) p.state.frame.keep = some_bits[p.number(4)];
+                if (what == 2) p.state.blend = {true, BlendColour::source, BlendColour::target, BlendColour::target, BlendFactor::target_alpha, 0, false};
+                p.state.set_alpha = !p.number(6);
+                for (more = p.number(3) ? 0 : 1 + int(p.number(3)); std::ssize(corners) < 2 * (more + 1);) { // some with others over them
+                    auto a = Pair::vertex(x, y), b = Pair::vertex(x + w, y + h);
+                    if (!corners.empty() && p.number(2)) a = Pair::vertex(x + w / 2, y + h / 2);
+                    a.a = b.a = static_cast<std::uint8_t>(alpha()), a.r = b.r = static_cast<std::uint8_t>(0x31 + 40 * corners.size()), a.b = b.b = 0xC5;
+                    corners.push_back(a), corners.push_back(b);
+                }
+                p.draw(Kind::sprites, corners);
+                p.state.set_alpha = false;
+            }
+            p.state.frame = {frame_page, width / 64, Format::C32, 0};
+            p.texture(Format::C32, page * 32u);
+            p.state.blend = {true, BlendColour::source, BlendColour::target, BlendColour::target, BlendFactor::source_alpha, 0, false};
+            const int part = 32 * int(p.number(3));
+            p.sprite(0, part, width, 64, 0, part);
+            const auto r = p.compare(); // blending may differ by 1 each time, and with this kind it was done more than once
+            if (r.highest > (what == 2 ? 2 + more : 1) || r.alphas)
+                throw std::runtime_error("round " + std::to_string(round) + ", draw " + std::to_string(i) + ", kind " + std::to_string(what) + ": by up to " + std::to_string(r.highest) + ", " +
+                                         std::to_string(r.alphas) + " alphas");
+        }
     }
 }
 
@@ -2016,7 +2106,7 @@ int main(int count, char** arguments) try {
     const std::pair<const char*, void (*)(ID3D11Device*)> all[]{
         {"blending", blending}, {"tests", tests}, {"texture formats and palettes", textures}, {"wrapping", wrapping}, {"combining and fog", combining},
         {"kinds of primitives", kinds}, {"scenes", scenes}, {"palettes that change", changing_palettes}, {"clearing", clearing},
-        {"overlapping", self_reading}, {"small triangles", small_triangles}, {"alpha as the factor", alpha_as_factor}, {"lettering", lettering}, {"thin triangles", slivers},
+        {"overlapping", self_reading}, {"small triangles", small_triangles}, {"alpha as the factor", alpha_as_factor}, {"alpha of a picture", most_alpha}, {"lettering", lettering}, {"thin triangles", slivers},
         {"copies and targets as textures", reuse}, {"lifetimes", long_life}, {"limits", limits}, {"a film", film}, {"textures of mixed sizes", mixed_sizes}, {"other widths", other_widths}, {"edges of sprites", sprite_edges}, {"turned sprites", turned_sprites}, {"smaller pictures", smaller_pictures}, {"refused", refused}, {"showing", showing}, {"places and fields", places_and_fields}, {"reading back", reading_back}, {"palettes", palettes},
         {"showing exactly", showing_exactly}, {"rows that nobody reads", unread_rows}, {"copies with a shift", shifted_copies}, {"shown edges", shown_edges},
         {"small uploads into a picture", small_uploads}, {"two widths", two_widths}, {"beside a picture", beside_a_picture}, {"colours as alpha", colours_as_alpha},

@@ -580,9 +580,17 @@ void Direct3D11::Work::draw(const Draw& d) {
     }
     const auto target_test = no_alpha ? TargetAlphaTest::off : s.target_alpha_test;
     if (form.on && form.factor == BlendFactor::target_alpha) targets.need(frame, rect); // to know its highest alpha
-    const auto highest_factor = form.factor == BlendFactor::source_alpha   ? alpha
-                                : form.factor == BlendFactor::target_alpha ? frame.highest_alpha
-                                                                           : form.fixed;
+    // The highest one that this draw writes: bits of the old alpha that stay come on top of the new one
+    const auto written_alpha = [&] {
+        const auto kept = s.frame.keep >> 24;
+        return std::min(255 - kept, s.set_alpha ? 255 : alpha) + std::min(kept, frame.highest_alpha);
+    };
+    auto highest_factor = form.factor == BlendFactor::source_alpha   ? alpha
+                          : form.factor == BlendFactor::target_alpha ? frame.highest_alpha
+                                                                     : form.fixed;
+    // The second sprite of a draw can lie on the first one, and finds the alpha that this one has just written.
+    if (form.factor == BlendFactor::target_alpha && d.indices.size() > corners(d.kind) && std::ranges::any_of(steps, &Step::alpha))
+        highest_factor = std::max(highest_factor, written_alpha());
     // Most of a scene is solid and only blended because the state says so. Without blending it is exact, and faster.
     const bool solid = form.factor == BlendFactor::fixed && form.fixed == 0x80 && !form.only_high_alpha &&
                        form.a == BlendColour::source && form.b == BlendColour::target && form.d == BlendColour::target;
@@ -748,7 +756,7 @@ void Direct3D11::Work::draw(const Draw& d) {
 
     if (writes_colour || writes_alpha) targets.drawn(frame, rect);
     if (writes_alpha) {
-        const auto written = std::min(255u, s.set_alpha ? alpha | 0xFF : alpha);
+        const auto written = written_alpha();
         const bool everything = replaces_frame && rect.x0 <= 0 && rect.y0 <= 0 && rect.x1 >= frame.width && rect.y1 >= frame.used_height;
         frame.highest_alpha = everything ? written : std::max(frame.highest_alpha, written);
     }

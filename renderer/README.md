@@ -266,7 +266,8 @@ every size, so a new window size only needs new buffers for the swap chain. The 
   - A small upload into a picture of the card, such as a palette in a place where a picture was, brings nothing back. For each quarter of a
     block, and for its colours and its top bytes apart, `Mirror` knows whether the upload or the card has the newer ones.
   - A target that is used again gets only what is newer elsewhere: from the memory, or on the card from another target that has the same pages
-    with another width.
+    with another width. A page that one sprite replaces completely gets nothing, also if the sprite fails the alpha test and writes all the same: so
+    some cutscenes copy their picture, once or twice in every field.
   - The picture behind the menus is made by 224 copies of one colour each, as 4-bit pixels, into the alpha of another picture. The card does them.
   - Of a texture it only matters what the draw reads. Beside that there may be another picture, which is not fetched before a draw reads it too.
   - The part of a palette that the game has not sent is fetched once, however often the palette is loaded, until the card draws there again.
@@ -305,7 +306,8 @@ every size, so a new window size only needs new buffers for the swap chain. The 
   the factor for the target. Such draws are split into the same runs there, without copies.
 - **Shaders.** A short pixel shader draws most of a scene: smooth, modulated, filtered, in perspective, in a 32-bit
   frame. The long one knows every state. Where the alpha shows that every pixel passes the alpha test, there is no test.
-  Only shaders for draws that blend with a number from the shader have the second output for it.
+  Only shaders for draws that blend with a number from the shader have the second output for it. A picture that is shown enlarged has a shader of its
+  own, without the loops of the one for smaller windows, because it draws every pixel of the window.
 - **Clearing.** A sprite of one colour over a whole target is a clear, unless the target holds something of use beside it.
 - **Alpha test with "otherwise"** is drawn in two steps. **Depth** is a 32-bit float with 24 significant bits.
 - **Position rules**: at every factor the corners stay where the game puts them. Sprites cover whole pixels of the game, so

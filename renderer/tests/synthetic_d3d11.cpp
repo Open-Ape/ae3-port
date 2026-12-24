@@ -1781,6 +1781,35 @@ void uploads_that_wait(ID3D11Device* device) {
     CHECK(p.card->kept().uploads.number == 0);
 }
 
+// Of a draw with several runs the first ones may lie beside the part of the picture that is drawn on. The later ones have to find everything set all the same, also if
+// each run is drawn in two steps.
+void runs_beside_the_picture(ID3D11Device* device) {
+    for (const unsigned scale : {1u, 3u}) {
+        Pair p(device, 44, scale);
+        for (int i = 0; i < 24; ++i) {
+            p.state.blend = {}, p.state.alpha_test = {}, p.state.scissor = {0, 0, width - 1, height - 1};
+            p.palette({8000, Format::C32});
+            p.texture(Format::P8), p.state.texture.palette = {Format::C32, 0, false}, p.sprite(i, 0, 100, 100, 0, 0); // leaves another texture, shader and constants behind
+            p.texture(Format::C32);
+            p.state.scissor = {96, 16, 191, 111};
+            p.state.blend = {true, BlendColour::source, BlendColour::target, BlendColour::target, BlendFactor::fixed, 0xC0}; // the shader reads the target
+            if (i % 2) p.state.alpha_test = {Compare::greater_equal, 0x40, AlphaFail::rgb_only};
+            std::vector<Vertex> v;
+            const auto add = [&](int x, int y, int w, int h) {
+                auto a = Pair::vertex(x, y), b = Pair::vertex(x + w, y + h);
+                b.u = static_cast<std::uint16_t>(w * 16), b.v = static_cast<std::uint16_t>(h * 16);
+                v.push_back(a), v.push_back(b);
+            };
+            for (int k = 0; k <= i % 3; ++k) add(k, k, 80, 100); // beside it, one over the other
+            for (int k = 0; k < 3; ++k) add(k * 7, k * 5, 200, 100);
+            (void)p.card->take_counts();
+            p.draw(Kind::sprites, v);
+            CHECK(p.card->take_counts().draws == (i % 2 ? 6u : 3u));
+            p.check_equal("runs beside the picture " + std::to_string(i));
+        }
+    }
+}
+
 } // namespace
 
 int main(int count, char** arguments) try {
@@ -1808,7 +1837,7 @@ int main(int count, char** arguments) try {
         {"a piece of a texture", piece_of_a_texture}, {"turned regions", turned_regions}, {"left out", left_out},
         {"sent and copied", sent_and_copied},
         {"nothing of the source", nothing_of_the_source}, {"palettes that stay", palettes_that_stay},
-        {"sent again", sent_again}, {"sprites that fail the alpha test", failing_sprites}, {"uploads that wait", uploads_that_wait},
+        {"sent again", sent_again}, {"sprites that fail the alpha test", failing_sprites}, {"uploads that wait", uploads_that_wait}, {"runs beside the picture", runs_beside_the_picture},
         {"starting again with another device", starting_again}};
     if (count > 4) first_life = static_cast<unsigned>(std::stoul(arguments[3])), lives = static_cast<unsigned>(std::stoul(arguments[4]));
     const auto before = references(device.Get());

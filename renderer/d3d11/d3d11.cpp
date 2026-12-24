@@ -695,6 +695,27 @@ void Direct3D11::Work::draw(const Draw& d) {
     const D3D11_RECT scissor{rect.x0 * scale, rect.y0 * scale, rect.x1 * scale, rect.y1 * scale};
     pipeline.context->RSSetScissorRects(1, &scissor);
     set_targets();
+    const auto set_step = [&](const Step& step) {
+        c.keep_failing = step.pixels == Pixels::failing;
+        c.alpha_compare = step.pixels == Pixels::all ? std::uint32_t(Compare::always) : std::uint32_t(s.alpha_test.compare);
+        for (int i = 0; i < 4; ++i) c.keep[i] = s.frame.keep >> (i * 8) & 0xFF;
+        const bool multiplies = step.colour && !plan.by_shader &&
+                                (plan.target == TargetFactor::factor || plan.target == TargetFactor::one_minus_factor);
+        const auto from = !multiplies || form.factor == BlendFactor::fixed ? FactorFrom::constant
+                          : !step.alpha                                    ? FactorFrom::alpha
+                                                                           : FactorFrom::second_output;
+        c.alpha_is_factor = from == FactorFrom::alpha;
+        pipeline.set_constants(c);
+        pipeline.set_blend(plan, step.colour, step.alpha, from, form.fixed);
+        pipeline.set_depth(s.depth.test, step.depth, depth != nullptr);
+        const bool tested = step.pixels != Pixels::all || target_test != TargetAlphaTest::off;
+        const auto shader = !textured ? 0 : ordinary ? 4 : texture.finished ? 3 : is_indexed(t.format) ? 2 : 1;
+        const auto& shaders = pipeline.pixel_shaders[shader][reads_colour ? 2 : reads_alpha ? 1 : 0][tested];
+        pipeline.context->PSSetShader(shaders[from == FactorFrom::second_output].Get(), nullptr, 0);
+    };
+
+    // A copy between two runs changes nothing but pixels: the textures stay where they are, and if there is only one step, everything else as well.
+    bool first = true;
     for (std::size_t r = 0; r < runs.size(); ++r) {
         if (copies) {
             auto part = rect;
@@ -705,33 +726,21 @@ void Direct3D11::Work::draw(const Draw& d) {
             if (part.empty()) continue;
             targets.refresh_copy(frame, part, reads_colour || own_texture);
         }
-        ID3D11ShaderResourceView* const texels = own_texture ? frame.copy_view.Get() : texture.view;
-        const bool index_texture = textured && is_indexed(t.format) && !texture.target && !texture.finished;
-        ID3D11ShaderResourceView* const views[4]{index_texture ? nullptr : texels, index_texture ? texels : nullptr,
-                                                 textured && is_indexed(t.format) ? palettes.view() : nullptr,
-                                                 copies ? frame.copy_view.Get() : nullptr};
-        pipeline.context->PSSetShaderResources(0, 4, views);
-        if (texture.finished) pipeline.set_wrapping(texture.repeat_u, texture.repeat_v);
+        if (first) {
+            ID3D11ShaderResourceView* const texels = own_texture ? frame.copy_view.Get() : texture.view;
+            const bool index_texture = textured && is_indexed(t.format) && !texture.target && !texture.finished;
+            ID3D11ShaderResourceView* const views[4]{index_texture ? nullptr : texels, index_texture ? texels : nullptr,
+                                                     textured && is_indexed(t.format) ? palettes.view() : nullptr,
+                                                     copies ? frame.copy_view.Get() : nullptr};
+            pipeline.context->PSSetShaderResources(0, 4, views);
+            if (texture.finished) pipeline.set_wrapping(texture.repeat_u, texture.repeat_v);
+        }
         for (const auto& step : steps) {
-            c.keep_failing = step.pixels == Pixels::failing;
-            c.alpha_compare = step.pixels == Pixels::all ? std::uint32_t(Compare::always) : std::uint32_t(s.alpha_test.compare);
-            for (int i = 0; i < 4; ++i) c.keep[i] = s.frame.keep >> (i * 8) & 0xFF;
-            const bool multiplies = step.colour && !plan.by_shader &&
-                                    (plan.target == TargetFactor::factor || plan.target == TargetFactor::one_minus_factor);
-            const auto from = !multiplies || form.factor == BlendFactor::fixed ? FactorFrom::constant
-                              : !step.alpha                                    ? FactorFrom::alpha
-                                                                               : FactorFrom::second_output;
-            c.alpha_is_factor = from == FactorFrom::alpha;
-            pipeline.set_constants(c);
-            pipeline.set_blend(plan, step.colour, step.alpha, from, form.fixed);
-            pipeline.set_depth(s.depth.test, step.depth, depth != nullptr);
-            const bool tested = step.pixels != Pixels::all || target_test != TargetAlphaTest::off;
-            const auto shader = !textured ? 0 : ordinary ? 4 : texture.finished ? 3 : is_indexed(t.format) ? 2 : 1;
-            const auto& shaders = pipeline.pixel_shaders[shader][reads_colour ? 2 : reads_alpha ? 1 : 0][tested];
-            pipeline.context->PSSetShader(shaders[from == FactorFrom::second_output].Get(), nullptr, 0);
+            if (first || steps.size() > 1) set_step(step);
             pipeline.context->DrawIndexed(runs[r].second, first_index + runs[r].first, static_cast<INT>(first_vertex));
             ++counts.draws;
         }
+        first = false;
         frame.changed(writes_colour, writes_alpha);
     }
 

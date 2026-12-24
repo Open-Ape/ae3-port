@@ -384,7 +384,7 @@ void Screen::fit_scale()
 }
 
 // On the drawing thread. The registers say which part of the memory is shown: PMODE, SMODE1, SMODE2, SRFSH, SYNCH1, SYNCH2, SYNCV, DISPFB1, DISPLAY1,
-// DISPFB2, DISPLAY2. All of it by value: the game's thread is in the next field already. `late`: this one took longer than the screen and the television give it.
+// DISPFB2, DISPLAY2. All of it by value: the game's thread is in the next field already. `late`: when this one began, the next was due as well.
 void Screen::draw(bool shows, bool late, const std::array<std::uint64_t, 15> &r, bool second_field, renderer::Form form, const std::filesystem::path &file)
 {
     Parts &p = *parts_;
@@ -570,15 +570,15 @@ void Screen::field()
             presenter->screens_changed();
         refresh = presenter->refresh();
     }
-    late = speed.last() > 1000 * std::max(refresh, renderer::Pacer::field);
     if (p.new_device.exchange(false))
         p.pacer.restart();
     if (p.due)
         p.due--;
+    late = p.due && refresh < 1.02 * renderer::Pacer::field; // on a slower screen that says nothing: the game always runs some fields there that it cannot show
     const bool shows = saves || renderer::Pacer::shows(p.due, refresh, p.done_count != p.asked_count);
     end(shows);
     wait_for_all_but(1); // the picture before has to be on its way: never more than one behind
-    speed.shown(shows);
+    speed.shown(shows, late);
     while (!p.due) {
         if (p.window.closed())
             throw std::runtime_error("the window has been closed");

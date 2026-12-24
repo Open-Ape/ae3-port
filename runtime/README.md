@@ -195,11 +195,14 @@ until Windows started its driver anew. A card that is lost is noticed at the end
 because there it may have to wait for the screen. With more than 12 ms for three seconds the picture gets coarser,
 and it never becomes as fine again in this start. The log has the mean at its end. A number behind `scale =` is not changed.
 
-A card without a memory of its own begins with the resolution of the game. It gets a finer picture after 20 seconds in a row in which it could have drawn that within 9 ms and no more than one
-field in a second was late, and the hardest of them says how fine. Only stages and cutscenes count: a film asks almost nothing of the card. The change takes as long as some fields (30 to 90 ms on
-an older laptop at half its speed), so it waits until the game draws nothing, as it does while it loads. Such a card shares the memory, and in a laptop the power, with the processor. So its picture
-also gets coarser when a quarter of the fields are late for three seconds, whatever the reason is. That can be another program, so it may try again after five minutes, then after ten, and so on.
-What nobody sees is not judged: a minimized window, or a picture that is about to get coarser.
+A card without a memory of its own begins with the resolution of the game. It gets a finer picture after 20 seconds in which it could have drawn that within 9 ms and no picture was late, and the
+hardest of them says how fine. Only stages and cutscenes count: a film asks almost nothing of the card. The change takes as long as some fields (30 to 90 ms on an older laptop at half its speed), so
+it waits until the game draws nothing, as it does while it loads.
+
+Such a card shares the memory, and in a laptop the power, with the processor, and newer drivers of Intel hold a finished picture back for a while. Its own time knows nothing of that. So its picture
+also gets coarser when pictures are late too often: after three seconds with four of them each, or after nine with two. Late means what the player sees, a picture that stays for two refreshes or is
+left out, and not a field that has taken longer than usual. The reason can be another program, so it may try again after five minutes, then after ten, and so on. What nobody sees is not judged: a
+minimized window, or a picture that is about to get coarser.
 
 ## Trying the window
 

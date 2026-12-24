@@ -151,7 +151,7 @@ void Fineness::field(const Field &field)
     const auto [seconds, scale, wanted, draws, late] = field;
     constexpr double too_long = 0.012, good = 0.009; // seconds
     constexpr unsigned second = 60, patience = 3, proof = 20;
-    constexpr unsigned often = second / 4, seldom = 1; // late fields in a second
+    constexpr unsigned most_late = 4, too_often = 9; // late fields: so many count in one second, and so many are too many, if one in each second is forgiven
     constexpr unsigned draws_of_a_scene = 60; // the stages have a hundred and more, a film has a handful in every second field: only a scene shows what the card can do
     constexpr unsigned still = 5; // empty fields in a row: something is loaded, and the screen is black or stays as it is
     constexpr int after_a_change = 30; // fields in which the pictures of the game go to the card once more
@@ -160,7 +160,7 @@ void Fineness::field(const Field &field)
     if (scale != std::exchange(scale_, scale)) {
         begin_second();
         prove_again();
-        slow_ = 0;
+        slow_ = trouble_ = 0;
         skip_ = after_a_change;
     }
     // What the card has to do grows with the number of points at most. So this is too much for a finer picture, and too little for a coarser one.
@@ -171,44 +171,51 @@ void Fineness::field(const Field &field)
             finer--;
         return finer;
     };
+    const auto mean_of_scenes = [this] { return scenes_ ? scene_sum_ / scenes_ : 0; };
     empty_ = draws ? 0 : empty_ + 1;
-    if (proofs_ >= proof && empty_ >= still && scale == most_)
-        most_ = std::max(most_, finest_with(hardest_));
+    if (proofs_ >= proof && empty_ >= still && scale == most_ && scene_late_ <= 1) // the second that is not over yet has its say as well
+        most_ = std::max(most_, finest_with(std::max(hardest_, mean_of_scenes())));
     if (seconds < 0 || (skip_ > 0 && skip_-- > 0))
         return;
     sum_ += seconds;
-    scenes_ += draws >= draws_of_a_scene;
     late_ += late;
+    if (draws >= draws_of_a_scene)
+        scenes_++, scene_sum_ += seconds, scene_late_ += late;
     if (++fields_ < second)
         return;
-    const double mean = sum_ / fields_;
-    const bool too_much = mean > too_long, too_late = weak_ && late_ >= often, is_scene = scenes_ >= second * 3 / 4, in_time = late_ <= seldom;
+    const double mean = sum_ / fields_, scene = mean_of_scenes();
+    const unsigned late_now = late_, scenes = scenes_, scene_late = scene_late_;
     begin_second();
+    trouble_ = std::min(trouble_ + std::min(late_now, most_late), too_often + 1);
+    trouble_ -= trouble_ > 0;
+    const bool too_much = mean > too_long, too_late = weak_ && trouble_ >= too_often;
+    slow_ = too_much ? slow_ + 1 : 0;
     if (too_much || too_late) {
         prove_again();
-        if (scale > 1 && (++slow_ >= patience || mean > 2 * too_long)) { // a card that saves energy needs a moment to wake up
-            slow_ = 0;
+        const bool too_fine = slow_ >= patience || mean > 2 * too_long; // a card that saves energy needs a moment to wake up
+        if (scale > 1 && (too_fine || too_late)) {
             most_ = scale - 1;
             while (most_ > 1 && with(most_, mean) > good)
                 most_--;
-            if (too_much)
+            if (too_fine)
                 ceiling_ = most_;
             else
                 pause_ = std::exchange(next_pause_, 2 * next_pause_);
         }
         return;
     }
-    slow_ = 0;
     if (pause_ > 0) {
         pause_--;
         return;
     }
-    if (!is_scene) // says nothing
+    if (!scenes) // says nothing
         return;
-    hardest_ = std::max(hardest_, mean);
-    if (!in_time || scale != most_ || finest_with(hardest_) <= scale)
+    hardest_ = std::max(hardest_, scene);
+    if (scene_late > 1 || scale != most_ || finest_with(hardest_) <= scale)
         return prove_again();
-    proofs_++;
+    // A part of a second can show that a finer picture would be too much, but not that it would do. And a screen that is a little slower than the television
+    // leaves one picture out every few seconds.
+    proofs_ += scenes >= second * 3 / 4 && !scene_late;
 }
 
 } // namespace ae3

@@ -2,6 +2,7 @@
 // How long this PC needs for the fields of the game, without the time that it waits for the next one. Goes into the log, so that a report about a slow
 // place has numbers.
 #include <cstdint>
+#include <optional>
 
 namespace ae3 {
 
@@ -9,14 +10,13 @@ class Speed {
 public:
     // From the function for the start of a field: when the game has finished one, when its picture is on its way, and when the game goes on
     void field_ends();
-    void shown(bool has_picture = true); // false: it is left out, because the game is late
+    void shown(bool has_picture = true, std::optional<bool> late = {}); // no picture: it is left out. Without a word about `late` it is what takes longer than a field
     // Since the start of the program: how long the thread that runs the lists and the one that draws have worked, and how often that one had to
     // wait for something from the card
     void other_threads(std::int64_t lists, std::int64_t drawing, std::uint64_t read_backs);
     void field_starts();
 
     double recent() const { return recent_; } // milliseconds for a field, a mean over about a second
-    double last() const { return last_; }     // for the last one
     void into_log(bool on) { into_log_ = on; } // otherwise to the standard output: the log of a test has to be the same each time
     void tell_all(); // the table for the whole run, at its end
 
@@ -32,8 +32,9 @@ private:
 
     Part part_, all_;
     std::int64_t began_ = 0, ended_ = 0;
-    double recent_ = 0, last_ = 0, show_ = 0;
+    double recent_ = 0, show_ = 0;
     bool has_picture_ = true;
+    std::optional<bool> late_;
     std::uint64_t accesses_ = 0, cycles_ = 0, cycles_at_end_ = 0;
     std::int64_t lists_ = 0, beside_ = 0, beside_now_ = 0, drawing_ = 0, drawing_now_ = 0;
     std::uint64_t read_backs_ = 0, read_backs_now_ = 0;

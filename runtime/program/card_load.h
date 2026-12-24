@@ -39,30 +39,34 @@ public:
         unsigned scale = 1;  // with which it was drawn
         unsigned wanted = 1; // what the window needs
         unsigned draws = 0;  // how many draws the game has asked for
-        bool late = false;   // the PC has needed too long for a field, for whatever reason
+        bool late = false;   // the game was a whole field behind, for whatever reason: the player sees a picture twice, or does not see this one
     };
 
     // An integrated card begins with the resolution of the game. When it has shown for some time that it can do more, the picture becomes as fine as that allows.
     // This takes as long as some fields, so it happens in one step, and while the game draws nothing. Such a card shares its memory, and in a laptop its power, with
-    // the processor. So there it also counts whether the whole PC is in time. If it is not, another program can be the reason: after some minutes it may try again.
+    // the processor, and some drivers hold a finished picture back for a while. The card's own time knows nothing of that. So there it also counts whether pictures are
+    // late: all have to be in time before it gets finer, and if they are not afterwards, it gets coarser. Another program can be the reason, so it may try again after
+    // some minutes.
     void new_card(bool is_weak);
     void field(const Field &field);
     unsigned most() const { return most_; }
 
 private:
-    void begin_second() { sum_ = 0, fields_ = scenes_ = late_ = 0; }
+    void begin_second() { sum_ = scene_sum_ = 0, fields_ = late_ = scenes_ = scene_late_ = 0; }
     void prove_again() { proofs_ = 0, hardest_ = 0; }
 
     unsigned most_ = finest, ceiling_ = finest; // ceiling: more was too much for this card once
     bool weak_ = false;
-    unsigned scale_ = 0, fields_ = 0, scenes_ = 0, late_ = 0; // the last three: in this second
-    unsigned slow_ = 0;   // seconds in a row
+    unsigned scale_ = 0;
+    unsigned fields_ = 0, late_ = 0, scenes_ = 0, scene_late_ = 0; // in this second: all fields, and those of a scene
+    double sum_ = 0, scene_sum_ = 0;
+    unsigned slow_ = 0;   // seconds in a row in which the card needed too long
+    unsigned trouble_ = 0; // late fields of the last seconds, without one for each of them
     unsigned proofs_ = 0; // seconds of stages and cutscenes that would all allow a finer picture
     double hardest_ = 0;  // the longest mean of one of them
     unsigned empty_ = 0;  // fields in a row in which the game has drawn nothing
     unsigned pause_ = 0, next_pause_ = 300; // seconds until it may be finer again, after the PC was late
     int skip_ = 0;
-    double sum_ = 0;
 };
 
 } // namespace ae3

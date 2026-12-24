@@ -67,10 +67,11 @@ void Speed::other_threads(std::int64_t lists, std::int64_t drawing, std::uint64_
     read_backs_now_ = read_backs;
 }
 
-void Speed::shown(bool has_picture)
+void Speed::shown(bool has_picture, std::optional<bool> late)
 {
     show_ = milliseconds(now() - ended_);
     has_picture_ = has_picture;
+    late_ = late;
 }
 
 void Speed::field_starts()
@@ -82,13 +83,12 @@ void Speed::field_starts()
     if (last) {
         const double work = milliseconds(ended_ - last), whole = work + show_;
         recent_ = recent_ == 0 ? whole : recent_ + (whole - recent_) / 40;
-        last_ = whole;
         for (Part *p : {&part_, &all_}) {
             p->fields++;
             p->work += work;
             p->show += show_;
             p->longest = std::max(p->longest, whole);
-            p->late += whole > field_time;
+            p->late += late_.value_or(whole > field_time);
             p->left_out += !has_picture_;
             p->accesses += accesses - accesses_;
             p->lists += milliseconds(lists - lists_);
@@ -113,7 +113,7 @@ void Speed::tell_part(const char *what, const Part &p) const
 {
     const auto fields = static_cast<double>(p.fields);
     char text[600];
-    std::snprintf(text, sizeof text, "%s: %.2f ms for a field (%.2f of the processor), of it %.2f for handing over the drawing lists; %.2f beside it on the thread that runs them and %.2f on the one that draws (%.2f read backs from the card); %.2f waiting for that; the longest %.1f; %.1f %% took longer than a field of the console, %.1f %% have not been shown; %.0f accesses to registers for a field",
+    std::snprintf(text, sizeof text, "%s: %.2f ms for a field (%.2f of the processor), of it %.2f for handing over the drawing lists; %.2f beside it on the thread that runs them and %.2f on the one that draws (%.2f read backs from the card); %.2f waiting for that; the longest %.1f; %.1f %% were late, %.1f %% have not been shown; %.0f accesses to registers for a field",
                   what, p.work / fields, static_cast<double>(p.cycles) / cycles_in_a_millisecond() / fields, p.lists / fields, p.beside / fields, p.drawing / fields, static_cast<double>(p.read_backs) / fields, p.show / fields, p.longest, 100 * static_cast<double>(p.late) / fields, 100 * static_cast<double>(p.left_out) / fields, static_cast<double>(p.accesses) / fields);
     if (into_log_)
         return tell("%s", text);

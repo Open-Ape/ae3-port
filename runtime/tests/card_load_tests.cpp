@@ -125,7 +125,7 @@ void choice()
     }
     Game pause{.a_point = 0.0003}; // two seconds that are too much even now: from the beginning again
     pause.fineness.new_card(true);
-    pause.play(15, 4);
+    pause.play(15.5, 4); // the half second behind the start does not count, so the slow ones are whole seconds
     pause.rest = 0.013;
     pause.play(2, 4);
     pause.rest = 0;
@@ -173,13 +173,51 @@ void choice()
     busy.one_late_in = 0; // the stage is over
     busy.play(30, 3);
     CHECK(busy.scale == 3);
-    Game load{.a_point = 0.0005}; // now and then a late field while a stage is read
+    Game load{.a_point = 0.0005}; // now and then a late field, and a second full of them while a stage is read
     load.fineness.new_card(true);
     load.play(30, 3);
     CHECK(load.scale == 3);
-    load.late_from = 1, load.one_late_in = 10;
+    load.late_from = 1, load.one_late_in = 60;
     load.play(600, 3);
     CHECK(load.scale == 3);
+    for (int stage = 0; stage < 10; stage++) {
+        load.one_late_in = 3;
+        load.play(1, 3);
+        load.one_late_in = 0;
+        load.play(9, 3);
+    }
+    CHECK(load.scale == 3 && load.changes == 2);
+    load.one_late_in = 30; // two in each second are too many in the end, but not as soon as four
+    load.play(8, 3);
+    CHECK(load.scale == 3);
+    load.play(2, 3);
+    CHECK(load.scale == 2);
+    load.one_late_in = 60; // and with that they are forgotten
+    load.play(20, 3);
+    CHECK(load.scale == 2);
+    Game uneven{.a_point = 0.0005}; // the 20 seconds have to be in a row here as well
+    uneven.fineness.new_card(true);
+    for (int stage = 0; stage < 20; stage++) {
+        uneven.late_from = 1, uneven.one_late_in = 0;
+        uneven.play(12, 3);
+        uneven.one_late_in = 20;
+        uneven.play(1, 3);
+    }
+    CHECK(uneven.scale == 1);
+    Game slowed{.a_point = 0.0005}; // a driver that holds the finer pictures back shows that in a film as well
+    slowed.fineness.new_card(true);
+    slowed.play(30, 3);
+    CHECK(slowed.scale == 3);
+    slowed.film = true, slowed.late_from = 2, slowed.one_late_in = 20;
+    slowed.play(12, 3);
+    CHECK(slowed.scale == 1);
+    for (const int one_in : {400, 60}) { // a screen with 59.79 refreshes a second leaves out one picture in 400. One in each second is more than that
+        Game screen{.a_point = 0.0005};
+        screen.fineness.new_card(true);
+        screen.late_from = 1, screen.one_late_in = one_in;
+        screen.play(40, 3);
+        CHECK(screen.scale == (one_in == 400 ? 3u : 1u));
+    }
     Game strong_card{.a_point = 0.0002}; // a slow processor beside a card of its own: a coarser picture would not help
     strong_card.fineness.new_card(false);
     strong_card.late_from = 1, strong_card.one_late_in = 2;
@@ -203,6 +241,49 @@ void choice()
     for (int field = 0; field < 600; field++)
         heavy.field({0.014, 4, 4, 200, false});
     CHECK(heavy.most() == 2);
+
+    // A scene ends in the middle of a second. What is known of this one counts too: the time of the card, and pictures that were late
+    const auto ends = [](int fields, double seconds, int one_late_in, int quiet) {
+        ae3::Fineness f;
+        f.new_card(true);
+        for (int field = 0; field < 30 + 20 * 60; field++)
+            f.field({0.0005, 1, 3, 200, false});
+        for (int field = 0; field < fields; field++)
+            f.field({seconds, 1, 3, 200, one_late_in && field % one_late_in == 0});
+        for (int field = 0; field < quiet; field++)
+            f.field({0, 1, 3, 0, false});
+        return f.most();
+    };
+    for (const int quiet : {5, 100}) { // at once, and when the next second has begun
+        CHECK(ends(0, 0, 0, quiet) == 3 && ends(55, 0.0005, 0, quiet) == 3);
+        CHECK(ends(40, 0.0030, 0, quiet) == 1 && ends(40, 0.0020, 0, quiet) == 2); // 12 and 8 ms at twice the resolution
+        CHECK(ends(40, 0.0005, 12, quiet) == 1 && ends(55, 0.0005, 14, quiet) == 1);
+        CHECK(ends(40, 0.0005, 40, quiet) == 3); // a single one
+    }
+    ae3::Fineness pieces; // half a second of a scene, half a second of a film: that proves nothing
+    pieces.new_card(true);
+    for (int field = 0; field < 100 * 60; field++)
+        pieces.field({0.0005, 1, 3, field % 60 < 30 ? 200u : field % 60 < 50 ? 4u : 0u, false});
+    CHECK(pieces.most() == 1);
+    ae3::Fineness uneasy; // every other second is too much: that is not three in a row
+    uneasy.new_card(false);
+    for (int field = 0; field < 100 * 60; field++)
+        uneasy.field({(field + 30) / 60 % 2 ? 0.013 : 0.005, 3, 3, 200, false}); // the first half second does not count
+    CHECK(uneasy.most() >= 3);
+    // Late pictures, and one second in which the card was busy with something else as well: it may try again later. Three such seconds in a row are too much for it
+    for (const bool always : {false, true}) {
+        ae3::Fineness f;
+        f.new_card(true);
+        for (int field = 0; field < 30 + 20 * 60 + 5; field++)
+            f.field({0.0005, 1, 2, field < 30 + 20 * 60 ? 200u : 0u, false});
+        CHECK(f.most() == 2);
+        for (int field = 0; field < 30 + 3 * 60; field++)
+            f.field({field >= 30 + 2 * 60 || always ? 0.013 : 0.002, 2, 2, 200, field >= 30 && field % 15 == 0});
+        CHECK(f.most() == 1);
+        for (int field = 0; field < 600 * 60 + 10; field++)
+            f.field({0.0005, 1, 2, field < 600 * 60 ? 200u : 0u, false});
+        CHECK(f.most() == (always ? 1u : 2u));
+    }
 
     Game window{.a_point = 0.0005}; // the window becomes larger
     window.fineness.new_card(true);

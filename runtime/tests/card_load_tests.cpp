@@ -8,6 +8,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <deque>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -31,6 +32,7 @@ struct Game {
     int late_from = 100, one_late_in = 0; // beginning with this scale, one field in so many comes late
     int loads = 5;                        // every so many seconds: then it draws nothing for ten fields
     int fields = 0;
+    std::deque<ae3::DrawnField> on_their_way{};
     void play(double seconds, unsigned wanted)
     {
         for (int field = 0; field < static_cast<int>(seconds * 60); field++, fields++) {
@@ -39,10 +41,22 @@ struct Game {
             scale = next;
             const bool late = one_late_in && static_cast<int>(scale) >= late_from && field % one_late_in == 0;
             const unsigned draws = film ? fields % 2 * 4 : loads && fields % (60 * loads) < 10 ? 0 : 200;
-            fineness.field({rest + a_point * scale * scale, scale, wanted, draws, late});
+            on_their_way.push_back({rest + a_point * scale * scale, scale, draws, late});
+            if (on_their_way.size() > ae3::CardLoad::most_on_their_way) {
+                fineness.done(on_their_way.front());
+                on_their_way.pop_front();
+            }
+            fineness.ends(draws, wanted);
         }
     }
 };
+
+// The same without a delay
+void tell(ae3::Fineness &fineness, double seconds, unsigned scale, unsigned wanted, unsigned draws, bool late = false)
+{
+    fineness.done({seconds, scale, draws, late});
+    fineness.ends(draws, wanted);
+}
 
 void choice()
 {
@@ -229,17 +243,17 @@ void choice()
     unseen.play(30, 2);
     CHECK(unseen.scale == 2);
     for (int field = 0; field < 3600; field++)
-        unseen.fineness.field({0.002, 2, 2, 200, field % 3 == 0});
+        tell(unseen.fineness, 0.002, 2, 2, 200, field % 3 == 0);
     CHECK(unseen.fineness.most() == 1);
     unseen.play(330, 2);
     CHECK(unseen.scale == 2);
     ae3::Fineness heavy; // nor is what was too much for the card forgotten when the last pictures of that size are easy to draw
     heavy.new_card(false);
     for (int field = 0; field < 120; field++)
-        heavy.field({0.030, 4, 4, 200, false});
+        tell(heavy, 0.030, 4, 4, 200);
     CHECK(heavy.most() == 2);
     for (int field = 0; field < 600; field++)
-        heavy.field({0.014, 4, 4, 200, false});
+        tell(heavy, 0.014, 4, 4, 200);
     CHECK(heavy.most() == 2);
 
     // A scene ends in the middle of a second. What is known of this one counts too: the time of the card, and pictures that were late
@@ -247,11 +261,11 @@ void choice()
         ae3::Fineness f;
         f.new_card(true);
         for (int field = 0; field < 30 + 20 * 60; field++)
-            f.field({0.0005, 1, 3, 200, false});
+            tell(f, 0.0005, 1, 3, 200);
         for (int field = 0; field < fields; field++)
-            f.field({seconds, 1, 3, 200, one_late_in && field % one_late_in == 0});
+            tell(f, seconds, 1, 3, 200, one_late_in && field % one_late_in == 0);
         for (int field = 0; field < quiet; field++)
-            f.field({0, 1, 3, 0, false});
+            tell(f, 0, 1, 3, 0);
         return f.most();
     };
     for (const int quiet : {5, 100}) { // at once, and when the next second has begun
@@ -260,28 +274,37 @@ void choice()
         CHECK(ends(40, 0.0005, 12, quiet) == 1 && ends(55, 0.0005, 14, quiet) == 1);
         CHECK(ends(40, 0.0005, 40, quiet) == 3); // a single one
     }
+    ae3::Fineness hidden; // nobody sees the picture of a minimized window: it stays as it is, and what the card says about it does not count
+    hidden.new_card(true);
+    for (int field = 0; field < 30 + 20 * 60; field++)
+        tell(hidden, 0.0005, 1, 3, 200);
+    for (int field = 0; field < 100; field++)
+        hidden.done({0.030, 1, 0, true, false}), hidden.ends(0, 3, false);
+    CHECK(hidden.most() == 1);
+    tell(hidden, 0.0005, 1, 3, 0);
+    CHECK(hidden.most() == 3);
     ae3::Fineness pieces; // half a second of a scene, half a second of a film: that proves nothing
     pieces.new_card(true);
     for (int field = 0; field < 100 * 60; field++)
-        pieces.field({0.0005, 1, 3, field % 60 < 30 ? 200u : field % 60 < 50 ? 4u : 0u, false});
+        tell(pieces, 0.0005, 1, 3, field % 60 < 30 ? 200u : field % 60 < 50 ? 4u : 0u);
     CHECK(pieces.most() == 1);
     ae3::Fineness uneasy; // every other second is too much: that is not three in a row
     uneasy.new_card(false);
     for (int field = 0; field < 100 * 60; field++)
-        uneasy.field({(field + 30) / 60 % 2 ? 0.013 : 0.005, 3, 3, 200, false}); // the first half second does not count
+        tell(uneasy, (field + 30) / 60 % 2 ? 0.013 : 0.005, 3, 3, 200); // the first half second does not count
     CHECK(uneasy.most() >= 3);
     // Late pictures, and one second in which the card was busy with something else as well: it may try again later. Three such seconds in a row are too much for it
     for (const bool always : {false, true}) {
         ae3::Fineness f;
         f.new_card(true);
         for (int field = 0; field < 30 + 20 * 60 + 5; field++)
-            f.field({0.0005, 1, 2, field < 30 + 20 * 60 ? 200u : 0u, false});
+            tell(f, 0.0005, 1, 2, field < 30 + 20 * 60 ? 200u : 0u);
         CHECK(f.most() == 2);
         for (int field = 0; field < 30 + 3 * 60; field++)
-            f.field({field >= 30 + 2 * 60 || always ? 0.013 : 0.002, 2, 2, 200, field >= 30 && field % 15 == 0});
+            tell(f, field >= 30 + 2 * 60 || always ? 0.013 : 0.002, 2, 2, 200, field >= 30 && field % 15 == 0);
         CHECK(f.most() == 1);
         for (int field = 0; field < 600 * 60 + 10; field++)
-            f.field({0.0005, 1, 2, field < 600 * 60 ? 200u : 0u, false});
+            tell(f, 0.0005, 1, 2, field < 600 * 60 ? 200u : 0u);
         CHECK(f.most() == (always ? 1u : 2u));
     }
 
@@ -294,7 +317,7 @@ void choice()
     ae3::Fineness silent; // a card that says nothing about its time gets what the window needs
     silent.new_card(false);
     for (int i = 0; i < 10000; i++)
-        silent.field({-1, 4, 4});
+        tell(silent, -1, 4, 4, 200);
     CHECK(silent.most() >= 4);
 }
 
@@ -323,7 +346,7 @@ void rest()
         load.no_more_work();
         Sleep(pause);
         load.work_begins(device.Get());
-        if (const double seconds = load.field_ends(device.Get()); seconds >= 0)
+        if (const double seconds = load.field_ends(device.Get()).seconds; seconds >= 0)
             said += seconds, answers++;
     }
     CHECK(answers == 30 - ae3::CardLoad::most_on_their_way);
@@ -354,9 +377,13 @@ void limit()
         const D3D11_QUERY_DESC event{D3D11_QUERY_EVENT, 0};
         CHECK(SUCCEEDED(device->CreateQuery(&event, &ends.emplace_back())));
         context->End(ends.back().Get());
-        const double seconds = load.field_ends(device.Get());
+        const auto [seconds, scale, draws, late, seen] = load.field_ends(device.Get(), {.scale = field + 1, .draws = field + 2, .late = field % 3 == 0, .seen = field % 5 != 0});
         load.work_ends();
         CHECK(field < ae3::CardLoad::most_on_their_way ? seconds < 0 : seconds > 0);
+        if (field >= ae3::CardLoad::most_on_their_way) { // and it is about this one, with what was said of it then
+            const unsigned earlier = field - ae3::CardLoad::most_on_their_way;
+            CHECK(scale == earlier + 1 && draws == earlier + 2 && late == (earlier % 3 == 0) && seen == (earlier % 5 != 0));
+        }
         said += std::max(0.0, seconds);
         BOOL done = FALSE;
         if (field >= ae3::CardLoad::most_on_their_way)
@@ -366,7 +393,44 @@ void limit()
     std::printf("%u fields in %.0f ms, of them %.0f in which the card has worked, as it says\n", fields, took * 1000, said * 1000);
     CHECK(said > took * 0.8 && said < took * 1.05); // all three pieces count
     load.forget();
-    CHECK(load.field_ends(device.Get()) < 0); // begins again
+    CHECK(load.field_ends(device.Get()).seconds < 0); // begins again
+}
+
+// The card cannot always tell the time of a field. The player has missed that field all the same. A card that has not answered yet says nothing.
+void without_a_time()
+{
+    for (const int late : {0, 1, 2}) { // so many near the end, the last of them without a time
+        ae3::Fineness f;
+        f.new_card(true);
+        std::deque<ae3::DrawnField> on_their_way;
+        const auto field = [&](double seconds, unsigned draws, bool is_late) {
+            on_their_way.push_back({seconds, 1, draws, is_late});
+            if (on_their_way.size() > ae3::CardLoad::most_on_their_way)
+                f.done(on_their_way.front()), on_their_way.pop_front();
+            f.ends(draws, 3);
+        };
+        for (int i = 0; i < 30 + 20 * 60; i++) {
+            if (i == 600)
+                f.done({});
+            field(0.0005, 200, false);
+        }
+        field(0.0005, 200, late == 2);
+        field(late ? -1 : 0.0005, 200, late > 0);
+        for (int i = 0; i < 5; i++)
+            field(0.0001, 0, false);
+        CHECK(f.most() == (late == 2 ? 1U : 3U));
+    }
+    for (const int untold : {0, 1, 2}) { // of the last two, both late, so many without a time. Then the game loads for longer than a second
+        ae3::Fineness f;
+        f.new_card(true);
+        for (int i = 0; i < 30 + 20 * 60; i++)
+            f.done({0.0005, 1, 200, false}), f.ends(200, 3);
+        for (int i = 0; i < 2; i++)
+            f.done({i < untold ? -1 : 0.0005, 1, 200, true}), f.ends(200, 3);
+        for (int i = 0; i < 100; i++)
+            f.done({0.0001, 1, 0, false}), f.ends(0, 3);
+        CHECK(f.most() == 1);
+    }
 }
 
 } // namespace
@@ -374,6 +438,7 @@ void limit()
 int main()
 {
     choice();
+    without_a_time();
     rest();
     limit();
     std::puts("card: good");

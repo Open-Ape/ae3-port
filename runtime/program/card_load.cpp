@@ -21,6 +21,7 @@ struct CardLoad::Parts {
         std::vector<ComPtr<ID3D11Query>> times; // begin and end of each piece
         std::size_t used = 0;
         bool asked = false;
+        DrawnField about;
     };
     std::array<Field, most_on_their_way + 1> fields;
     std::size_t now = 0;
@@ -108,23 +109,24 @@ void CardLoad::no_more_work()
         parts_->context->Flush();
 }
 
-double CardLoad::field_ends(ID3D11Device *device)
+DrawnField CardLoad::field_ends(ID3D11Device *device, const DrawnField &field)
 {
     Parts &p = *parts_;
     if (device->GetDeviceRemovedReason() != S_OK) // the lists do nothing then, and nobody else would notice before the next picture
         throw renderer::DeviceLost("it is not there any more");
     p.begin(device);
     if (!p.open)
-        return -1;
+        return {};
     work_ends(); // this is said in the middle of a piece
     p.context->End(p.fields[p.now].whole.Get());
     p.context->Flush();
     p.fields[p.now].asked = true;
+    p.fields[p.now].about = field;
     p.open = false;
     p.now = (p.now + 1) % p.fields.size();
     Parts::Field &oldest = p.fields[p.now];
     if (!std::exchange(oldest.asked, false))
-        return -1;
+        return {};
     D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clock{};
     p.answer(device, oldest.whole.Get(), clock);
     UINT64 sum = 0;
@@ -134,7 +136,8 @@ double CardLoad::field_ends(ID3D11Device *device)
         p.answer(device, oldest.times[i + 1].Get(), end);
         sum += end > begin ? end - begin : 0;
     }
-    return clock.Disjoint || !clock.Frequency ? -1 : static_cast<double>(sum) / static_cast<double>(clock.Frequency);
+    oldest.about.seconds = clock.Disjoint || !clock.Frequency ? -1 : static_cast<double>(sum) / static_cast<double>(clock.Frequency);
+    return oldest.about;
 }
 
 void CardLoad::forget()
@@ -152,16 +155,37 @@ void Fineness::new_card(bool is_weak)
         most_ = 1;
 }
 
-void Fineness::field(const Field &field)
+namespace {
+constexpr double too_long = 0.012, good = 0.009; // seconds
+constexpr unsigned proof = 20; // of them
+} // namespace
+
+unsigned Fineness::finest_with(double time) const
 {
-    const auto [seconds, scale, wanted, draws, late] = field;
-    constexpr double too_long = 0.012, good = 0.009; // seconds
-    constexpr unsigned second = 60, patience = 3, proof = 20;
+    unsigned finer = std::min(wanted_, ceiling_);
+    while (finer > scale_ && with(finer, time) >= good)
+        finer--;
+    return finer;
+}
+
+void Fineness::ends(unsigned draws, unsigned wanted, bool seen)
+{
+    constexpr unsigned still = 5; // empty fields in a row: something is loaded, and the screen is black or stays as it is
+    static_assert(still > CardLoad::most_on_their_way); // and the card has finished all that was drawn before them
+    wanted_ = wanted;
+    empty_ = draws ? 0 : empty_ + 1;
+    if (seen && proofs_ >= proof && empty_ >= still && scene_late_ <= 1) // the second that is not over yet has its say as well
+        most_ = std::max(most_, finest_with(std::max(hardest_, mean_of_scenes())));
+}
+
+void Fineness::done(const DrawnField &field)
+{
+    const auto [seconds, scale, draws, late, seen] = field;
+    constexpr unsigned second = 60, patience = 3;
     constexpr unsigned most_late = 4, too_often = 9; // late fields: so many count in one second, and so many are too many, if one in each second is forgiven
     constexpr unsigned draws_of_a_scene = 60; // the stages have a hundred and more, a film has a handful in every second field: only a scene shows what the card can do
-    constexpr unsigned still = 5; // empty fields in a row: something is loaded, and the screen is black or stays as it is
-    constexpr int after_a_change = 30; // fields in which the pictures of the game go to the card once more
-    if (scale > most_) // the coarser picture comes with the next one that is shown. Until then this one is not judged again
+    constexpr unsigned after_a_change = 30; // fields in which the pictures of the game go to the card once more
+    if (!scale || !seen || scale > most_) // no answer yet, or the coarser picture comes with the next one that is shown. Until then this one is not judged again
         return;
     if (scale != std::exchange(scale_, scale)) {
         begin_second();
@@ -169,24 +193,18 @@ void Fineness::field(const Field &field)
         slow_ = trouble_ = 0;
         skip_ = after_a_change;
     }
-    // What the card has to do grows with the number of points at most. So this is too much for a finer picture, and too little for a coarser one.
-    const auto with = [scale](unsigned other, double time) { return time * other * other / (static_cast<double>(scale) * scale); };
-    const auto finest_with = [&](double time) {
-        unsigned finer = std::min(wanted, ceiling_);
-        while (finer > scale && with(finer, time) >= good)
-            finer--;
-        return finer;
-    };
-    const auto mean_of_scenes = [this] { return scenes_ ? scene_sum_ / scenes_ : 0; };
-    empty_ = draws ? 0 : empty_ + 1;
-    if (proofs_ >= proof && empty_ >= still && scale == most_ && scene_late_ <= 1) // the second that is not over yet has its say as well
-        most_ = std::max(most_, finest_with(std::max(hardest_, mean_of_scenes())));
-    if (seconds < 0 || (skip_ > 0 && skip_-- > 0))
+    if (skip_ > 0) {
+        skip_--;
+        return;
+    }
+    const bool of_a_scene = draws >= draws_of_a_scene;
+    late_ += late;
+    scene_late_ += of_a_scene && late;
+    if (seconds < 0) // the card could not tell the time of this one. The player has missed it all the same
         return;
     sum_ += seconds;
-    late_ += late;
-    if (draws >= draws_of_a_scene)
-        scenes_++, scene_sum_ += seconds, scene_late_ += late;
+    if (of_a_scene)
+        scenes_++, scene_sum_ += seconds;
     if (++fields_ < second)
         return;
     const double mean = sum_ / fields_, scene = mean_of_scenes();
@@ -214,8 +232,11 @@ void Fineness::field(const Field &field)
         pause_--;
         return;
     }
-    if (!scenes) // says nothing
+    if (!scenes) { // the card says nothing about one, but the player can have missed some of it
+        if (scene_late > 1)
+            prove_again();
         return;
+    }
     hardest_ = std::max(hardest_, scene);
     if (scene_late > 1 || scale != most_ || finest_with(hardest_) <= scale)
         return prove_again();

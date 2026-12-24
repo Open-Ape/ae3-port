@@ -31,32 +31,97 @@ void field_ends(Screen &screen)
     screen.parts_->load.work_begins(screen.parts_->presenter->device());
 }
 
+// A game that draws. On the drawing thread
+void sprite(Screen::Parts &p)
+{
+    renderer::State state{};
+    state.frame = {0, 8, renderer::Format::C32, 0};
+    state.depth = {128, renderer::Format::Z24, renderer::DepthTest::always, false};
+    state.scissor = {0, 0, 511, 447};
+    const renderer::Vertex corners[]{{0, 0}, {32 * 16, 16 * 16, 0, 128, 128, 128, 128}};
+    const std::uint32_t both[]{0, 1};
+    p.backend->draw({renderer::Kind::sprites, renderer::Path::list, state, corners, both});
+}
+
+// An integrated card that has had a lot of time to spare for 20 seconds. The picture may be finer as soon as the game draws nothing for five fields. On the drawing thread
+void has_time(Screen &screen)
+{
+    Screen::Parts &p = *screen.parts_;
+    for (std::size_t i = 0; i <= CardLoad::most_on_their_way; ++i)
+        field_ends(screen);
+    p.fineness.new_card(true);
+    CHECK(p.scale == 1 && p.wanted > 1);
+    for (int i = 0; i < 30 + 20 * 60; ++i)
+        p.fineness.ends(200, p.wanted), p.fineness.done({0.0005, 1, 200});
+}
+
 // The renderer is made anew for a finer picture. That has to happen while the game draws nothing, not in the first field of the stage that comes then.
 void finer()
 {
     Screen screen(hidden(0));
     screen.on_drawing_thread([&] {
         Screen::Parts &p = *screen.parts_;
-        for (std::size_t i = 0; i <= CardLoad::most_on_their_way; ++i)
-            field_ends(screen);
-        p.fineness.new_card(true);
-        CHECK(p.scale == 1 && p.wanted > 1);
-        for (int i = 0; i < 30 + 20 * 60; ++i) // the card has a lot of time to spare
-            p.fineness.field({0.0005, 1, p.wanted, 200, false});
+        has_time(screen);
         for (int i = 0; i < 5; ++i)
             field_ends(screen);
         const unsigned before = p.scale;
-        renderer::State state{};
-        state.frame = {0, 8, renderer::Format::C32, 0};
-        state.depth = {128, renderer::Format::Z24, renderer::DepthTest::always, false};
-        state.scissor = {0, 0, 511, 447};
-        const renderer::Vertex corners[]{{0, 0}, {32 * 16, 16 * 16, 0, 128, 128, 128, 128}};
-        const std::uint32_t both[]{0, 1};
-        p.backend->draw({renderer::Kind::sprites, renderer::Path::list, state, corners, both});
+        sprite(p);
         const auto *const renderer = p.backend.get();
         field_ends(screen);
         std::printf("finer: %ux, after five empty fields %ux, after the first picture of a stage %ux\n", 1u, before, p.scale);
         CHECK(before == p.wanted && p.scale == before && p.backend.get() == renderer);
+    });
+}
+
+// The last pictures of a stage were hard to draw. The card says so when the game draws nothing any more, and that still counts.
+void hard_end()
+{
+    Screen screen(hidden(0));
+    screen.on_drawing_thread([&] {
+        Screen::Parts &p = *screen.parts_;
+        has_time(screen);
+        ComPtr<ID3D11DeviceContext> context;
+        p.presenter->device()->GetImmediateContext(&context);
+        double took = 0;
+        for (int i = 0; i < 3; ++i) {
+            for (int draws = 0; draws < 100; ++draws)
+                sprite(p);
+            context->Flush();
+            Sleep(5); // it needs longer because of that, as its clock sees it
+            field_ends(screen);
+        }
+        for (int i = 0; i < 10; ++i) {
+            field_ends(screen);
+            if (i < 3)
+                took += p.card_now / 3;
+        }
+        std::printf("hard end: %.2f ms for each of the last pictures, and %ux afterwards\n", took * 1000, p.scale);
+        CHECK(took > 0.00225 && p.scale == 1); // twice as fine it would be more than 9 ms
+    });
+}
+
+// The player brings the window back while the game draws again: these pictures count, although the card still speaks of the time without a window
+void brought_back()
+{
+    Screen screen(hidden(0));
+    screen.on_drawing_thread([&] {
+        Screen::Parts &p = *screen.parts_;
+        has_time(screen);
+        for (int i = 0; i < 4; ++i)
+            field_ends(screen);
+        p.window.window().minimized_ = true;
+        for (int i = 0; i < 8; ++i)
+            field_ends(screen);
+        CHECK(p.scale == 1); // nobody sees it
+        p.window.window().minimized_ = false;
+        for (int i = 0; i < 3; ++i)
+            sprite(p), field_ends(screen);
+        for (int i = 0; i < 4; ++i)
+            field_ends(screen);
+        CHECK(p.scale == 1);
+        field_ends(screen);
+        std::printf("brought back: %ux after five empty fields\n", p.scale);
+        CHECK(p.scale == p.wanted);
     });
 }
 
@@ -72,9 +137,9 @@ void restored(double pause)
         p.fineness.new_card(false);
         const unsigned before = p.scale;
         CHECK(before > 1);
-        // Two seconds with a little too much work, and most of a third one. With one very bad field, that one is too much as well
-        for (std::size_t i = 0; i < 30 + 3 * 60 - CardLoad::most_on_their_way; ++i)
-            p.fineness.field({0.0123, before, before, 200, false});
+        // Two seconds with a little too much work, and most of a third one, which ends with the answers that come after that. With one very bad field it is too much as well
+        for (std::size_t i = 0; i < 30 + 3 * 60 - 2 * CardLoad::most_on_their_way; ++i)
+            p.fineness.done({0.0132, before, 200});
         p.window.window().minimized_ = true;
         for (std::size_t i = 0; i < CardLoad::most_on_their_way; ++i) {
             if (i + 1 == CardLoad::most_on_their_way && pause > 0) {
@@ -92,26 +157,29 @@ void restored(double pause)
             field_ends(screen), longest = std::max(longest, p.card_now);
         std::printf("restored: the card says up to %.1f ms about the time without a picture, %ux before and %ux afterwards\n", longest * 1000, before, p.scale);
         CHECK(p.scale == before && (pause == 0 || longest > pause / 2));
-        CHECK(p.unseen == 0); // and what comes now counts
     });
 }
 
-// The times that are told at the end are those of all pictures, also of the last one.
-void end(const char *file)
+// The times that are told at the end are those of all pictures, also of the last one, and also if the last list behind it fails.
+void end(const char *file, bool fails)
 {
     open_log(file);
     {
         auto options = hidden(1);
         options.pictures = "screen_tests", options.every = 1000;
         const Screen screen(options);
+        hardware.run_to(PictureClock::field_start(CardLoad::most_on_their_way));
+        screen.parts_->drawing.later([] { Sleep(100); });
         hardware.run_to(PictureClock::field_start(CardLoad::most_on_their_way + 1)); // the first answer comes with the last field
+        if (fails)
+            graphics.post([] { throw std::runtime_error("the last list fails"); });
     }
     std::ifstream log(file);
-    bool told = false;
+    bool told = false, failed = false;
     for (std::string line; std::getline(log, line);)
-        told |= line.find("The graphics card has worked") != std::string::npos;
-    std::printf("end: the time of the card is %s\n", told ? "told" : "missing");
-    CHECK(told);
+        told |= line.find("The graphics card has worked") != std::string::npos, failed |= line.find("the last list fails") != std::string::npos;
+    std::printf("end: the time of the card is %s%s\n", told ? "told" : "missing", failed ? ", and what has failed" : "");
+    CHECK(told && failed == fails);
 }
 
 // The card gets everything from its driver when the drawing thread has nothing left to do, but not after each piece of work: that would cost time as well.
@@ -173,7 +241,7 @@ void idle()
         });
         Sleep(pause);
         thread.later([&] {
-            if (const double seconds = p.load.field_ends(p.presenter->device()); seconds >= 0)
+            if (const double seconds = p.load.field_ends(p.presenter->device()).seconds; seconds >= 0)
                 said += seconds, ++answers;
         });
     }
@@ -190,13 +258,13 @@ int main(int count, char **words)
     const std::string_view part = count > 1 ? words[1] : "";
     claim_address_space();
     if (part == "finer")
-        finer();
+        finer(), hard_end(), brought_back();
     else if (part == "restored")
         restored(0), restored(0.03);
     else if (part == "idle")
         idle();
-    else if (part == "end")
-        end(count > 2 ? words[2] : "screen_tests.log");
+    else if (part == "end" || part == "end_with_failure")
+        end(count > 2 ? words[2] : (std::string(part) + ".log").c_str(), part != "end");
     else
-        return std::puts("screen_tests finer | restored | idle | end [log]"), 2;
+        return std::puts("screen_tests finer | restored | idle | end [log] | end_with_failure [log]"), 2;
 }

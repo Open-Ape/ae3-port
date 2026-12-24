@@ -9,10 +9,12 @@ WHAT YOU NEED
 - The image of your own disc of the game: an .iso file of the American version (SCUS-97501). It is
   2,174,091,264 bytes long. No file of the game is part of this download. The European and the Japanese
   version do not run yet.
-- Windows 11, or Windows 10 from version 1909 on, with 64 bits. A graphics card with Direct3D 11.
-  Two people have played the versions up to 0.1.1, on Windows 11 with a GeForce RTX 5070 Ti and a GeForce
-  RTX 4090, and one of them has finished the game. A script has tried an earlier build on a third PC. We do
-  not know yet how it runs on others.
+- Windows 11, or Windows 10 from version 1909 on, with 64 bits. A graphics card or chip with Direct3D 11.
+  Somebody has finished the game on a PC with a GeForce RTX 5070 Ti. This version was made for PCs without a
+  separate graphics card. A script has tried it on the built-in graphics of a Core i7 of the 11th generation
+  and of a Core Ultra 5.
+  If it is too slow on your PC, write "scale = 1" in ae3-port.ini, or choose "As on the console" for "Detail"
+  in the settings of the launcher. And please tell us: the log of the session says how long the pictures took.
 - Nothing has to be installed.
 
 

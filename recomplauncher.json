@@ -75,6 +75,6 @@
       "os": "Windows 11, or Windows 10 from version 1909 on, 64-bit",
       "gpu": "A graphics card with Direct3D 11"
     },
-    "notes": "An early test version. A player has finished the game with it, on Windows 11. Not tried yet: Windows 10, AMD graphics cards, and weak graphics cards with the present version. TESTED.txt in the game's folder says what has been tried in the game, what has not, and what is known not to work. The program has no signature: where Smart App Control is on, Windows 11 does not run it."
+    "notes": "An early test version. A player has finished the game with it, on Windows 11. On Intel's built-in graphics a script has tried it. Not tried yet: Windows 10 and AMD graphics cards. TESTED.txt in the game's folder says what has been tried in the game, what has not, and what is known not to work. The program has no signature: where Smart App Control is on, Windows 11 does not run it."
   }
 }

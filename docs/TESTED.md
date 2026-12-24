@@ -1,6 +1,6 @@
 # What was tried in the game, and what was not
 
-State of 23 December 2026, American version of the game.
+State of 24 December 2026, American version of the game.
 
 **A player has finished the game as Yumi, on a PC of their own, and it never stopped.** They went from a new game through both ends and caught every monkey of the stages and
 bosses, with those of the second round and the eight secret ones: 449 of the 449 in the game's own list. (Its save screen shows 442 for them.) That was on 23 December, 6 hours
@@ -12,6 +12,21 @@ RTX 5070 Ti, Windows 11, a DualSense; the game in full screen and 16:9.
 was almost two hours with 0.1.0 in one go, from a new game to the end of Airplane Squadron, and an hour with 0.1.1, for 17 minutes of which the game stood in its pause menu:
 Kung-Fu Alley, the fight against Monkey Red and Midnight Bay, each to its end, and then the hub with Monkey Mart, the fortune teller and Super Monkey Throw Stadium. Before that
 they had played earlier builds for a good hour.
+
+**Two more people have played 0.1.1 on PCs without a separate graphics card.** On the graphics of a Core i5 of the 10th generation, with 16 GB of memory, at the resolution of the
+console and with a PS4 controller over Bluetooth, it ran right away and could be played, but sound and picture stuttered in cutscenes and menus. On Intel HD Graphics 620 with 8 GB of
+memory it was far too slow; the movies were fine.
+
+0.1.2 was made for PCs like these. Its compiled game is the one of 0.1.1, byte for byte; only the program around it is different. Nobody has played it by hand yet. This is what a script
+did with it:
+
+- It repeated both sessions as Kei, button by button, at the resolution of the console. The game opened the same files in the same order, and all saves at the end were the
+  same, byte for byte.
+- It compared 457 pictures of the two-hour session with those of 0.1.1, one for every 15 seconds, at three times the resolution. 418 are the same, point for point, and 15 differ by too little to see. In the other 24, from cutscenes, a boss fight and the pause menu, the edges are finer than before, because the picture no longer goes through the memory at the console's resolution. All 24 were looked at and nothing was wrong.
+- It played the first eight minutes at the game's own speed on the built-in graphics of two PCs, a Core i7 of the 11th generation and a Core Ultra 5, at the resolution of the
+  console and on a 60 Hz screen, with 0.1.1 and with 0.1.2. With 0.1.1, 1,420 of 27,740 pictures never reached the screen on the Core Ultra 5 and 430 of 27,797 on the Core i7, most of them in the first long cutscene, which ran at 62 and 66 % of its speed; the sound had 101 and 98 gaps. With 0.1.2 it was 92 of 28,552 and 49 of 28,626, none of them in that cutscene, which ran at full speed, and the sound had no gap.
+- It played the 25 heaviest seconds of 16 stages and of the hub on the Core i7, which had to do with 4 of its 16 processors and half of their time, as a stand-in for a much older PC.
+  With 0.1.1, 15 of the 17 places ran at full speed, 3,041 of 24,480 pictures never reached the screen, and the sound had 79 gaps. With 0.1.2 all 17 ran at full speed, 32 pictures never reached the screen, and the sound had no gap.
 
 0.1.1 is 0.1.0 with one function of the game changed, the one that repairs the sky of Toytown. Nothing else in the game is different, and in the program around it only the number.
 This is what a script did with the changed game:
@@ -141,29 +156,32 @@ If something on this page is wrong or something is missing, please tell us: that
 | Sound and music | played with sound on two PCs | a script cannot hear: only that the sound program runs on without a stop |
 | Changing the sound device during the game | no | only the parts' own tests |
 | DualSense, keyboard | yes | no |
+| PS4 controller | yes, over Bluetooth, with 0.1.1 | no |
 | Xbox controllers | no | no; only the parts' own tests |
 | Other controllers | no | no |
 | Vibration | nobody has said yet that it was felt | the game's side of it runs |
 | Pulling the controller out during the game | no | yes, without a real one: the game goes on, the player stands still, and moves again when the controller is back |
 | Full screen, widescreen (16:9) | yes, the whole game as Yumi | only the parts' own tests |
 | GeForce cards | RTX 5070 Ti and RTX 4090: played; RTX 3050 Ti in a laptop: started, a recorded session gave the same result | RTX 4090 |
-| Intel graphics | started on one laptop with an earlier build: too slow at three times the resolution; in a run without a window the pictures piled up until Windows reset the driver, and stayed black. Not tried again since that is repaired | |
+| Intel graphics | 0.1.1 on a Core i5 of the 10th generation: playable, with stutter in cutscenes and menus; on HD Graphics 620: far too slow. 0.1.2 not yet | 0.1.2 on the UHD Graphics of a Core i7 of the 11th generation and on a Core Ultra 5: see above |
 | AMD cards | no | no |
 | Windows 10 | no | no |
 
 ## What is known not to work
 
-- **A slow graphics chip.** An earlier build gave it so much work that Windows reset its driver. Now the work for three pictures at most is on
-  its way, and the picture gets coarser if the chip needs too long. That was tried with a fast card and without any, not on a slow chip.
+- **A PC that is too slow** shows fewer pictures, and in the end the game slows down. The picture gets coarser by itself if the graphics card or chip needs too long, but not
+  below the resolution of the console. With 4 of its 16 processors and a third of their time the Core i7 above still kept 99.6 % of the game's speed in the first eight minutes, without a gap in the sound; 487 of 28,391 pictures never reached the screen.
 - **Small things in the picture.** Flat pictures can lie up to one point of the game's own resolution too far to the left or too high. The rain in
   one part of Bootown has hard edges. The picture behind some menus is less sharp than the rest.
-- Nothing else is known. In all runs of the script that drew a picture, and in the nine hours that two people played 0.1.0 and 0.1.1, the program did not stop by itself.
+- Nothing else is known. In all runs of the script that drew a picture, and in the nine hours that the first two people played 0.1.0 and 0.1.1, the program did not stop by itself.
   Apart from the sky of Toytown (see below), no other picture that was looked at was wrong. That says little about what is marked "no" above.
 
 ## What was wrong, and is repaired
 
 | | Repaired |
 |---|---|
+| On PCs without a separate graphics card sound and picture stuttered, mostly in cutscenes and menus: the processor waited for the graphics chip many times for each picture, and on a 60 Hz screen one late picture cost the ones after it as well | in 0.1.2. The two players who had reported it have not looked again yet |
+| In some cutscenes, and behind the pause menu, a line at the right or lower edge of the picture was dark or had colors from the other side | in 0.1.2 |
 | The sky of Toytown turned into blocks of color after the switch that makes it day, but only from a few places: when you look up from the purple steps in the first-person view. Two players have seen it, on two PCs. The cause is a [mistake in the data of the original disc](original-mistakes.md), so the console probably shows it too; we have not checked that on one yet | in 0.1.1. The player who had reported it has looked again: the sky is right |
 | The game stopped at the fortune teller, and when an extra life was picked up | before 0.1.0 |
 

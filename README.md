@@ -23,14 +23,14 @@ imitate the console's processor, and it needs no BIOS. Two projects have shown t
 
 It is an early test version. A player has finished it on a PC of their own: from a new game through both ends, with every
 monkey of the stages, in a good six hours, and the game never stopped. Another one has played 19 of the 21 stages and five of
-the eight boss fights, also without a stop. What has been tried and what has not is
-[written down openly](#tried-and-not-tried-yet). It needs Windows 11, or Windows 10 from version 1909 on, a graphics card with
+the eight boss fights, also without a stop. The newest version, 0.1.2, was made for PCs without a separate graphics card. What
+has been tried and what has not is [written down openly](#tried-and-not-tried-yet). It needs Windows 11, or Windows 10 from version 1909 on, a graphics card with
 Direct3D 11, and the image of your own disc, an `.iso` file of the American version (SCUS-97501). No game file is part of this
 repository or of a download, and none may be added.
 
 ## State
 
-The port is in stage 4 of 6 (23 December 2026).
+The port is in stage 4 of 6 (24 December 2026).
 
 | Stage | What works then | |
 |---|---|---|
@@ -43,7 +43,7 @@ The port is in stage 4 of 6 (23 December 2026).
 
 ### Tried, and not tried yet
 
-We know of two people who have played the port, both with the American version of the game, on Windows 11 and with a DualSense:
+We know of four people who have played the port. The first two, on Windows 11 and with a DualSense:
 
 - **As Yumi, the whole game.** From a new game through both ends, with every monkey of the stages, those of the second round and the eight secret ones: 6 hours and
   15 minutes in nine starts, on a PC with a Ryzen 7 9800X3D and a GeForce RTX 5070 Ti. The first round was played with 0.1.0; the end of the second round, the last
@@ -51,12 +51,15 @@ We know of two people who have played the port, both with the American version o
 - **As Kei, up to the end of Midnight Bay.** 19 of the 21 stages and five of the eight boss fights: almost two hours with 0.1.0 and one hour with 0.1.1, on a PC with
   a GeForce RTX 4090. A script has repeated both sessions button by button, and both ended with the same saves.
 
-The game did not stop in any of these sessions, and it kept the speed of the console. The newest version, 0.1.1, is 0.1.0 with one function of the game changed, the one
-behind the sky of Toytown.
+The game did not stop in any of these sessions, and it kept the speed of the console. The other two have PCs without a separate graphics card:
 
-On a laptop with a GeForce RTX 3050 Ti and Intel UHD Graphics, a script has repeated a recorded session of 18 minutes with an earlier build: the port starts there, and at the end the game's memory was the same, byte for byte.
-On the laptop's Intel graphics that earlier build was too slow, and in a run without a window so much work piled up that Windows restarted the graphics driver. The port has a limit against
-that now and draws a coarser picture on a slow card. This was tried with a fast card and with no card at all, but not on a slow one again.
+- **On the graphics of a Core i5 of the 10th generation** 0.1.1 could be played, with a PS4 controller over Bluetooth, but sound and picture stuttered in cutscenes and menus.
+- **On Intel HD Graphics 620** 0.1.1 was far too slow.
+
+0.1.2 was made for PCs like these. Its compiled game is the one of 0.1.1, byte for byte; the program around it waits and works less. A script has repeated both sessions as Kei with it, three
+hours in all, and they ended with the same saves. It has also played parts of them on two more PCs with Intel's built-in graphics, a Core i7 of the 11th generation and a Core Ultra 5, at the
+resolution of the console. Both kept the speed of the console, without a gap in the sound; in the first eight minutes 49 and 92 of about 28,600 pictures never reached the screen.
+How it runs on the two PCs above we have not heard yet.
 This is the short form. [docs/TESTED.md](docs/TESTED.md) has the whole list.
 
 - *By a person* means played with a controller, about ten hours in all so far. It does not mean that every corner of a level was seen.
@@ -65,17 +68,17 @@ This is the short form. [docs/TESTED.md](docs/TESTED.md) has the whole list.
 
 | | |
 |---|---|
-| **By a person** | The whole story as Yumi, through both ends, with the second round of the stages and all their monkeys. The story as Kei up to the end of Midnight Bay. All gadgets, all seven costumes, the car, the robot, the boat and the tank. The hub with Monkey Mart, the gallery, the Monkepedia, the fortune teller, the mini game Super Monkey Throw Stadium and one training room; story movies; saving and loading; full screen and widescreen; a DualSense controller |
+| **By a person** | The whole story as Yumi, through both ends, with the second round of the stages and all their monkeys. The story as Kei up to the end of Midnight Bay. All gadgets, all seven costumes, the car, the robot, the boat and the tank. The hub with Monkey Mart, the gallery, the Monkepedia, the fortune teller, the mini game Super Monkey Throw Stadium and one training room; story movies; saving and loading; full screen and widescreen; a DualSense controller, and a PS4 controller over Bluetooth |
 | **Only by a script** | The end of the story as Kei; going on after a game over; the other shops and training rooms, the film studio, the other mini games, time attack and survival, two controllers, a memory card that goes away during the game |
 | **Known not to work** | Small things in the picture: some flat pictures lie up to one point of the game's own picture too far to the left or too high, the rain in one part of Bootown has hard edges, and the picture behind some menus is less sharp than the rest |
-| **Not tried yet** | Two people at one PC, a mini game won on purpose, the vibration of the controller, any controller but a DualSense, AMD cards, weak graphics cards with the present version, other versions of Windows |
+| **Not tried yet** | Two people at one PC, a mini game won on purpose, the vibration of the controller, other controllers than those two, AMD cards, Windows 10, and 0.1.2 on a PC as weak as the one with HD Graphics 620 |
 
 In the first two sessions with earlier builds the game stopped, once at the fortune teller and once at an extra life. Both causes are
 repaired, and both sessions were repeated to their end afterwards. In the more than nine hours that were played since then it has not
 stopped.
 
 Both players saw the sky of Toytown turn into blocks of color in 0.1.0 when they looked up from the purple steps. The cause is a
-[mistake in the data of the original game](docs/original-mistakes.md). 0.1.1 has it repaired, and the player who had reported it has
+[mistake in the data of the original game](docs/original-mistakes.md). It is repaired since 0.1.1, and the player who had reported it has
 looked again: the sky is right now.
 
 There are no dates. When something in this list changes, the list changes.

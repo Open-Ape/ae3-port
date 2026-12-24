@@ -1112,22 +1112,24 @@ void small_uploads(ID3D11Device* device) {
     for (const unsigned scale : {1u, 3u}) {
         Pair p(device, 18, scale);
         constexpr std::uint16_t page = 64;
-        for (int i = 0; i < 40; ++i) {
+        for (int i = 0; i < 60; ++i) {
+            const auto colours = i / 2 % 3 == 2 ? Format::C24 : Format::C32; // the first kind leaves the alpha of the picture
             p.state.frame.page = page;
             p.texture(Format::C32), p.sprite(0, 0, width, height, 0, 0); // new colours in all pages
             (void)p.card->take_counts();
             const auto block = static_cast<std::uint16_t>((page + p.number(8)) * 32 + p.number(8) * 4), beside = static_cast<std::uint16_t>(block + p.number(4));
-            p.upload({block, 1, Format::C32, 0, 0, 8, 2}); // 16 colours: a quarter of a block
-            p.upload({beside, 1, Format::C32, 0, static_cast<std::uint16_t>(2 * p.number(4)), 8, static_cast<std::uint16_t>(i % 2 ? 2 : 8)});
+            p.upload({block, 1, colours, 0, 0, 8, 2}); // 16 colours: a quarter of a block
+            p.upload({beside, 1, colours, 0, static_cast<std::uint16_t>(2 * p.number(4)), 8, 2});
+            if (i % 2) p.upload({static_cast<std::uint16_t>((page + p.number(8)) * 32), 1, p.number(2) ? Format::C24 : Format::P8H, 0, 0, 16, 16});
             p.upload({static_cast<std::uint16_t>((page + 8 + p.number(8)) * 32), 1, Format::P4, 0, static_cast<std::uint16_t>(4 * p.number(4)), 64, 4});
-            p.palette({block, Format::C32, true, 0, false, 0, 0, 0});  // these 16 for one half of the entries
-            p.palette({block, Format::C32, false, 0, false, 0, 0, 0}); // and all 256
+            p.palette({block, colours, true, 0, false, 0, 0, 0});  // these 16
+            p.palette({block, colours, false, 0, false, 0, 0, 0}); // and all 256
             p.state.frame.page = frame_page;
-            p.texture(Format::P4), p.state.texture.palette = {Format::C32, 0, false};
+            p.texture(Format::P4), p.state.texture.palette = {colours, 0, false};
             p.cover();
             CHECK(p.card->take_counts().read_backs == 0);
             if (i % 4 == 1) { // now a colour that nobody has sent
-                p.texture(Format::P8), p.state.texture.palette = {Format::C32, 0, false};
+                p.texture(Format::P8), p.state.texture.palette = {colours, 0, false};
                 p.cover();
                 CHECK(p.card->take_counts().read_backs == 1);
             }
@@ -1137,6 +1139,27 @@ void small_uploads(ID3D11Device* device) {
             if (i % 3 == 2) p.state.frame.page = page, p.texture(Format::C32), p.sprite(30, 20, 100, 60, 0, 0); // and more over it
             CHECK(p.card->take_counts().read_backs == 0);
             if (scale == 1 && i % 5 == 4) p.check_equal("small uploads " + std::to_string(i));
+        }
+    }
+}
+
+// Pictures of different widths at the same place, each of which changes only a part of what the others have left. The card can copy that itself.
+void two_widths(ID3D11Device* device) {
+    for (const unsigned scale : {1u, 3u}) {
+        Pair p(device, 23, scale);
+        constexpr std::uint16_t page = 64;
+        for (int i = 0; i < 40; ++i) {
+            const auto width64 = static_cast<std::uint8_t>(i % 3 == 0 ? 4 : i % 3);
+            const auto format = i / 20 ? Format::C16 : Format::C32;
+            if (i == 20) p.card->write_back(), (void)p.card->take_counts(); // from one format to another they have to go through the memory
+            p.state.frame = {static_cast<std::uint16_t>(page + i % 4), width64, format, 0};
+            p.texture(Format::C32), p.sprite(int(p.number(40)), int(p.number(50)), 24, 40, 0, 0);
+            if (i % 5 == 4) p.upload({static_cast<std::uint16_t>((page + p.number(8)) * 32), 1, i % 2 ? format : Format::P8, 0, 0, 16, 16});
+            p.state.frame = {frame_page, width / 64, Format::C32, 0};
+            p.texture(format, (page + i % 4) * 32), p.state.texture.width64 = width64; // and is read as one of its own width
+            p.sprite(0, 0, width64 * 64, 100, 0, 0);
+            CHECK(p.card->take_counts().read_backs == 0);
+            if (scale == 1 && i % 7 == 6) p.check_equal("two widths " + std::to_string(i)), (void)p.card->take_counts();
         }
     }
 }
@@ -1185,7 +1208,7 @@ int main(int count, char** arguments) try {
         {"overlapping", self_reading}, {"lettering", lettering}, {"thin triangles", slivers},
         {"copies and targets as textures", reuse}, {"lifetimes", long_life}, {"limits", limits}, {"other widths", other_widths}, {"edges of sprites", sprite_edges}, {"turned sprites", turned_sprites}, {"smaller pictures", smaller_pictures}, {"refused", refused}, {"showing", showing}, {"places and fields", places_and_fields}, {"reading back", reading_back}, {"palettes", palettes},
         {"showing exactly", showing_exactly}, {"rows that nobody reads", unread_rows}, {"copies with a shift", shifted_copies},
-        {"small uploads into a picture", small_uploads}, {"beside a picture", beside_a_picture},
+        {"small uploads into a picture", small_uploads}, {"two widths", two_widths}, {"beside a picture", beside_a_picture},
         {"nothing of the source", nothing_of_the_source}, {"palettes that stay", palettes_that_stay},
         {"starting again with another device", starting_again}};
     if (count > 4) first_life = static_cast<unsigned>(std::stoul(arguments[3])), lives = static_cast<unsigned>(std::stoul(arguments[4]));

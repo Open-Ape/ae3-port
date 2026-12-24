@@ -271,7 +271,9 @@ std::uint16_t Palettes::put_aside(const PaletteLoad& load, std::span<const Block
     if (load.straight || is_16bit(load.format) || load.block % 4) return 0;
     Target* target = nullptr;
     for (const auto b : blocks) {
-        if (!(mirror_.missing(b.number) & b.columns())) continue;
+        const auto missing = mirror_.missing(b.number) & b.parts();
+        if (!missing) continue;
+        if (load.format == Format::C32 && missing >> 4 != (missing & low_parts)) return 0; // colours of which the alpha is here or only the alpha is not
         auto* const from = targets_.newest(b.number);
         if (!from || (target && from != target)) return 0;
         target = from;

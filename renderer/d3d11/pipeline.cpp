@@ -235,10 +235,10 @@ void Pipeline::set_depth(DepthTest test, bool write, bool there) {
     context->OMSetDepthStencilState(depth_states_[int(test)][write][there].Get(), 0);
 }
 
-void Pipeline::copy(CopyKind kind, ID3D11ShaderResourceView* from, std::span<const Quad> quads, float scale) {
+void Pipeline::copy(CopyKind kind, ID3D11ShaderResourceView* from, std::span<const Quad> quads, float scale, bool colour, bool alpha) {
     CopyConstants constants{};
     constants.scale = scale;
-    draw_quads(kind, from, quads, constants);
+    draw_quads(kind, from, quads, constants, colour, alpha);
 }
 
 void Pipeline::show(CopyKind kind, ID3D11ShaderResourceView* from, const CopyConstants& constants, const Rectangle& where, float right, float down) {
@@ -251,7 +251,7 @@ void Pipeline::show(CopyKind kind, ID3D11ShaderResourceView* from, const CopyCon
 }
 
 void Pipeline::draw_quads(CopyKind kind, ID3D11ShaderResourceView* from, std::span<const Quad> quads,
-                          const CopyConstants& given) {
+                          const CopyConstants& given, bool colour, bool alpha) {
     auto constants = given;
     constants.to_clip[0] = 2.0f / static_cast<float>(width_), constants.to_clip[1] = 2.0f / static_cast<float>(height_);
     D3D11_MAPPED_SUBRESOURCE mapped;
@@ -280,7 +280,8 @@ void Pipeline::draw_quads(CopyKind kind, ID3D11ShaderResourceView* from, std::sp
     views[kind == CopyKind::load_colour || kind == CopyKind::load_depth ? 0 : kind == CopyKind::store_depth ? 2 : 1] = from;
     context->PSSetShaderResources(0, 4, views);
     context->RSSetState(rasterizer_whole_.Get());
-    context->OMSetBlendState(nullptr, nullptr, ~0u);
+    if (colour && alpha) context->OMSetBlendState(nullptr, nullptr, ~0u);
+    else set_blend({}, colour, alpha, FactorFrom::alpha, 0);
     const bool depth = kind == CopyKind::load_depth;
     set_depth(DepthTest::always, depth, depth);
     context->Draw(count, first);

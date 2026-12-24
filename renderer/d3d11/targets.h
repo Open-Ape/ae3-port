@@ -7,6 +7,7 @@
 #include "pipeline.h"
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace renderer::d3d11 {
@@ -46,6 +47,13 @@ struct Target {
     }
 
     [[nodiscard]] int page_height() const { return is_16bit(format) ? 64 : 32; }
+    // A rectangle in a picture that begins at `first`, as one in this picture. Nothing if the pages or the pixels of the two lie in another order.
+    [[nodiscard]] std::optional<PixelRect> place_of(Format other, std::uint32_t first, std::uint32_t other_width64, const PixelRect& rect) const {
+        if (depth || width64 != other_width64 || format != (is_16bit(other) ? other : Format::C32)) return {};
+        const auto index = static_cast<int>((first + page_count - page) % page_count), columns = static_cast<int>(width64);
+        const int x = index % columns * 64, y = index / columns * page_height();
+        return PixelRect{rect.x0 + x, rect.y0 + y, rect.x1 + x, rect.y1 + y};
+    }
 };
 
 class Targets {
@@ -66,8 +74,9 @@ public:
     [[nodiscard]] Target* newest(std::uint32_t block) const {
         return mirror_.holds(block) ? nullptr : owner_[block / blocks_in_page];
     }
-    // The target that has the newest bytes of more than half of a rectangle in a picture that begins at `page` and lies like a target. Often there is none.
-    [[nodiscard]] Target* newest(Format format, std::uint32_t page, std::uint32_t width64, const PixelRect& rect) const;
+    // The target from which a rectangle in a picture that begins at `page` can be read, because the picture lies in it: the one that has the newest bytes
+    // where the rectangle begins, or else the one with most of them. Often there is none.
+    [[nodiscard]] Target* source_of(Format format, std::uint32_t page, std::uint32_t width64, const PixelRect& rect) const;
     // Whether another target has the newest bytes of a page that a rectangle touches.
     [[nodiscard]] bool others_have(const Target& target, const PixelRect& rect) const;
     void refresh_copy(Target& target, const PixelRect& rect, bool colour);

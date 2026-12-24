@@ -88,7 +88,7 @@ public:
     [[nodiscard]] std::uint32_t* begin_indices(UINT count, UINT& first); // write the indices, then end_indices()
     void end_indices();
 
-    void copy(CopyKind kind, ID3D11ShaderResourceView* from, std::span<const Quad> quads, float scale);
+    void copy(CopyKind kind, ID3D11ShaderResourceView* from, std::span<const Quad> quads, float scale, bool colour = true, bool alpha = true);
     void show(CopyKind kind, ID3D11ShaderResourceView* from, const CopyConstants& constants, const Rectangle& where, float right, float down); // moved by so many pixels
     void unbind(); // leaves nothing of ours bound
 
@@ -96,7 +96,7 @@ public:
 
 private:
     void draw_quads(CopyKind kind, ID3D11ShaderResourceView* from, std::span<const Quad> quads,
-                    const CopyConstants& constants);
+                    const CopyConstants& constants, bool colour = true, bool alpha = true);
     [[nodiscard]] ComPtr<ID3D11Buffer> buffer(UINT size, UINT bind);
     UINT place(ComPtr<ID3D11Buffer>& ring, UINT& used, UINT& size, UINT bytes, UINT alignment, UINT bind, void*& to);
 

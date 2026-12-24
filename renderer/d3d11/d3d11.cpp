@@ -270,29 +270,23 @@ struct CardWrap {
 
 } // namespace
 
-// The target in which a texture lies, if it can lie in one: the target with the newest bytes where a draw begins to read. At the beginning of the texture
-// there may be something else by now, because the game puts several small pictures beside each other into one that it never fills. For the same reason the
-// draw may begin beside the picture, where the filter only mixes a column into its edge. Then it is the target with the larger part of what is read: that
-// gets the rest from the memory, while the memory would have to wait for the card.
+// The target in which a texture lies, so that it can be read there, at the card's resolution: the one with the newest bytes where a draw begins to read. At the
+// beginning of the texture there may be something else by now, because the game puts several small pictures beside each other into one that it never fills.
+// For the same reason the draw may begin beside the picture, where the filter only mixes a column into its edge. Then it is any target with something of
+// what is read: that gets the rest from the memory or from other targets, while the memory would have to wait for the card.
 Target* Direct3D11::Work::target_at(Format format, std::uint32_t block, std::uint32_t width64, const PixelRect& read) const {
     const bool fits = format == Format::C32 || format == Format::C24 || format == Format::P8H || format == Format::P4HL ||
                       format == Format::P4HH || format == Format::C16 || format == Format::C16S;
     if (!fits || block % blocks_in_page) return nullptr;
-    const auto page = block / blocks_in_page;
-    const auto row = static_cast<std::uint32_t>(read.y0) / (is_16bit(format) ? 64 : 32), column = static_cast<std::uint32_t>(read.x0) / 64;
-    auto* const first = targets.newest((page + row * width64 + column) % page_count * blocks_in_page);
-    return first ? first : targets.newest(format, page, width64, read);
+    return targets.source_of(format, block / blocks_in_page, width64, read);
 }
 
-// If the target has the same rows of pages, the texture can be read there, at the card's resolution.
+// The place of a texture in the target that target_at() has found, unless the draw reads something beside it.
 Direct3D11::Work::Source Direct3D11::Work::inside(Target& t, Format format, std::uint32_t block, std::uint32_t width64,
                                                   const PixelRect& read, Clamps clamps) {
-    if (t.depth || t.width64 != width64 || t.format != (is_16bit(format) ? format : Format::C32)) return {};
-    const auto index = static_cast<int>((block / blocks_in_page + page_count - t.page) % page_count);
-    const int columns = static_cast<int>(width64);
     Source s;
-    s.x = index % columns * 64, s.y = index / columns * t.page_height();
-    s.read = {read.x0 + s.x, read.y0 + s.y, read.x1 + s.x, read.y1 + s.y};
+    s.read = t.place_of(format, block / blocks_in_page, width64, read).value();
+    s.x = s.read.x0 - read.x0, s.y = s.read.y0 - read.y0;
     // Pictures are copied with a shift of half a pixel, and the filter mixes a column and a line from beside them into the last ones. The column
     // is the left edge, 32 lines further down, and the line the first one of whatever lies behind the picture. They are left out: to have them, a
     // picture would have to go through the main memory at the game's resolution, and the processor would wait for the card.

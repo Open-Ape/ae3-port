@@ -22,6 +22,14 @@ std::vector<Cell> cells_of(Format format, int page_height) {
     return cells;
 }
 
+// What a target can take from the memory, of the parts of a block that are there. Only 32-bit colours have the top bytes in a channel of their own, and a depth of
+// 24 bits does not have them at all. All other pictures need whole pixels.
+[[nodiscard]] Parts loadable(const Target& t, Parts here) {
+    const auto low = static_cast<Parts>(here & low_parts);
+    if (t.format == Format::Z24) return static_cast<Parts>(low | low << 4);
+    return t.format == Format::C32 || here >> 4 == low ? here : all_parts;
+}
+
 } // namespace
 
 PixelRect intersection(const PixelRect& a, const PixelRect& b) {
@@ -149,100 +157,124 @@ void Targets::set(Target& t) {
 void Targets::need(Target& t, const PixelRect& rect, bool replaced) {
     const int ph = t.page_height(), columns = static_cast<int>(t.width64);
     t.used_height = std::max(t.used_height, rect.y1);
-    struct Wanted {
+    struct Wanted { // from the memory
         int x, y;
         std::uint32_t page;
         bool whole; // the page
-        std::array<Columns, blocks_in_page> columns; // of each block
+        std::array<Parts, blocks_in_page> parts; // of each block
+    };
+    struct Move { // from another target, on the card
+        Target* from;
+        int x, y;
+        PixelRect to;
     };
     std::vector<Wanted> wanted;
+    std::vector<Move> moves;
+    std::vector<std::size_t> pages; // that change here
     std::vector<std::uint16_t> others; // pages with bytes of another target that this one does not replace
-    std::vector<BlockUse> uses, parts; // blocks that are wanted as a whole, and those of which only the columns that are here
+    std::vector<BlockUse> whole, partly; // blocks that are wanted as a whole, and those of which only the parts that are here
     PixelRect area;
     for (int row = rect.y0 / ph; row * ph < rect.y1; ++row) {
         for (int column = rect.x0 / 64; column * 64 < rect.x1; ++column) {
             const int index = row * columns + column;
             const auto page = page_of(t, index);
-            auto& seen = t.seen[static_cast<std::size_t>(index)];
-            const bool all = mirror_.drawn(page) > seen;
-            if (!all && mirror_.page_uploaded(page) <= seen && seen) continue;
+            const auto seen = t.seen[static_cast<std::size_t>(index)];
+            const bool has_last_draw = seen && mirror_.drawn(page) <= seen;
+            if (has_last_draw && mirror_.page_uploaded(page) <= seen) continue;
             const PixelRect place{column * 64, row * ph, column * 64 + 64, row * ph + ph};
+            auto* const owner = owner_[page];
             if (replaced && rect.contains(place)) {
                 // The top byte of a 24-bit depth is not part of it.
-                const auto* before = owner_[page];
-                if (t.format == Format::Z24 && before && before != &t && before->format != Format::Z24 && has_newest(*before, page))
+                if (t.format == Format::Z24 && owner && owner != &t && owner->format != Format::Z24 && has_newest(*owner, page))
                     others.push_back(static_cast<std::uint16_t>(page));
                 continue;
             }
+            // Two pictures of different widths can lie at the same place. Then the card copies the page, and nobody waits for it.
+            const bool moved = !has_last_draw && !t.depth && owner && owner != &t && !owner->depth && owner->format == t.format && has_newest(*owner, page);
+            if (moved) {
+                const int other = static_cast<int>((page + page_count - owner->page) % page_count), across = static_cast<int>(owner->width64);
+                const int x = other % across * 64, y = other / across * ph;
+                if (!moves.empty() && moves.back().from == owner && moves.back().y == y && moves.back().to.y0 == place.y0 && moves.back().to.x1 == place.x0 &&
+                    moves.back().x + place.x0 - moves.back().to.x0 == x)
+                    moves.back().to.x1 = place.x1;
+                else
+                    moves.push_back({owner, x, y, place});
+            }
             Wanted w{place.x0, place.y0, page, true, {}};
+            bool any = false;
             for (std::uint32_t i = 0; i < blocks_in_page; ++i) {
                 const BlockUse block{static_cast<std::uint16_t>(page * blocks_in_page + i), true};
-                const bool knows_last_draw = seen && !all;
-                if (!knows_last_draw || mirror_.uploaded(block.number) > seen) {
-                    // The columns that nobody has uploaded since the last draw are in the texture already.
-                    w.columns[i] = knows_last_draw ? static_cast<Columns>(all_columns & ~mirror_.missing(block.number)) : all_columns;
-                    (w.columns[i] == all_columns ? uses : parts).push_back(block);
-                }
-                w.whole &= w.columns[i] == all_columns;
+                // Of a page whose last draw is in the texture, only what has been uploaded since is new.
+                if (!has_last_draw || mirror_.uploaded(block.number) > seen)
+                    w.parts[i] = has_last_draw || moved ? loadable(t, static_cast<Parts>(~mirror_.missing(block.number))) : all_parts;
+                if (w.parts[i]) (w.parts[i] == all_parts ? whole : partly).push_back(block), any = true;
+                w.whole &= w.parts[i] == all_parts;
             }
-            wanted.push_back(w);
-            area = bounds(area, place);
+            pages.push_back(static_cast<std::size_t>(index));
+            if (any) wanted.push_back(w), area = bounds(area, place);
         }
     }
     if (!others.empty()) bring_back(others);
-    if (wanted.empty()) return;
-
-    (void)mirror_.read_here(parts);
-    const auto& memory = mirror_.read(uses); // may ask other targets
-    const auto cells = cells_of(t.format, ph);
-    const auto size = block_size(t.format);
-    const int bw = static_cast<int>(size.width), bh = static_cast<int>(size.height);
-    const int w = area.x1 - area.x0, h = area.y1 - area.y0;
-    std::vector<std::uint32_t> words(static_cast<std::size_t>(w) * h);
-    std::vector<Quad> quads;
-    const auto add_quad = [&](int x, int y, int width, int height) {
-        const auto s = static_cast<float>(scale_);
-        const auto f = [](int v) { return static_cast<float>(v); };
-        quads.push_back({f(x) * s, f(y) * s, f(x + width) * s, f(y + height) * s, f(x - area.x0), f(y - area.y0),
-                         f(x - area.x0 + width), f(y - area.y0 + height)});
-    };
-    std::uint32_t highest = 0;
-    for (const auto& page : wanted) {
-        for (const auto& cell : cells) {
-            const auto columns = page.columns[cell.block];
-            for (int y = 0; y < bh; ++y) {
-                if (!(columns >> y / column_height(size) & 1)) continue;
-                const std::span row(&words[static_cast<std::size_t>(page.y - area.y0 + cell.y + y) * w + (page.x - area.x0 + cell.x)],
-                                    static_cast<std::size_t>(bw));
-                memory.read_row(t.format, page.page * blocks_in_page, 1, static_cast<std::uint32_t>(cell.x), static_cast<std::uint32_t>(cell.y + y), row);
-                for (auto& word : row) {
-                    if (!t.depth && is_16bit(t.format)) word = from_5551(word);
-                    highest = std::max(highest, word >> 24);
+    for (const auto& m : moves) {
+        const auto at = [&](int v) { return static_cast<UINT>(v * scale_); };
+        const D3D11_BOX box{at(m.x), at(m.y), 0, at(m.x + m.to.x1 - m.to.x0), at(m.y + ph), 1};
+        pipeline_.context->CopySubresourceRegion(t.texture.Get(), 0, at(m.to.x0), at(m.to.y0), 0, m.from->texture.Get(), 0, &box);
+        t.highest_alpha = std::max(t.highest_alpha, m.from->highest_alpha);
+        ++counts_.target_copies;
+    }
+    if (!wanted.empty()) {
+        (void)mirror_.read_here(partly);
+        const auto& memory = mirror_.read(whole); // may ask other targets
+        const auto cells = cells_of(t.format, ph);
+        const auto size = block_size(t.format);
+        const int bw = static_cast<int>(size.width), bh = static_cast<int>(size.height), high = column_height(size);
+        const int w = area.x1 - area.x0, h = area.y1 - area.y0;
+        std::vector<std::uint32_t> words(static_cast<std::size_t>(w) * h);
+        std::array<std::vector<Quad>, 4> quads; // that bring: 1 the colour, 2 the alpha, 3 both
+        const auto add_quad = [&](int what, int x, int y, int width, int height) {
+            const auto s = static_cast<float>(scale_);
+            const auto f = [](int v) { return static_cast<float>(v); };
+            quads[static_cast<std::size_t>(what)].push_back({f(x) * s, f(y) * s, f(x + width) * s, f(y + height) * s, f(x - area.x0), f(y - area.y0),
+                                                             f(x - area.x0 + width), f(y - area.y0 + height)});
+        };
+        std::uint32_t highest = 0;
+        for (const auto& page : wanted) {
+            for (const auto& cell : cells) {
+                const auto what = [parts = page.parts[cell.block]](int column) { return (parts >> column & 1) | (parts >> (column + 4) & 1) << 1; };
+                for (int y = 0; y < bh; ++y) {
+                    if (!what(y / high)) continue;
+                    const std::span row(&words[static_cast<std::size_t>(page.y - area.y0 + cell.y + y) * w + (page.x - area.x0 + cell.x)],
+                                        static_cast<std::size_t>(bw));
+                    memory.read_row(t.format, page.page * blocks_in_page, 1, static_cast<std::uint32_t>(cell.x), static_cast<std::uint32_t>(cell.y + y), row);
+                    if (!t.depth && is_16bit(t.format)) std::ranges::transform(row, row.begin(), from_5551);
+                    if (what(y / high) & 2)
+                        for (const auto word : row) highest = std::max(highest, word >> 24);
                 }
+                if (!page.whole)
+                    for (int first = 0, end; first < 4; first = end) { // columns one after another
+                        for (end = first + 1; end < 4 && what(end) == what(first); ++end) {}
+                        if (what(first)) add_quad(what(first), page.x + cell.x, page.y + cell.y + first * high, bw, (end - first) * high);
+                    }
             }
-            if (!page.whole)
-                for (int first = 0, end; first < 4; first = end + 1) { // columns one after another
-                    for (end = first; end < 4 && columns >> end & 1; ++end) {}
-                    if (end > first) add_quad(page.x + cell.x, page.y + cell.y + first * column_height(size), bw, (end - first) * column_height(size));
-                }
+            if (page.whole) add_quad(3, page.x, page.y, 64, ph);
         }
-        if (page.whole) add_quad(page.x, page.y, 64, ph);
-        const auto index = page.y / ph * columns + page.x / 64;
-        t.seen[static_cast<std::size_t>(index)] = mirror_.now();
+        if (w > words_width_ || h > words_height_) {
+            words_width_ = std::max(w, words_width_), words_height_ = std::max(h, words_height_);
+            words_ = pipeline_.texture(DXGI_FORMAT_R32_UINT, static_cast<UINT>(words_width_), static_cast<UINT>(words_height_),
+                                       D3D11_BIND_SHADER_RESOURCE);
+            words_view_ = pipeline_.readable(words_.Get());
+        }
+        const D3D11_BOX box{0, 0, 0, static_cast<UINT>(w), static_cast<UINT>(h), 1};
+        pipeline_.context->UpdateSubresource(words_.Get(), 0, &box, words.data(), static_cast<UINT>(w * 4), 0);
+        set(t);
+        for (const int what : {3, 1, 2})
+            if (const auto& some = quads[static_cast<std::size_t>(what)]; !some.empty())
+                pipeline_.copy(t.depth ? CopyKind::load_depth : CopyKind::load_colour, words_view_.Get(), some, static_cast<float>(scale_), what & 1, what & 2);
+        ++counts_.targets_loaded;
+        t.highest_alpha = std::max(t.highest_alpha, highest);
     }
-    if (w > words_width_ || h > words_height_) {
-        words_width_ = std::max(w, words_width_), words_height_ = std::max(h, words_height_);
-        words_ = pipeline_.texture(DXGI_FORMAT_R32_UINT, static_cast<UINT>(words_width_), static_cast<UINT>(words_height_),
-                                   D3D11_BIND_SHADER_RESOURCE);
-        words_view_ = pipeline_.readable(words_.Get());
-    }
-    const D3D11_BOX box{0, 0, 0, static_cast<UINT>(w), static_cast<UINT>(h), 1};
-    pipeline_.context->UpdateSubresource(words_.Get(), 0, &box, words.data(), static_cast<UINT>(w * 4), 0);
-    set(t);
-    pipeline_.copy(t.depth ? CopyKind::load_depth : CopyKind::load_colour, words_view_.Get(), quads, static_cast<float>(scale_));
-    ++counts_.targets_loaded;
-    t.highest_alpha = std::max(t.highest_alpha, highest);
-    t.changed(true, true);
+    for (const auto index : pages) t.seen[index] = mirror_.now();
+    if (!moves.empty() || !wanted.empty()) t.changed(true, true);
 }
 
 bool Targets::others_have(const Target& t, const PixelRect& rect) const {
@@ -255,27 +287,34 @@ bool Targets::others_have(const Target& t, const PixelRect& rect) const {
     return false;
 }
 
-Target* Targets::newest(Format format, std::uint32_t first, std::uint32_t width64, const PixelRect& rect) const {
-    const auto size = block_size(format);
+Target* Targets::source_of(Format format, std::uint32_t first, std::uint32_t width64, const PixelRect& rect) const {
+    // A line and a column more may lie beside it: a copy can do without them.
+    const auto holds = [&](const Target& t) {
+        const auto place = t.place_of(format, first, width64, rect);
+        return place && place->x1 <= t.width + 1 && place->y1 <= t.height + 1;
+    };
     const int ph = is_16bit(format) ? 64 : 32;
+    const auto page_at = [&](int x, int y) { return (first + static_cast<std::uint32_t>(y / ph) * width64 + static_cast<std::uint32_t>(x / 64)) % page_count; };
+    if (auto* const t = newest(page_at(rect.x0, rect.y0) * blocks_in_page); t && holds(*t)) return t;
+
+    const auto size = block_size(format);
     std::vector<Cell> cells;
     std::map<Target*, int> pixels;
-    for (int row = rect.y0 / ph; row * ph < rect.y1; ++row)
-        for (int column = rect.x0 / 64; column * 64 < rect.x1; ++column) {
-            const auto page = (first + static_cast<std::uint32_t>(row) * width64 + static_cast<std::uint32_t>(column)) % page_count;
+    for (int top = rect.y0 / ph * ph; top < rect.y1; top += ph)
+        for (int left = rect.x0 / 64 * 64; left < rect.x1; left += 64) {
+            const auto page = page_at(left, top);
             auto* const owner = owner_[page];
-            if (!owner || !has_newest(*owner, page)) continue;
+            if (!owner || !holds(*owner) || !has_newest(*owner, page)) continue;
             if (cells.empty()) cells = cells_of(format, ph);
             for (const auto& cell : cells) {
                 if (mirror_.holds(page * blocks_in_page + cell.block)) continue;
-                const int x = column * 64 + cell.x, y = row * ph + cell.y;
+                const int x = left + cell.x, y = top + cell.y;
                 const auto part = intersection(rect, {x, y, x + static_cast<int>(size.width), y + static_cast<int>(size.height)});
                 if (!part.empty()) pixels[owner] += (part.x1 - part.x0) * (part.y1 - part.y0);
             }
         }
-    for (const auto& [target, number] : pixels)
-        if (number * 2 > (rect.x1 - rect.x0) * (rect.y1 - rect.y0)) return target;
-    return nullptr;
+    const auto most = std::ranges::max_element(pixels, {}, &std::pair<Target* const, int>::second);
+    return most == pixels.end() ? nullptr : most->first;
 }
 
 void Targets::drawn(Target& t, const PixelRect& rect) {
@@ -370,10 +409,12 @@ void Targets::fetch(std::span<const std::uint16_t> pages) {
             const int px = index % columns * 64 - area.x0, py = index / columns * ph - area.y0;
             for (const auto& cell : cells) {
                 const auto block = page * blocks_in_page + cell.block;
-                const auto missing = mirror_.missing(block); // the others an upload has replaced since
+                const auto missing = mirror_.missing(block); // an upload has replaced the other parts since
                 if (!missing) continue;
+                const auto bytes = memory.bytes().subspan(block * 256, 256);
+                std::array<std::uint8_t, 256> before;
+                if (missing != all_parts) std::ranges::copy(bytes, before.begin());
                 for (int y = cell.y; y < cell.y + static_cast<int>(size.height); ++y) {
-                    if (!(missing >> (y - cell.y) / column_height(size) & 1)) continue;
                     const auto* row = reinterpret_cast<const std::uint32_t*>(static_cast<const std::uint8_t*>(mapped.pData) +
                                                                              std::size_t{mapped.RowPitch} * (py + y));
                     std::array<std::uint32_t, 32> words; // a block is at most so wide
@@ -382,6 +423,9 @@ void Targets::fetch(std::span<const std::uint16_t> pages) {
                     memory.write_row(t.format, page * blocks_in_page, 1, static_cast<std::uint32_t>(cell.x), static_cast<std::uint32_t>(y),
                                      std::span(words).first(size.width));
                 }
+                if (missing != all_parts)
+                    for (std::size_t i = 0; i < before.size(); ++i)
+                        if (!(missing >> (i / 64 + (i % 4 == 3 ? 4 : 0)) & 1)) bytes[i] = before[i];
                 mirror_.stored(block);
             }
         }

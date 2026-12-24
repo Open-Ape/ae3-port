@@ -21,16 +21,18 @@ namespace renderer::d3d11 {
 
 constexpr std::uint32_t block_count = 16384, blocks_in_page = 32, page_count = block_count / blocks_in_page;
 
-// A block has four columns of 64 bytes, in every format one below the other. A palette of 16 colours is just one of them. One bit for each:
-using Columns = std::uint8_t;
-constexpr Columns all_columns = 15;
+// A block has four columns of 64 bytes, in every format one below the other: a palette of 16 colours is just one of them. And 24-bit colours leave the top
+// byte of each word as it is. So a block has eight parts. The lower four bits stand for the three low bytes of the words in each column, the upper four for
+// their top bytes.
+using Parts = std::uint8_t;
+constexpr Parts all_parts = 0xFF, low_parts = 0x0F;
 
 struct BlockUse {
     std::uint16_t number = 0;
     bool whole = false; // every bit of it, not only some pixels
-    Columns full = whole ? all_columns : 0; // the same for its columns
-    Columns torn = whole ? 0 : all_columns; // those of which it is only some pixels
-    [[nodiscard]] Columns columns() const { return full | torn; }
+    Parts full = whole ? all_parts : Parts{}; // the same for its parts
+    Parts torn = whole ? Parts{} : all_parts; // those of which it is only some pixels
+    [[nodiscard]] Parts parts() const { return full | torn; }
 };
 [[nodiscard]] std::vector<BlockUse> blocks_of(const Area& area);
 
@@ -57,9 +59,9 @@ public:
     [[nodiscard]] std::uint64_t uploaded(std::uint32_t block) const { return uploaded_[block]; }
     [[nodiscard]] std::uint64_t drawn(std::uint32_t page) const { return drawn_[page]; }
     [[nodiscard]] bool holds(std::uint32_t block) const { return held_[block] >= drawn_[block / blocks_in_page]; }
-    [[nodiscard]] Columns missing(std::uint32_t block) const { // whose newest bytes only the card has
+    [[nodiscard]] Parts missing(std::uint32_t block) const { // whose newest bytes only the card has
         const auto drawn = drawn_[block / blocks_in_page];
-        return held_[block] >= drawn ? 0 : added_[block] >= drawn ? all_columns & ~columns_[block] : all_columns;
+        return static_cast<Parts>(held_[block] >= drawn ? 0 : added_[block] >= drawn ? all_parts & ~parts_[block] : all_parts);
     }
 
     bool upload(const Upload& upload); // false if it brought nothing new
@@ -68,7 +70,7 @@ public:
 
     // The memory, after making sure that it has the newest bytes of these blocks.
     [[nodiscard]] Memory& read(std::span<const BlockUse> blocks);
-    [[nodiscard]] Memory& read_here(std::span<const BlockUse> blocks); // the same, except for the columns that are missing
+    [[nodiscard]] Memory& read_here(std::span<const BlockUse> blocks); // the same, except for the parts that are missing
     [[nodiscard]] Memory& write(std::span<const BlockUse> blocks); // the same, and they count as changed
     // The upload that began at this block, if it is still what the memory should hold.
     [[nodiscard]] const Picture* picture(std::uint32_t block, std::uint32_t width64, Format format) const;
@@ -90,7 +92,7 @@ private:
     std::function<void(std::span<const std::uint16_t>)> fetch_;
     std::uint64_t time_ = 1;
     std::array<std::uint64_t, block_count> uploaded_{}, held_{}, added_{};
-    std::array<Columns, block_count> columns_{}; // that uploads have brought since the card has drawn there; the last of them at added_
+    std::array<Parts, block_count> parts_{}; // that uploads have brought since the card has drawn there; the last of them at added_
     std::array<std::uint64_t, page_count> page_uploaded_{}, drawn_{};
     // Of all uploads that are still kept by somebody. Shared with them, because each tells when it goes.
     std::shared_ptr<std::size_t> bytes_ = std::make_shared<std::size_t>();

@@ -24,10 +24,23 @@ unsigned Pacer::due(double now, double refresh) {
 double Refreshes::missing(double now, bool waited, double refresh) {
     // One short wait only means that this thread was woken late the time before. A timer would then keep it beside the
     // refreshes. A real screen cannot give two of them in a row.
-    const double left = last_ + refresh - now;
-    const bool early = left > refresh * 0.75, off = early && early_;
+    const bool early = now - woken_ < refresh * 0.25, off = early && early_;
     early_ = early;
-    return !waited || off ? std::clamp(left, 0.001, refresh) : 0;
+    return !waited || off ? std::clamp(last_ + refresh - now, 0.001, refresh) : 0;
+}
+
+void Refreshes::begin(double now, double refresh) { woken_ = now, begun(now, refresh); }
+
+void Refreshes::begun(double now, double refresh) {
+    // A thread is woken late now and then, but never early. So a refresh is where the one before lets expect it, unless this one was there sooner.
+    last_ = std::min(now, last_ + std::max(0.0, std::round((now - last_) / refresh)) * refresh);
+}
+
+double Refreshes::passed(double now, double refresh, double taken) {
+    const bool counts = taken > last_ + refresh / 2; // else it is the refresh that is known already
+    if (counts) begun(taken, refresh);
+    const double since = std::floor((now - last_) / refresh);
+    return since >= 1 ? last_ += since * refresh : counts ? taken : 0;
 }
 
 } // namespace renderer

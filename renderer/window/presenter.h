@@ -10,6 +10,7 @@
 #include <dxgi1_3.h>
 #include <wrl/client.h>
 
+#include <atomic>
 #include <span>
 #include <string>
 #include <vector>
@@ -58,7 +59,8 @@ public:
     // `at_once`: do not wait for the last picture's turn. For drawing while the user changes the size.
     void present(bool at_once = false);
 
-    // Sleeps until the screen with the window begins its next refresh, and returns the time in seconds. Where there is no such
+    // Sleeps until the screen with the window begins its next refresh, and returns the time in seconds. If one has begun since the last call,
+    // it returns at once, with the time of that one. Where there is no such
     // screen, or it is switched off, a timer takes its place. Finds a lost device also while nothing is presented.
     // `flushes`: hands the card its work while the window is minimized. false, if another thread draws: the rest of this may be called beside it.
     double wait_for_refresh(bool flushes = true);
@@ -82,6 +84,7 @@ private:
     HANDLE room_ = nullptr, timer_ = nullptr;
     bool has_room_ = false;
     unsigned owed_ = 0; // waits that ended without a signal: it comes later
+    std::atomic<double> taken_ = 0; // when the screen has taken a picture for which the next one had to wait, for the thread in wait_for_refresh
     std::uint32_t width_ = 0, height_ = 0;
 
     HMONITOR screen_ = nullptr;

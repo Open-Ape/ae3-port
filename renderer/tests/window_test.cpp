@@ -18,6 +18,7 @@
 #include <random>
 #include <string>
 #include <utility>
+#include <vector>
 
 #pragma comment(lib, "d3d12") // for a lost device, only here
 
@@ -143,7 +144,9 @@ void window_and_player(ComPtr<ID3D11Device> first, ComPtr<ID3D11Device> second, 
         SetWindowPos(handle, nullptr, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         CHECK(checked > before);
     };
-    turns(5);
+    // On a screen with 240 refreshes a second, three of four turns have no picture.
+    const auto turns_until = [&](const std::function<bool()>& there) { for (const double from = Presenter::now(); !there() && Presenter::now() - from < 10;) turns(1); };
+    turns_until([&] { return checked >= 3; });
     CHECK(checked >= 3);
     CHECK((IsWindowVisible(handle) != 0) == !hidden);
     CHECK(AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(handle), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2));
@@ -255,7 +258,9 @@ void window_and_player(ComPtr<ID3D11Device> first, ComPtr<ID3D11Device> second, 
     // A lost device, while playing and while paused.
     const auto once = made;
     lose = true;
-    turns(4);
+    turns_until([&] { return !lose; });
+    const auto before_loss = checked;
+    turns_until([&] { return checked > before_loss; }); // until then nothing has drawn again what the lost card had
     CHECK(made == once + 1);
     press(VK_SPACE);
     check = false; // what only the first card had is gone, and nothing draws it again while it is paused
@@ -405,11 +410,13 @@ void waiting_for_refreshes(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
         const double length = 1 / rate;
         Refreshes refreshes;
         double time = 0;
-        const auto turn = [&](bool on, double late) {
+        double timer = 0.0002; // so late does it wake
+        const auto turn = [&](bool on, double late) { // as wait_for_refresh() does it
+            if (refreshes.passed(time, length, 0)) return;
             if (on) time = (std::floor(time / length + 1e-6) + 1) * length;
             time += late;
-            if (const double left = refreshes.missing(time, true, length)) time += left + 0.0002; // timers are late as well
-            refreshes.begin(time);
+            if (const double left = refreshes.missing(time, true, length)) time += left + timer;
+            refreshes.begin(time, length);
         };
         int beside = 0;
         for (int i = 0; i < 1000; ++i) {
@@ -420,10 +427,90 @@ void waiting_for_refreshes(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
         }
         std::printf("  %3.0f Hz: woken late 10 times in 1000, %d other wakes not at a refresh\n", rate, beside);
         CHECK(!beside);
-        const double from = time;
-        int turns = 0;
-        for (; time - from < 1; ++turns) turn(false, 0.00001);
-        CHECK(turns <= rate + 2 && turns >= rate * 0.8);
+        // The screen is switched off, and every wait ends at once. The timers of an older Windows wake up to 16 ms late.
+        for (const double late : {0.0002, 0.3 * length, 0.7 * length, 0.0156}) {
+            timer = late;
+            const double from = time;
+            int turns = 0;
+            for (; time - from < 1; ++turns) turn(false, 0.00001);
+            CHECK(turns <= rate + 2 && turns >= (late < length / 2 ? rate : 1 / (length + late)) * 0.9);
+        }
+    }
+    // Windows says 59 for a screen with 59.94. The clock must not get ahead of the screen by that: a refresh that has begun counts at once.
+    Refreshes faster;
+    for (int i = 0; i < 300; ++i) {
+        faster.begin(i / 59.94, 1 / 59.0);
+        CHECK(Refreshes(faster).passed(i / 59.94 + 1.001 / 59, 1 / 59.0, 0));
+    }
+    // The screen takes a picture at a refresh that this thread has waited for as well, and then at the next one, some milliseconds before Windows tells of it.
+    Refreshes queue;
+    const double begun = 10, length = 1 / 60.0;
+    queue.begin(begun, length);
+    CHECK(!queue.passed(begun + 0.1 * length, length, begun + 0.004 * length));
+    CHECK(queue.passed(begun + 0.8 * length, length, begun + 0.7 * length) == begun + 0.7 * length);
+    CHECK(!queue.passed(begun + 1.2 * length, length, 0));
+    CHECK(queue.passed(begun + 1.75 * length, length, 0));
+}
+
+// A PC that needs longer for some fields than the screen gives it, or for all of them. A made-up screen takes one picture at each refresh, and the one
+// behind it waits, as in Presenter::begin(). The game goes on when the picture before is on its way.
+void busy_pc(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
+    struct Result {
+        double speed, pictures; // of the television's; pictures that the player sees, for each second
+    };
+    const auto play = [](double rate, double said, bool counts_missed, const std::function<double(int)>& needs) {
+        constexpr int fields = 6000;
+        const double length = 1 / rate, start = 1000;
+        const auto next = [length](double time) { return (std::floor(time / length + 1e-6) + 1) * length; };
+        std::mt19937 random(7);
+        Refreshes refreshes;
+        Pacer pacer;
+        double time = start, taken = start, before = 0, last = 0; // taken: when the screen takes the last picture. The other two: when the drawing thread is done with the last ones
+        std::vector<double> signals; // when that thread has waited until the screen took one
+        unsigned due = 0;
+        int shown = 0;
+        for (int field = 0; field < fields; ++field) {
+            while (!due) {
+                double newest = 0;
+                std::erase_if(signals, [&](double s) { return s <= time && (newest = s, true); });
+                double refresh = counts_missed ? refreshes.passed(time, 1 / said, newest) : 0;
+                if (!refresh) {
+                    time = next(time) + (random() % 50 ? random() % 300 * 1e-6 : 0.004); // some wakes are late
+                    refreshes.begin(time, 1 / said), refresh = time;
+                }
+                CHECK(refresh < time + 1e-9 && refresh > time - 1 / said - 1e-9);
+                due = pacer.due(refresh, 1 / said);
+            }
+            --due, time += needs(field), before = last, last = std::max(time, last) + 0.001;
+            if (Pacer::shows(due, 1 / said, before > time || !counts_missed)) {
+                if (taken > last) signals.push_back(last = taken + 0.00006);
+                last += 0.0002, taken = std::max(next(last + 0.001), taken + length), ++shown;
+            }
+            time = std::max(time, before);
+        }
+        return Result{fields * Pacer::field / (time - start), shown / (time - start)};
+    };
+    const struct {
+        const char* what;
+        double needs[2]; // for most fields, and for some
+        int every;
+    } loads[]{{"fast", {0.005, 0.005}, 1}, {"one stop", {0.014, 0.045}, 1000}, {"uneven", {0.010, 0.021}, 5}, {"half of them slow", {0.007, 0.024}, 2}, {"too slow", {0.018, 0.018}, 1}, {"heavy", {0.014, 0.014}, 0}};
+    std::vector<double> heavy(6000); // on average 14 milliseconds, seldom more than 30
+    std::mt19937 random(3);
+    for (double& needs : heavy) needs = 0.007 - 0.0035 * std::log((random() + 1.0) / 4294967297.0 * ((random() + 1.0) / 4294967297.0));
+    // `said` is the rate in whole numbers, as Windows gives it: it can lie on either side of the real one.
+    for (const auto& [rate, said] : {std::pair{50.0, 50.0}, {59.79, 59.0}, {59.79, 60.0}, {59.94, 59.0}, {59.94, 60.0}, {60.0, 60.0}, {75.0, 75.0}, {119.88, 119.0}, {143.86, 143.0}, {240.0, 240.0}}) {
+        std::printf("  %6.2f Hz, pictures a second:", rate);
+        for (const auto& load : loads) {
+            const auto needs = [&](int i) { return load.every ? load.needs[i % load.every == load.every / 2 && (load.every < 1000 || i > 100)] : heavy[i]; };
+            const Result now = play(rate, said, true, needs), old = play(rate, said, false, needs);
+            std::printf(" %s %.1f (%.1f),", load.what, now.pictures, old.pictures);
+            const double can = std::min(1.0, Pacer::field / load.needs[0]), most = std::min(rate, 1 / Pacer::field);
+            CHECK(now.speed < can + 0.002 && now.speed > can - (rate > 59 ? 0.002 : 0.03)); // on 50 Hz the pictures that wait cost a little time
+            CHECK(now.pictures > can * most - 0.3);
+            if (rate < 61 && (load.needs[1] > Pacer::field || !load.every)) CHECK(old.pictures < 0.7 * now.pictures); // else this test sees nothing
+        }
+        std::printf(" in brackets: if it waited for the next refresh each time and left out all that are late\n");
     }
 }
 
@@ -828,7 +915,7 @@ int main(int count, char** arguments) try {
         void (*test)(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool);
         bool hidden;
     } all[]{{"borders", borders, true}, {"choice of the card", choice_of_card, true}, {"times of the fields", pacing, true}, {"window and player", window_and_player, true},
-            {"irregular clock", irregular_clock, true}, {"waiting for refreshes", waiting_for_refreshes, true},
+            {"irregular clock", irregular_clock, true}, {"waiting for refreshes", waiting_for_refreshes, true}, {"busy pc", busy_pc, true},
             {"end of a source", end_of_a_source, true}, {"removed device", removed_device, true}, {"minimized", minimized, true},
             {"odd sizes", odd_sizes, true}, {"density after full screen", density_after_full_screen, true}, {"changed form", changed_form, true},
             {"lost signal", lost_signal, true},

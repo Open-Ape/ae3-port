@@ -201,7 +201,7 @@ had called the job.
 
 **The window.** Showing a picture is a job behind its lists, with a copy of the display registers from the start of the field; it goes on to the
 thread that uses the card. `wait_for_refresh(false)`, `refresh` and the pacer stay on the game's thread, because they say when the next field may
-begin. The game's thread keeps a pointer to the presenter only for a moment: while there is one, no new swap chain can be made for the window.
+begin and whether it gets a picture. The game's thread keeps a pointer to the presenter only for a moment: while there is one, no new swap chain can be made for the window.
 A lost device is noticed and made new on the thread that uses the card; nothing is drawn while there is none.
 
 **Where the runtime calls what:**
@@ -379,6 +379,13 @@ while (window.pump()) {
   television some fields run without being shown. After a stop of more than a tenth of a second, or when the clock jumps
   back, nothing is caught up. From the start of a list to the screen it takes about two refreshes (13.8 ms at 144 Hz, measured
   with DXGI's frame statistics on a desktop that no screen shows).
+- **A PC that is hardly fast enough.** If a refresh has begun while a field was at work, `wait_for_refresh` gives its time at once. It used to
+  wait for the next one, so a field that was late by a moment cost a whole refresh. It knows the refreshes from its own waits, and from `begin`,
+  when that has to wait until the screen has taken a picture. If another thread draws, as in the port, ask
+  `Pacer::shows` for each field: it leaves a picture out only if that one would have to wait for the one before. Leaving out every picture that
+  was late gained nothing. On a 60 Hz screen one hiccup was enough, and a PC that needed more than half of a refresh for a field showed only every
+  second one from then on, for seconds. Now the picture after a hiccup waits for the screen instead, and the next hiccup is not seen.
+  That makes the way from a list to the screen one refresh longer, but only on such a PC. The test "busy pc" plays this on a made-up screen.
 - **Minimized**: keep calling `wait_for_refresh` and run the fields that are due, without `begin` and `present`. It sleeps as
   usual, and hands the card its work, which would otherwise pile up in main memory. `set_full_screen` does nothing then.
 - **Dragging the frame or an open menu**: Windows runs a loop of its own then and `pump` does not return.

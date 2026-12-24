@@ -192,7 +192,10 @@ Presenter::Surface Presenter::begin(Form form) {
     while (owed_ && WaitForSingleObject(room_, 0) == WAIT_OBJECT_0) --owed_, paid = true;
     // If nothing follows a late signal, it was the one for this present and the late one is lost. Still waiting for it would
     // cost the full time at every picture from now on.
-    if (!has_room_ && WaitForSingleObject(room_, 100) == WAIT_TIMEOUT) owed_ = paid ? 0 : owed_ + 1;
+    if (!has_room_ && WaitForSingleObject(room_, 0) != WAIT_OBJECT_0) {
+        if (WaitForSingleObject(room_, 100) == WAIT_TIMEOUT) owed_ = paid ? 0 : owed_ + 1;
+        else taken_ = now();
+    }
     has_room_ = true;
     const auto width = pixels(window_.width()), height = pixels(window_.height());
     if (width != width_ || height != height_) {
@@ -260,6 +263,7 @@ double Presenter::wait_for_refresh(bool flushes) {
     check_device();
     if (flushes && window_.minimized()) context_->Flush(); // no present does it, and the work for the card would pile up in main memory
     find_screen();
+    if (const double passed = refreshes_.passed(now(), refresh_, taken_.exchange(0))) return passed;
     const bool waited = output_ && SUCCEEDED(output_->WaitForVBlank());
     if (const double left = refreshes_.missing(now(), waited, refresh_)) {
         LARGE_INTEGER time;
@@ -268,7 +272,7 @@ double Presenter::wait_for_refresh(bool flushes) {
         else Sleep(1);
     }
     const double time = now();
-    refreshes_.begin(time);
+    refreshes_.begin(time, refresh_);
     return time;
 }
 

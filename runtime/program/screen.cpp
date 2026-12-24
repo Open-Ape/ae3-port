@@ -251,7 +251,7 @@ struct Screen::Parts { // they go in the opposite order
     std::atomic<std::uint64_t> read_backs{0}; // how often the processor has waited for the card
 
     renderer::Pacer pacer;
-    unsigned due = 1; // fields that the game may still run before it has to wait
+    unsigned due = 1; // fields that the game may still run before it has to ask for a refresh
     double told = 0;
     std::uint64_t told_field = 0;
     unsigned marks = 0;
@@ -263,6 +263,7 @@ struct Screen::Parts { // they go in the opposite order
     };
     std::array<Asked, 4> asked; // the last ones
     std::uint64_t asked_count = 0;
+    std::atomic<std::uint64_t> done_count{0}; // so many of them are on their way to the screen, or left out
     DrawingThread drawing; // the first to go
 };
 
@@ -464,7 +465,12 @@ void Screen::show_later(std::function<void()> work)
 {
     Parts &p = *parts_;
     Parts::Asked &place = p.asked[p.asked_count++ % p.asked.size()];
-    place.ticket = graphics.post([&p, &place, work = std::move(work)] { place.work = p.drawing.later(work); });
+    place.ticket = graphics.post([&p, &place, work = std::move(work)] {
+        place.work = p.drawing.later([&p, work] {
+            work();
+            p.done_count++;
+        });
+    });
 }
 
 // Until at most so many pictures are not on their way
@@ -567,14 +573,12 @@ void Screen::field()
     late = speed.last() > 1000 * std::max(refresh, renderer::Pacer::field);
     if (p.new_device.exchange(false))
         p.pacer.restart();
-    // On a screen much faster than the television every field gets its picture, also while the game catches up. On others, showing one can mean
-    // to wait for the next refresh, so fields that are late are not shown.
-    const bool fast = refresh < 0.6 * renderer::Pacer::field;
     if (p.due)
         p.due--;
-    end(!p.due || fast || saves);
+    const bool shows = saves || renderer::Pacer::shows(p.due, refresh, p.done_count != p.asked_count);
+    end(shows);
     wait_for_all_but(1); // the picture before has to be on its way: never more than one behind
-    speed.shown();
+    speed.shown(shows);
     while (!p.due) {
         if (p.window.closed())
             throw std::runtime_error("the window has been closed");

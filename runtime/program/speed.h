@@ -9,7 +9,7 @@ class Speed {
 public:
     // From the function for the start of a field: when the game has finished one, when its picture is on its way, and when the game goes on
     void field_ends();
-    void shown();
+    void shown(bool has_picture = true); // false: it is left out, because the game is late
     // Since the start of the program: how long the thread that runs the lists and the one that draws have worked, and how often that one had to
     // wait for something from the card
     void other_threads(std::int64_t lists, std::int64_t drawing, std::uint64_t read_backs);
@@ -22,7 +22,7 @@ public:
 
 private:
     struct Part { // half a minute of the game, less in a test
-        std::uint64_t first = 0, fields = 0, late = 0, accesses = 0;
+        std::uint64_t first = 0, fields = 0, late = 0, left_out = 0, accesses = 0;
         double work = 0, show = 0, longest = 0, lists = 0, beside = 0, drawing = 0; // beside: lists on their own thread
         std::uint64_t read_backs = 0;
         std::uint64_t cycles = 0; // of the processor, that the thread really had: less than `work` when other programs take turns with it
@@ -33,6 +33,7 @@ private:
     Part part_, all_;
     std::int64_t began_ = 0, ended_ = 0;
     double recent_ = 0, last_ = 0, show_ = 0;
+    bool has_picture_ = true;
     std::uint64_t accesses_ = 0, cycles_ = 0, cycles_at_end_ = 0;
     std::int64_t lists_ = 0, beside_ = 0, beside_now_ = 0, drawing_ = 0, drawing_now_ = 0;
     std::uint64_t read_backs_ = 0, read_backs_now_ = 0;

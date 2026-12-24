@@ -154,6 +154,7 @@ struct Matrix { v4 x, y, z, w; }; // the columns
 // neither infinity nor NaN. All of that has an effect only on numbers of 2^127 and more. Ordinary leaves it out, and so it is allowed
 // if every number that goes into a formula is ordinary(), below 2^30: no formula that uses it multiplies more than four of them.
 struct General {
+    static v4 from_int(v4 v) { return vu::from_int(v); }
     static v4 add(v4 a, v4 b) { return vu::add(a, b); }
     static v4 mul(v4 a, v4 b) { return vu::mul(a, b); }
     static v4 madd(v4 sum, v4 a, v4 b) { return vu::madd(sum, a, b); }
@@ -169,6 +170,7 @@ template <class... V> static inline bool ordinary(V...) { return false; }
 static inline bool ordinary_divisor(v4) { return false; }
 #else
 struct Ordinary {
+    static v4 from_int(v4 v) { return (v4)_mm_cvtepi32_ps((__m128i)v); } // truncates, because the caller has set MXCSR so
     static v4 add(v4 a, v4 b) { return (v4)_mm_add_ps((__m128)a, (__m128)b); }
     static v4 mul(v4 a, v4 b) { return (v4)_mm_mul_ps((__m128)a, (__m128)b); }
     static v4 madd(v4 sum, v4 a, v4 b) { return add(sum, mul(a, b)); }

@@ -30,7 +30,7 @@ void Movie::block(Memory &memory, const Output &output, uint32_t top, bool field
     const int table = field ? ROWS_FIELD : ROWS_FRAME;
     const int above = field ? -8 : -16;     // the other row of color
     const v4 half = all(0.5f);
-    const auto color_at = [&](int address) { return from_int(data[address]); };
+    const bool usual = ordinary(bias, y, cb, cr);
 
     for (int row = 0; row < 16; row++) {
         const v4 rule = data[table + row];
@@ -39,21 +39,28 @@ void Movie::block(Memory &memory, const Output &output, uint32_t top, bool field
         buffers = rotate(buffers);
         const int place_x = data.integer(base + PLACE, X), place_y = data.integer(base + PLACE, Y) + 16 * row;
         data.set(packet, tag);
-        for (int x = 0; x < 16; x++) {
-            // The color of this point in both rows: on every second point the mean of its neighbours. The neighbour of
-            // the last point is in the next block, 136 words further.
-            const int left = color + x / 2, right = x == 15 ? color + 136 : left + 1;
-            v4 a = color_at(left), b = color_at(left + above);
-            if (x & 1) {
-                a = madd(mul(a, half), color_at(right), half);
-                b = madd(mul(b, half), color_at(right + above), half);
+        // Ordinary may be used although the points are integers of up to 2^31: with weights and factors below 2^30 nothing reaches 2^95.
+        const auto write = [&](auto with) {
+            using With = decltype(with);
+            const auto color_at = [&](int address) { return With::from_int(data[address]); };
+            for (int x = 0; x < 16; x++) {
+                // The color of this point in both rows: on every second point the mean of its neighbours. The neighbour of
+                // the last point is in the next block, 136 words further.
+                const int left = color + x / 2, right = x == 15 ? color + 136 : left + 1;
+                v4 a = color_at(left), b = color_at(left + above);
+                if (x & 1) {
+                    a = With::madd(With::mul(a, half), color_at(right), half);
+                    b = With::madd(With::mul(b, half), color_at(right + above), half);
+                }
+                const v4 mixed = With::madd(With::mul(a, xxxx(rule)), b, yyyy(rule));
+                const v4 value = With::add(blend(EE_X, mixed, With::from_int(data[light + x])), bias);
+                const v4 rgb = turn<With>({y, cb, cr, zero()}, value);
+                data.set(packet + 1 + 2 * x, to_int(With::at_most(With::at_least_zero(With::add(rgb, half)), 255.0f)));
+                data.set(packet + 2 + 2 * x, (v4)ee_i4{(int16_t)(place_x + 16 * x), (int16_t)place_y, 0, 0});
             }
-            const v4 mixed = madd(mul(a, xxxx(rule)), b, yyyy(rule));
-            const v4 value = add(blend(EE_X, mixed, from_int(data[light + x])), bias);
-            const v4 rgb = turn({y, cb, cr, zero()}, value);
-            data.set(packet + 1 + 2 * x, to_int(clamp(add(rgb, half), 0.0f, 255.0f)));
-            data.set(packet + 2 + 2 * x, (v4)ee_i4{(int16_t)(place_x + 16 * x), (int16_t)place_y, 0, 0});
-        }
+        };
+        if (usual && ordinary(xxxx(rule), yyyy(rule))) write(Ordinary{});
+        else write(General{});
         send(memory, output, packet);
     }
 }

@@ -222,7 +222,8 @@ struct Screen::Parts { // they go in the opposite order
     Options options;
     WindowThread window;
     renderer::Memory memory;
-    renderer::PaletteMemory palettes{}; // from one backend to the next
+    renderer::PaletteMemory palettes{}; // from one backend to the next, and so is this:
+    std::vector<std::uint8_t> download; // a picture that a list has asked for and not fetched yet
     std::shared_ptr<renderer::Presenter> presenter;
     std::unique_ptr<renderer::Direct3D11> backend;
     CardLoad load;
@@ -325,7 +326,7 @@ void Screen::make_device(bool again)
 {
     Parts &p = *parts_;
     if (p.backend)
-        p.palettes = p.backend->palettes();
+        p.palettes = p.backend->palettes(), p.download = p.backend->finish_download();
     const auto drop = [&p] {
         p.drawing.to = nullptr;
         p.load.forget();
@@ -388,11 +389,14 @@ void Screen::fit_scale()
     if (p.backend) {
         p.backend->write_back();
         p.palettes = p.backend->palettes();
+        p.download = p.backend->finish_download();
         p.backend.reset();
         tell("The picture is drawn with %u times the game's resolution now", wanted);
     }
     p.backend = std::make_unique<renderer::Direct3D11>(p.presenter->device(), p.memory, wanted, false);
     p.backend->set_palettes(p.palettes);
+    if (!p.download.empty())
+        p.backend->set_download(std::exchange(p.download, {}));
     p.drawing.to = p.backend.get();
     p.scale = wanted;
 }

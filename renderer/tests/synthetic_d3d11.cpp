@@ -510,6 +510,33 @@ void film(ID3D11Device* device) {
     }
 }
 
+// A picture that has been fetched is in main memory already when the card refuses something. It is the one that was asked for, not what is there by now.
+void fetched_already(ID3D11Device* device) {
+    const Area area{0, width / 64, Format::C32, 0, 0, 8, 8}, source{texture_page * 32, width / 64, Format::C32, 0, 0, 8, 8};
+    for (const bool refuses : {false, true}) {
+        Pair p(device, 80, 8);
+        p.software.start_download(area), p.card->start_download(area);
+        p.copy({source, area});
+        const auto asked_for = p.software.finish_download();
+        CHECK(asked_for != p.software.download(area));
+        if (refuses) {
+            ae3::oddities.go_on({});
+            p.state.frame.width64 = 40;
+            p.sprite(0, 0, 100, 50, 0, 0);
+            ae3::oddities.be_strict();
+            bool refused = false;
+            try { p.card->write_back(); }
+            catch (const std::runtime_error&) { refused = true; }
+            CHECK(refused);
+        }
+        CHECK(p.card->finish_download() == asked_for && p.card->finish_download().empty());
+        if (refuses) { // and one that is asked for afterwards is not mistaken for it
+            p.card->start_download(source);
+            CHECK(p.card->finish_download() != asked_for);
+        }
+    }
+}
+
 // Many small textures, and then large ones: the few small ones that go for a large one do not make enough room for it. There is never more than a quarter
 // above the limit, and soon nothing above it any more, also if the new ones only take over what old ones had on the card, or if there are no new ones and the
 // game goes on with what it has. Finished ones have a limit of their own.
@@ -2107,7 +2134,7 @@ int main(int count, char** arguments) try {
         {"blending", blending}, {"tests", tests}, {"texture formats and palettes", textures}, {"wrapping", wrapping}, {"combining and fog", combining},
         {"kinds of primitives", kinds}, {"scenes", scenes}, {"palettes that change", changing_palettes}, {"clearing", clearing},
         {"overlapping", self_reading}, {"small triangles", small_triangles}, {"alpha as the factor", alpha_as_factor}, {"alpha of a picture", most_alpha}, {"lettering", lettering}, {"thin triangles", slivers},
-        {"copies and targets as textures", reuse}, {"lifetimes", long_life}, {"limits", limits}, {"a film", film}, {"textures of mixed sizes", mixed_sizes}, {"other widths", other_widths}, {"edges of sprites", sprite_edges}, {"turned sprites", turned_sprites}, {"smaller pictures", smaller_pictures}, {"refused", refused}, {"showing", showing}, {"places and fields", places_and_fields}, {"reading back", reading_back}, {"palettes", palettes},
+        {"copies and targets as textures", reuse}, {"lifetimes", long_life}, {"limits", limits}, {"a film", film}, {"textures of mixed sizes", mixed_sizes}, {"other widths", other_widths}, {"edges of sprites", sprite_edges}, {"turned sprites", turned_sprites}, {"smaller pictures", smaller_pictures}, {"refused", refused}, {"fetched already", fetched_already}, {"showing", showing}, {"places and fields", places_and_fields}, {"reading back", reading_back}, {"palettes", palettes},
         {"showing exactly", showing_exactly}, {"rows that nobody reads", unread_rows}, {"copies with a shift", shifted_copies}, {"shown edges", shown_edges},
         {"small uploads into a picture", small_uploads}, {"two widths", two_widths}, {"beside a picture", beside_a_picture}, {"colours as alpha", colours_as_alpha},
         {"alpha of a palette", alpha_of_a_palette}, {"behind a texture", behind_a_texture}, {"sent over a picture", sent_over_a_picture},

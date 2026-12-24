@@ -145,7 +145,10 @@ void DrawingThread::copy(const renderer::Copy &c)
 std::vector<std::uint8_t> DrawingThread::download(const renderer::Area &a)
 {
     std::vector<std::uint8_t> result;
-    run([&] { result = to->download(a); });
+    run([&] {
+        if (to)
+            result = to->download(a);
+    });
     return result;
 }
 
@@ -159,7 +162,10 @@ void DrawingThread::start_download(const renderer::Area &a)
 std::vector<std::uint8_t> DrawingThread::finish_download()
 {
     std::vector<std::uint8_t> result;
-    run([&] { result = to->finish_download(); });
+    run([&] {
+        if (to)
+            result = to->finish_download();
+    });
     return result;
 }
 

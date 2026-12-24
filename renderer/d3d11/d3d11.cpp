@@ -147,6 +147,7 @@ public:
     void show(const Display& display, ID3D11RenderTargetView* to, const Rectangle& where);
     void start_download(const Area& from);
     [[nodiscard]] std::vector<std::uint8_t> finish_download();
+    [[nodiscard]] std::vector<std::uint8_t> take_downloaded() { return std::exchange(downloaded_, {}); } // what is in main memory already
 
     // Runs a call of a list. If the device is gone, or refuses something, the call is left out, and show() tells it later.
     template <class Call>
@@ -170,6 +171,7 @@ public:
     const bool exact_edges; // of pictures that are copied: with the column and the line beside them
     Memory& console_memory;
     std::optional<Area> last_download;
+    std::optional<std::vector<std::uint8_t>> download_from_before; // see set_download()
     unsigned woven = 0; // so many pictures more show one field of a film
     void field_ends() { woven -= woven != 0, textures.field_ends(); }
     Direct3D11::Counts counts;
@@ -907,12 +909,15 @@ std::vector<std::uint8_t> Direct3D11::download(const Area& from) {
 }
 
 void Direct3D11::start_download(const Area& from) {
+    work_->download_from_before.reset(), (void)work_->take_downloaded(); // nobody has asked for the one before
     work_->last_download = from;
     work_->steady([&] { work_->start_download(from); });
 }
 std::vector<std::uint8_t> Direct3D11::finish_download() {
+    if (auto before = std::exchange(work_->download_from_before, {})) return std::move(*before);
     const auto from = std::exchange(work_->last_download, {});
-    std::vector<std::uint8_t> data;
+    auto data = work_->take_downloaded();
+    if (!data.empty()) return data; // no loss can take it away any more
     work_->steady([&] { data = work_->finish_download(); });
     return work_->lost() && from ? read_area(work_->console_memory, *from) : data;
 }
@@ -930,6 +935,7 @@ PaletteMemory Direct3D11::palettes() {
     return work_->palettes.memory();
 }
 void Direct3D11::set_palettes(const PaletteMemory& palettes) { work_->palettes.set_memory(palettes); }
+void Direct3D11::set_download(std::vector<std::uint8_t> picture) { work_->download_from_before = std::move(picture); }
 void Direct3D11::forget() {
     work_->targets.forget();
     work_->mirror.forget();

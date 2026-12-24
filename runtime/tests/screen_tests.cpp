@@ -125,6 +125,40 @@ void brought_back()
     });
 }
 
+// A list asks for a picture and fetches it in the next field, and in between there is another renderer
+void fetched_later()
+{
+    Screen screen(hidden(0));
+    Screen::Parts &p = *screen.parts_;
+    screen.on_drawing_thread([&] { has_time(screen); });
+    std::vector<std::uint8_t> data(8 * 8 * 4);
+    for (std::size_t i = 0; i < data.size(); ++i)
+        data[i] = static_cast<std::uint8_t>(i);
+    const std::vector<std::uint8_t> other(data.size(), 0x33);
+    const renderer::Area area{0, 8, renderer::Format::C32, 0, 0, 8, 8};
+    struct Case {
+        const char *between;
+        bool scale, device;
+    };
+    for (const auto &[between, scale, device] : {Case{"nothing", false, false}, Case{"another scale", true, false}, Case{"a new device", false, true}, Case{"both", true, true}}) {
+        p.drawing.upload({area, 0, 64, data});
+        p.drawing.start_download(area);
+        p.drawing.upload({area, 0, 64, other}); // is not meant
+        p.drawing.run([&] {
+            if (scale)
+                p.options.scale = p.scale == 2 ? 3 : 2, screen.fit_scale();
+            if (device)
+                screen.make_device(true);
+        });
+        const auto fetched = p.drawing.finish_download();
+        std::printf("fetched later: %s in between, now %ux, %zu of %zu bytes\n", between, p.scale, fetched.size(), data.size());
+        CHECK(fetched == data && p.drawing.finish_download().empty());
+        p.drawing.upload({area, 0, 64, other}); // once more: with a device that is lost everything goes that the card had
+        p.drawing.start_download(area);
+        CHECK(p.drawing.finish_download() == other);
+    }
+}
+
 // The card answers some fields later. What it says about a window that was minimized then does not count for the picture that is seen now.
 void restored(double pause)
 {
@@ -259,6 +293,8 @@ int main(int count, char **words)
     claim_address_space();
     if (part == "finer")
         finer(), hard_end(), brought_back();
+    else if (part == "fetched_later")
+        fetched_later();
     else if (part == "restored")
         restored(0), restored(0.03);
     else if (part == "idle")
@@ -266,5 +302,5 @@ int main(int count, char **words)
     else if (part == "end" || part == "end_with_failure")
         end(count > 2 ? words[2] : (std::string(part) + ".log").c_str(), part != "end");
     else
-        return std::puts("screen_tests finer | restored | idle | end [log] | end_with_failure [log]"), 2;
+        return std::puts("screen_tests finer | fetched_later | restored | idle | end [log] | end_with_failure [log]"), 2;
 }

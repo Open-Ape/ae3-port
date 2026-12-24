@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
+#include <vector>
 
 struct ID3D11Device;
 struct ID3D11RenderTargetView;
@@ -64,6 +65,8 @@ public:
     // needs it from the old one. After a loss it is what the processor has of it.
     [[nodiscard]] PaletteMemory palettes();
     void set_palettes(const PaletteMemory& palettes);
+    // And if a list has asked for a picture and not fetched it yet: what finish_download() of the old one gives, the new one gives as well.
+    void set_download(std::vector<std::uint8_t> picture);
     void forget();     // the memory has been changed by somebody else: use nothing older
 
     // Since the last call. A reading back makes the processor wait for the card; ordinary pictures have none.

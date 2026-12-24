@@ -57,8 +57,8 @@ The processor needs SSE4.1.
   message. `programs <field folder>...` measures lists without the drawing; `programs_recorded` is its other form.
 - `synthetic_d3d11 [card]` (Windows) compares the graphics card with `Software` on random pictures: blending, tests,
   formats, palettes, wrapping, primitives, copies, targets as textures, text with many layers in one draw, thin triangles
-  that cover each other, long random runs of targets, textures, palettes, uploads and copies that cover each other in part, and
-  what happens when more is made than is kept. Without a name it uses WARP, which every PC has.
+  that cover each other, long random runs of targets, textures, palettes, uploads and copies that cover each other in part,
+  what happens when more is made than is kept, and that nothing waits for the card where it need not. Without a name it uses WARP, which every PC has.
   `synthetic_d3d11 <card> lifetimes <first seed> <how many>` makes more of the long runs; a failure is cut to its last call.
 - `compare <field folder> <folder for PNG> [card] [nodebug]` measures how far the card is from `Software`, for whole lists
   and draw by draw, with a reason for each pixel, and writes both pictures, the difference times 16, and one at factor 4.
@@ -261,6 +261,15 @@ every size, so a new window size only needs new buffers for the swap chain. The 
   something reads them in another way. The card's pictures come back only when a list reads them in a form the card has
   not, or asks for their bytes; the processor waits for these only if they are taken too early.
   `take_counts().read_backs` counts the waits, and `write_back()` brings everything back.
+- **Waiting for the card** is the slowest thing that can happen, because the card first finishes all that it has been asked for: in a scene of
+  this game ten waits for one picture took longer than all its drawing. What looks as if it needs one mostly does not:
+  - A small upload into a picture of the card, such as a palette in a place where a picture was, brings nothing back. For each quarter of a
+    block, and for its colours and its top bytes apart, `Mirror` knows whether the upload or the card has the newer ones.
+  - A target that is used again gets only what is newer elsewhere: from the memory, or on the card from another target that has the same pages
+    with another width.
+  - The picture behind the menus is made by 224 copies of one colour each, as 4-bit pixels, into the alpha of another picture. The card does them.
+  - Of a texture only that much is loaded as the draw reads, also of a region that goes on behind it.
+  What remains is what the game itself asks for, small uploads that change only a part of such a quarter, and some rare forms.
 - **Targets** are textures of their own, one for each place, width and format. A texture that lies in a target of the
   same width is read there, at the high resolution, also as indices in the alpha byte. A draw that reads its own frame
   gets a copy.
@@ -277,7 +286,8 @@ every size, so a new window size only needs new buffers for the swap chain. The 
 - **What is kept** has limits: textures 128 MB or 8192 of them, finished ones as much again, uploads in main memory 64
   MB, 1024 palettes. From 24 targets on, those that nobody has used for 1000 uses go into the memory; at 64, or
   above 2 GB, the oldest go, down to 32 and 1 GB. `kept()` gives the numbers.
-- **Palettes** from a target are copied aside, and the processor waits for them only if a draw uses the palette.
+- **Palettes** from a target are copied aside, and the processor waits for them only if a draw uses the palette. Some are sent without an alpha
+  and loaded with one, which only the card has: for that it waits only if the draw uses the alpha, and this game does not.
 - **Blending** (`plan.h`): the card multiplies the target by a number from the shader, up to 1.0. For factors above that,
   for masks of single bits, for 16-bit frames and for large single sprites the shader reads a copy of the target and
   computes the GS's formula, which is exact. The card rounds to the nearest number and the GS down; the shader makes up
@@ -296,7 +306,9 @@ every size, so a new window size only needs new buffers for the swap chain. The 
   copies of pictures stay exact. Above factor 1 a single sprite that is not enlarged takes no colour from beside its part of
   the texture; a draw of several sprites still can, at its edges.
   When a picture of the card is copied with a shift, the filter would also mix in the column and the line beside it, which belong to other places of
-  the memory. Above factor 1 they are left out, because fetching them would send the picture through the main memory at the game's resolution.
+  the memory. They are left out, because fetching them would send the picture through the main memory at the game's resolution. The same goes for the
+  line that many regions of this game have too much, if only the card has it. At factor 1 the constructor's `exact` keeps all of that, for the tests; the
+  port does not ask for it.
 - **Lost device**: `DeviceLost` is thrown, at the latest by the next `show`. Drop the object and the device, make both new
   with the same `Memory`; pictures that only the card had are missing until the game draws them again.
 

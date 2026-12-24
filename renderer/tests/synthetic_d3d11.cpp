@@ -1266,6 +1266,13 @@ void behind_a_texture(ID3D11Device* device) {
             const auto r = p.compare();
             if (r.highest > 1) throw std::runtime_error("behind a texture " + std::to_string(i) + ": " + std::to_string(r.different) + " by up to " + std::to_string(r.highest));
         }
+    Pair p(device, 27);
+    for (const int lines : {1, 2, 3, 32, 33, 63, 64, 65, 66, 127, 128}) { // around the numbers from which on a coordinate has one bit more
+        p.texture(Format::C32);
+        p.state.texture.v = WrapAxis{Wrap::region_repeat, 0xFF, 0};
+        p.sprite(0, 0, width, lines, 0, 0);
+        p.check_equal("a repeated region, " + std::to_string(lines) + " lines");
+    }
 }
 
 // A picture of the card is read together with a column of the page to its left, where something else lies: the filter mixes it into the edge. The picture

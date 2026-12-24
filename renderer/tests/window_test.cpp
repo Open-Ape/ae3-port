@@ -106,6 +106,12 @@ void check_picture(ID3D11Device* device, const Presenter::Surface& surface, cons
     if (wrong) throw std::runtime_error(std::to_string(wrong) + " wrong colours in a surface of " + std::to_string(desc.Width) + " x " + std::to_string(desc.Height));
 }
 
+// Whether as many fields have run as the time asks for. The longest turn can lie at an end of the stretch: then its fields count although
+// they belong to the time before, or they are still missing.
+bool in_time(uint64_t fields, double took, double longest) {
+    return std::abs(static_cast<double>(fields) - took / Pacer::field) < 2 + longest / Pacer::field;
+}
+
 void window_and_player(ComPtr<ID3D11Device> first, ComPtr<ID3D11Device> second, bool hidden) {
     MadeUp source(100'000);
     Window::Options options;
@@ -273,7 +279,9 @@ void window_and_player(ComPtr<ID3D11Device> first, ComPtr<ID3D11Device> second, 
     done("minimized");
     // The times, on the screen the window is on now.
     check = false;
-    turns(10);
+    turns(9);
+    mark(), longest = 0;
+    turns(1), mark();
     FILETIME unused, kernel, user;
     const auto spent = [&] {
         GetThreadTimes(GetCurrentThread(), &unused, &unused, &kernel, &user);
@@ -282,7 +290,6 @@ void window_and_player(ComPtr<ID3D11Device> first, ComPtr<ID3D11Device> second, 
     const double from = Presenter::now(), busy = spent();
     fields = player.fields();
     int count = 0;
-    mark(), longest = 0;
     for (; Presenter::now() - from < 5; ++count) {
         CHECK(player.turn());
         mark();
@@ -290,7 +297,7 @@ void window_and_player(ComPtr<ID3D11Device> first, ComPtr<ID3D11Device> second, 
     const double took = Presenter::now() - from;
     const auto rate = static_cast<double>(player.fields() - fields) / took;
     std::printf("  %.2f fields a second with %.1f refreshes a second, this thread busy for %.0f %%\n", rate, count / took, (spent() - busy) / took * 100);
-    counts("59.94 fields a second", std::abs(rate - 1 / Pacer::field) < 0.5);
+    counts("59.94 fields a second", in_time(player.fields() - fields, took, longest));
     check = true;
 
     PostMessageW(handle, WM_CLOSE, 0, 0);
@@ -575,23 +582,26 @@ void minimized(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool hidden) {
     while (!device) t.turns(1);
     t.player.finished = checking;
     minimize();
+    t.turns(9); // The game catches up with the time that this took. Below, these fields would be too many.
     FILETIME unused, kernel, user;
     const auto spent = [&] {
         GetThreadTimes(GetCurrentThread(), &unused, &unused, &kernel, &user);
         return static_cast<double>(kernel.dwLowDateTime + user.dwLowDateTime) / 1e7;
     };
-    const double from = Presenter::now(), busy = spent();
-    const auto fields = t.player.fields(), pictures = t.player.pictures();
-    int turns = 0;
-    double last = from, longest = 0;
-    for (; last - from < 3; ++turns) {
+    double last = Presenter::now(), longest = 0;
+    const auto turn = [&] {
         t.turns(1);
         const double now = Presenter::now();
         longest = std::max(longest, now - std::exchange(last, now));
-    }
+    };
+    turn();
+    const double from = last, busy = spent();
+    const auto fields = t.player.fields(), pictures = t.player.pictures();
+    int turns = 0;
+    for (; last - from < 3; ++turns) turn();
     const double took = last - from, rate = static_cast<double>(t.player.fields() - fields) / took;
     std::printf("  minimized: %.2f fields a second, %.0f turns a second, this thread busy for %.0f %%\n", rate, turns / took, (spent() - busy) / took * 100);
-    if (longest < 0.08) CHECK(std::abs(rate - 1 / Pacer::field) < 0.7);
+    if (longest < 0.08) CHECK(in_time(t.player.fields() - fields, took, longest));
     CHECK(turns / took < 400 && t.player.pictures() == pictures);
     // Nothing is presented, but the card must get its work all the same. Otherwise it piles up in main memory.
     ComPtr<ID3D11DeviceContext> context;

@@ -170,7 +170,7 @@ public:
     Memory& console_memory;
     std::optional<Area> last_download;
     unsigned woven = 0; // so many pictures more show one field of a film
-    void not_shown() { woven -= woven != 0; }
+    void field_ends() { woven -= woven != 0, textures.field_ends(); }
     Direct3D11::Counts counts;
     Pipeline pipeline;
     Mirror mirror;
@@ -863,7 +863,7 @@ void Direct3D11::Work::show(const Display& display, ID3D11RenderTargetView* to, 
     c.samples = std::clamp(std::ceil(std::max(c.step[0], c.step[1])), 1.0f, 8.0f);
     pipeline.set_targets(to, nullptr, 1, 1); // show() sets the size
     const bool one_field = woven && display.interlaced;
-    not_shown();
+    field_ends();
     c.field = display.second_field ? 1.0f : 0.0f, c.line = static_cast<float>(factor);
     pipeline.show(one_field ? CopyKind::show_field : c.samples == 1 ? CopyKind::enlarge : CopyKind::show, source.view, c, where, right, down);
     pipeline.unbind();
@@ -889,7 +889,7 @@ void Direct3D11::load_palette(const PaletteLoad& p) {
 }
 
 void Direct3D11::woven_film() { work_->woven = 4; } // each picture of a film is there for two fields, and one or two are on their way
-void Direct3D11::not_shown() { work_->not_shown(); }
+void Direct3D11::not_shown() { work_->field_ends(); }
 
 std::vector<std::uint8_t> Direct3D11::download(const Area& from) {
     work_->steady([&] { (void)work_->mirror.read(blocks_of(from)); });

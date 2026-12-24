@@ -37,6 +37,7 @@ struct Finished {
     ComPtr<ID3D11ShaderResourceView> view;
     std::uint32_t lowest_alpha = 255, highest_alpha = 0;
     std::size_t bytes = 0;
+    std::uint64_t last_use = 0;
 };
 struct AlphaExpansion {
     std::uint32_t bits = 8; // 8: as it is, 1, or 0: none
@@ -58,6 +59,8 @@ public:
     // `smaller`: its smaller pictures, each half as large as the one before.
     [[nodiscard]] const Finished* finished(Loaded& t, std::span<Loaded* const> smaller, const std::array<std::uint32_t, 256>* colours, std::uint64_t palette,
                                            const AlphaExpansion& alpha);
+    // If there is still too much, and nothing new comes that would take its place, a few go that no field has used for a second.
+    void field_ends();
     [[nodiscard]] Direct3D11::Kept::Group kept() const { // those on the card
         return {static_cast<std::size_t>(made_ - dropped_), bytes_ + finished_bytes_, made_, dropped_};
     }
@@ -65,11 +68,17 @@ public:
 private:
     void make(Loaded& t, Format format, std::uint32_t width, std::uint32_t height);
     void send(Loaded& t, Format format, std::uint32_t width);
-    void drop_oldest();
+    [[nodiscard]] bool drop_oldest(); // false if the draw needs all of them
+    void drop_spare();
     // A film brings a new picture with every second field, so an age alone does not limit what is kept. Finished ones have as much room again.
-    // Those that nobody has used for the longest time make room, and only a few at once: a driver can take a millisecond for each.
+    // Those that nobody has used for the longest time make room, and only a few at once: a driver can take a millisecond for each. Some small ones do not make
+    // enough room for a large one, so for a moment it can be more, but never more than a quarter.
     static constexpr std::size_t most_bytes = 128u << 20, most_textures = 8192;
     static constexpr int most_dropped = 32;
+    // Whether one more has to go when `dropped` have gone for this new one, and with it there would be so many
+    static constexpr bool too_many(int dropped, std::size_t bytes, std::size_t textures) {
+        return dropped < most_dropped ? bytes > most_bytes || textures > most_textures : bytes > most_bytes + most_bytes / 4;
+    }
     static constexpr std::size_t most_spare = 4;
 
     Pipeline& pipeline_;
@@ -82,7 +91,8 @@ private:
     std::deque<Loaded> spare_; // the last ones that have been dropped, for new ones of the same shape
     std::vector<std::uint8_t> texels_; // of the one that is being unpacked
     std::size_t bytes_ = 0;
-    std::uint64_t uses_ = 0, made_ = 0, dropped_ = 0;
+    std::uint64_t uses_ = 0, made_ = 0, dropped_ = 0, fields_ = 0;
+    std::array<std::uint64_t, 60> uses_at_{}; // uses_ at the end of each of the last fields
     ByUse<std::array<std::uint64_t, 3>, Finished> finished_; // by the sums of texels and palette, and the alpha
     std::vector<std::uint32_t> colours_; // of the one that is being finished
     std::size_t finished_bytes_ = 0;

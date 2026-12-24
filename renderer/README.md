@@ -279,16 +279,18 @@ every size, so a new window size only needs new buffers for the swap chain. The 
 - **Textures** from an upload are kept by their content, because games send many of them one after another to the same
   place; all others by their place, until something writes there. The palette, and the alpha of 16-bit and 24-bit
   colours, are applied once and the result is kept by the content of both; the card filters such a finished texture by
-  itself. A texture that gets new palettes all the time, repeated regions that do not begin at 0, and indices in a
-  target are looked up and filtered in the shader. Only the rows down to the last one that a draw reads are unpacked, in
-  steps of 64.
+  itself. A texture that gets new palettes all the time (unless it has smaller pictures: the shader does not know them),
+  repeated regions that do not begin at 0, and indices in a target are looked up and filtered in the shader. Only the
+  rows down to the last one that a draw reads are unpacked, in steps of 64.
 - **Smaller pictures** (mipmaps) belong to such a finished texture if the state has them and all of them lie in the memory; for 32-bit colours,
   repeated regions and textures in a target there are none. They are the game's own, never made here. For each pixel the shader takes the level of the GS's formula,
   (log2(1/|Q|) << L) + K, at every factor: the smaller pictures of this game are not only reductions. Far away the colours are paler, the sky of
   `heaven_c` has clouds near the horizon that its largest picture does not have, and a screen shows its picture instead of its dots.
 - **What is kept** has limits: textures 128 MB or 8192 of them, finished ones as much again, uploads in main memory 16
   MB, 1024 palettes. A new texture beyond that takes the place of the one that nobody has used for the longest time, and of the same shape also its
-  texture on the card: a film brings a megabyte with every second field, and a driver that gives 64 MB back at once stands still for 40 ms.
+  texture on the card: a film brings a megabyte with every second field, and a driver that gives 64 MB back at once stands still for 40 ms. So at most 32
+  go for one new texture. Where that is not enough, many small ones before a large one, there can be up to a quarter more for a moment. If no new one comes
+  after that, up to four go with each field, of those that no field has used for a second.
   Uploads that newer ones have replaced go a few at a time for the same reason (all at once: 8 to 18 ms on a fast PC, every other minute), those first
   that the game has not sent for the longest time: about 90 pictures (1 MB) are sent anew in every field although others lay over them in between, and are
   still there. Up to 64 MB can come together if single blocks still wait for a part of them. From 24 targets on,

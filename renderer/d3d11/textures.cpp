@@ -82,8 +82,7 @@ void Textures::make(Loaded& t, Format format, std::uint32_t width, std::uint32_t
     const auto bytes = std::size_t{width} * height * (is_indexed(format) ? 1 : 4);
     const auto fitting = [&] { return std::ranges::find_if(spare_, [&](const Loaded& s) { return s.width == width && s.height == height && s.bytes == bytes; }); };
     auto spare = fitting();
-    for (int i = 0; i < most_dropped && spare == spare_.end() && (bytes_ + bytes > most_bytes || sent_.size() + placed_.size() > most_textures); ++i)
-        drop_oldest(), spare = fitting();
+    for (int i = 0; too_many(i, bytes_ + (spare == spare_.end() ? bytes : 0), sent_.size() + placed_.size()) && drop_oldest(); ++i) spare = fitting();
     if (spare != spare_.end()) {
         t.texture = std::move(spare->texture), t.view = std::move(spare->view);
         spare_.erase(spare);
@@ -118,16 +117,31 @@ void Textures::send(Loaded& t, Format format, std::uint32_t width) {
     counts_.uploaded_bytes += texels_.size();
 }
 
-void Textures::drop_oldest() {
+bool Textures::drop_oldest() {
     constexpr std::uint64_t just_now = 8; // uses: a draw has some textures at the same time
     const auto age = [&](auto& loaded) { return loaded.size() ? uses_ - loaded.oldest().last_use : 0; };
     const auto drop = [&](auto& loaded) {
         if (auto& old = loaded.oldest(); old.view) spare_.push_back(std::move(old));
         loaded.drop_oldest();
     };
-    if (std::max(age(sent_), age(placed_)) < just_now) return;
+    if (std::max(age(sent_), age(placed_)) < just_now) return false;
     age(sent_) > age(placed_) ? drop(sent_) : drop(placed_);
-    if (spare_.size() > most_spare) bytes_ -= spare_.front().bytes, ++dropped_, spare_.pop_front();
+    if (spare_.size() > most_spare) drop_spare();
+    return true;
+}
+
+void Textures::drop_spare() { bytes_ -= spare_.front().bytes, ++dropped_, spare_.pop_front(); }
+
+void Textures::field_ends() {
+    constexpr int few = 4;
+    const auto a_second_ago = std::exchange(uses_at_[fields_++ % uses_at_.size()], uses_);
+    const auto old = [&](auto& loaded) { return loaded.size() && loaded.oldest().last_use < a_second_ago; };
+    for (int i = 0; i < few && too_many(0, bytes_, sent_.size() + placed_.size()); ++i) {
+        if (spare_.empty() && !((old(sent_) || old(placed_)) && drop_oldest())) break;
+        if (!spare_.empty()) drop_spare(); // nothing new has taken it
+    }
+    for (int i = 0; i < few && too_many(0, finished_bytes_, finished_.size()) && old(finished_); ++i)
+        finished_bytes_ -= finished_.oldest().bytes, ++dropped_, finished_.drop_oldest();
 }
 
 const Finished* Textures::finished(Loaded& t, std::span<Loaded* const> smaller, const std::array<std::uint32_t, 256>* colours, std::uint64_t palette,
@@ -140,12 +154,14 @@ const Finished* Textures::finished(Loaded& t, std::span<Loaded* const> smaller, 
     auto content = t.content;
     for (const auto* s : smaller) content = (content ^ s->content) * 0x9E3779B97F4A7C15u + 1;
     const std::array key{content, colours ? palette : 0, how};
-    if (const auto* const known = finished_.find(key)) return known;
+    if (auto* const known = finished_.find(key)) return known->last_use = uses_, known;
 
     if (t.counting_since + while_counting < uses_) t.counting_since = uses_, t.new_palettes = 0;
-    if (t.new_palettes >= most_palettes) return nullptr;
+    if (smaller.empty() && t.new_palettes >= most_palettes) return nullptr; // the shader can apply a palette, but knows no smaller pictures
     ++t.new_palettes;
-    for (int i = 0; i < most_dropped && (finished_bytes_ > most_bytes || finished_.size() > most_textures); ++i)
+    auto count = std::size_t{t.width} * t.height;
+    for (const auto* s : smaller) count += std::size_t{s->width} * s->height;
+    for (int i = 0; finished_.size() && too_many(i, finished_bytes_ + count * 4, finished_.size() + 1); ++i)
         finished_bytes_ -= finished_.oldest().bytes, ++dropped_, finished_.drop_oldest();
 
     const auto expanded = [&](std::uint32_t c) {
@@ -154,8 +170,6 @@ const Finished* Textures::finished(Loaded& t, std::span<Loaded* const> smaller, 
         const std::uint32_t a = set ? alpha.alpha1 : alpha.black_is_clear && !(c & 0xFFFFFF) ? 0 : alpha.alpha0;
         return (c & 0xFFFFFF) | a << 24;
     };
-    auto count = std::size_t{t.width} * t.height;
-    for (const auto* s : smaller) count += std::size_t{s->width} * s->height;
     colours_.resize(count);
     Finished f;
     if (colours) {
@@ -182,7 +196,7 @@ const Finished* Textures::finished(Loaded& t, std::span<Loaded* const> smaller, 
         for (const auto* s : smaller) add(*s);
     }
     f.view = pipeline_.readable(pipeline_.finished_texture(colours_.data(), t.width, t.height, static_cast<UINT>(smaller.size())).Get());
-    f.bytes = count * 4;
+    f.bytes = count * 4, f.last_use = uses_;
     finished_bytes_ += f.bytes, ++made_;
     ++counts_.uploads;
     counts_.uploaded_bytes += f.bytes;

@@ -509,6 +509,69 @@ void film(ID3D11Device* device) {
     }
 }
 
+// Many small textures, and then large ones: the few small ones that go for a large one do not make enough room for it. There is never more than a quarter
+// above the limit, and soon nothing above it any more, also if the new ones only take over what old ones had on the card, or if there are no new ones and the
+// game goes on with what it has. Finished ones have a limit of their own.
+void mixed_sizes(ID3D11Device* device) {
+    constexpr std::size_t limit = 128u << 20;
+    Screen screen(device, 64, 32);
+    for (const auto format : {Format::C32, Format::P8}) {
+        Pair p(device, 45);
+        p.upload({8000, 1, Format::C32, 0, 0, 16, 16}), p.palette({8000, Format::C32});
+        std::vector<std::uint8_t> data(1024 * 8 * 4);
+        std::uint32_t number = 0;
+        std::size_t indices = 0; // bytes of what is kept beside the finished ones
+        const auto kept = [&](int log2_size) {
+            const auto width64 = static_cast<std::uint8_t>(std::max(1, (1 << log2_size) / 64));
+            const auto size = static_cast<std::uint16_t>(1 << log2_size);
+            std::memcpy(data.data(), &++number, sizeof number); // no picture is like another one
+            p.upload({9000, width64, format, 0, 0, size, 8}, {data.begin(), data.begin() + size * 8 * bits_in_transfer(format) / 8});
+            p.texture(format, 9000);
+            auto& t = p.state.texture;
+            t.width64 = width64, t.log2_width = t.log2_height = static_cast<std::uint8_t>(log2_size), t.palette = {Format::C32};
+            p.sprite(int(number % 32) * 8, int(number / 32 % 16) * 8, 8, 8, 0, 0);
+            if (format == Format::P8) indices += std::size_t{size} * size;
+            return p.card->kept().textures.bytes - indices;
+        };
+        for (int i = 0; i < 512; ++i) (void)kept(3);
+        std::size_t most = 0, last = 0, above = 0;
+        for (int i = 0; i < 39; ++i) most = std::max(most, above = kept(10));
+        const auto made = p.card->kept().textures.made;
+        for (int field = 0; field < 300; ++field) {
+            p.sprite(0, 0, 8, 8, 0, 0);
+            if (field % 2) p.card->show({{0, width / 64, Format::C32, 0, 0, 64, 32}, false}, screen.view.Get(), {0, 0, 64, 32});
+            else p.card->not_shown();
+        }
+        const auto same = p.card->kept().textures.bytes - indices;
+        CHECK(p.card->kept().textures.made == made); // the last one is still there
+        for (int i = 0; i < 512; ++i) (void)kept(3); // and once more, now without an end of a field
+        for (int i = 0; i < 60; ++i) most = std::max(most, last = kept(10));
+        std::printf("  %s: at most %zu MB, at the end %zu MB\n", format == Format::P8 ? "finished" : "as sent", most >> 20, last >> 20);
+        CHECK(most > limit && most <= limit + limit / 4 && last <= limit);
+        p.check_equal("mixed sizes");
+    }
+
+    // A stage that needs nearly all of the limit keeps what it uses, and nothing else on top of it
+    Pair p(device, 46);
+    std::vector<std::uint8_t> data(1024 * 8 * 4);
+    const auto use = [&](std::uint32_t number, int log2_size) {
+        const auto width64 = static_cast<std::uint8_t>(std::max(1, (1 << log2_size) / 64));
+        const auto size = static_cast<std::uint16_t>(1 << log2_size);
+        std::memcpy(data.data(), &number, sizeof number);
+        p.upload({9000, width64, Format::C32, 0, 0, size, 8}, {data.begin(), data.begin() + size * 8 * 4});
+        p.texture(Format::C32, 9000);
+        p.state.texture.width64 = width64, p.state.texture.log2_width = p.state.texture.log2_height = static_cast<std::uint8_t>(log2_size);
+        p.sprite(0, 0, 8, 8, 0, 0);
+    };
+    for (std::uint32_t i = 0; i < 512; ++i) use(i, 3);
+    for (std::uint32_t i = 0; i < 39; ++i) use(1000 + i, 10);
+    const auto before = p.card->kept().textures;
+    for (std::uint32_t field = 0; field < 600; ++field) use(1009 + field % 30, 10), p.card->not_shown();
+    const auto after = p.card->kept().textures;
+    std::printf("  120 MB in use: %zu MB, after ten seconds %zu MB, %d made again\n", before.bytes >> 20, after.bytes >> 20, int(after.made - before.made));
+    CHECK(before.bytes > limit && after.bytes <= limit && after.made == before.made);
+}
+
 // A filtered sprite with a pixel for each texel shows nothing of what lies beside it in the texture, also between the pixels of
 // the game. Its own part has one colour here and everything else is random, sent, looked up in the shader, or drawn before.
 void sprite_edges(ID3D11Device* device) {
@@ -937,6 +1000,15 @@ void smaller_pictures(ID3D11Device* device) {
         CHECK(shown(128 / scale / 8, 1) == colours[2]);
         t.levels = 0;
         CHECK(shown(128 / scale / 8, 0.125f) == colours[1]);
+        // One new palette after another, as while something fades: with each of them the smaller picture is there
+        t.levels = 3, t.level_offset = 0;
+        for (std::uint32_t i = 1; i <= 40; ++i) {
+            const auto now = 0x80000000 | i * 0x050301;
+            std::memcpy(bytes.data() + 3 * sizeof now, &now, sizeof now); // of the number 3
+            p.card->upload({{palette_block, 1, Format::C32, 0, 0, 16, 16}, 0, 256, bytes});
+            p.card->load_palette({palette_block, Format::C32});
+            CHECK(shown(128 / scale / 4, 0.25f) == now);
+        }
     }
 }
 
@@ -1868,7 +1940,7 @@ int main(int count, char** arguments) try {
         {"blending", blending}, {"tests", tests}, {"texture formats and palettes", textures}, {"wrapping", wrapping}, {"combining and fog", combining},
         {"kinds of primitives", kinds}, {"scenes", scenes}, {"palettes that change", changing_palettes}, {"clearing", clearing},
         {"overlapping", self_reading}, {"lettering", lettering}, {"thin triangles", slivers},
-        {"copies and targets as textures", reuse}, {"lifetimes", long_life}, {"limits", limits}, {"a film", film}, {"other widths", other_widths}, {"edges of sprites", sprite_edges}, {"turned sprites", turned_sprites}, {"smaller pictures", smaller_pictures}, {"refused", refused}, {"showing", showing}, {"places and fields", places_and_fields}, {"reading back", reading_back}, {"palettes", palettes},
+        {"copies and targets as textures", reuse}, {"lifetimes", long_life}, {"limits", limits}, {"a film", film}, {"textures of mixed sizes", mixed_sizes}, {"other widths", other_widths}, {"edges of sprites", sprite_edges}, {"turned sprites", turned_sprites}, {"smaller pictures", smaller_pictures}, {"refused", refused}, {"showing", showing}, {"places and fields", places_and_fields}, {"reading back", reading_back}, {"palettes", palettes},
         {"showing exactly", showing_exactly}, {"rows that nobody reads", unread_rows}, {"copies with a shift", shifted_copies}, {"shown edges", shown_edges},
         {"small uploads into a picture", small_uploads}, {"two widths", two_widths}, {"beside a picture", beside_a_picture}, {"colours as alpha", colours_as_alpha},
         {"alpha of a palette", alpha_of_a_palette}, {"behind a texture", behind_a_texture}, {"sent over a picture", sent_over_a_picture},

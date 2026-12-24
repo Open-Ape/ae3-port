@@ -199,7 +199,7 @@ private:
         return target ? inside(*target, format, block, width64, read) : Source{};
     }
     [[nodiscard]] Source inside(Target& target, Format format, std::uint32_t block, std::uint32_t width64, const PixelRect& read, Spare spare = {false, false});
-    [[nodiscard]] Source find_texture(const Texture& t, std::span<const Vertex> vertices, bool sprites, DrawConstants& constants);
+    [[nodiscard]] Source find_texture(const Texture& t, std::span<const Vertex> vertices, std::span<const std::uint32_t> indices, bool sprites, DrawConstants& constants);
 
     Shapes shapes_;
     const bool mixes_up_triangles_;
@@ -247,11 +247,15 @@ struct Reach {
     const int width = 1 << t.log2_width, height = 1 << t.log2_height;
     float u0 = 1e30f, v0 = 1e30f, u1 = -1e30f, v1 = -1e30f;
     int x0 = 0xFFFF, y0 = 0xFFFF, x1 = 0, y1 = 0;
+    float lowest_q = 1;
     for (const auto& v : vertices) {
+        lowest_q = std::min(lowest_q, v.q);
         const float x = place_in(t, v, true), y = place_in(t, v, false);
         u0 = std::min(u0, x), u1 = std::max(u1, x), v0 = std::min(v0, y), v1 = std::max(v1, y);
         x0 = std::min<int>(x0, v.x), x1 = std::max<int>(x1, v.x), y0 = std::min<int>(y0, v.y), y1 = std::max<int>(y1, v.y);
     }
+    if (!sprites && !t.texel_coordinates && !(lowest_q > 1.0e-8f)) // between such a corner and another one any place can be shown
+        u0 = v0 = -1e30f, u1 = v1 = 1e30f;
     const auto once = [](const WrapAxis& axis, float low, float high, int size) {
         if (axis.mode == Wrap::clamp || axis.mode == Wrap::region_clamp) return true;
         return low >= 0 && high <= static_cast<float>(axis.mode == Wrap::repeat ? size : plain_texels(axis));
@@ -270,16 +274,39 @@ struct Reach {
 // Whether no pixel of the game shows a column or a line of the texture alone, nor anything behind it. The filter may mix it into the texel before, and the
 // closer the outermost pixels come to its middle, the more of it they would have. With the filter it counts what this renderer shows, which takes the middle of
 // a pixel. Without one it counts what the console shows, which takes its corner: so a copy that is shifted by half a pixel never needs the column.
-[[nodiscard]] bool only_mixed_in(const Texture& t, std::span<const Vertex> vertices, bool sprites, bool across, int texel) {
-    const float end = static_cast<float>(texel) + (t.linear ? 0.5f : 0.0f);
-    if (!sprites) return std::ranges::all_of(vertices, [&](const Vertex& v) { return place_in(t, v, across) <= end; });
-    for (std::size_t i = 0; i + 3 < vertices.size(); i += 4) {
-        const auto &a = vertices[i], &b = vertices[i + (across ? 1 : 2)];
-        const int first = across ? a.x : a.y, behind = across ? b.x : b.y;
-        if (first >= behind) continue;
-        const float at = place_in(t, a, across), step = (place_in(t, b, across) - at) / static_cast<float>(behind - first);
-        for (const int pixel : {(first + 15) / 16 * 16, (behind + 15) / 16 * 16 - 16}) // the outermost ones, of which only one can be the furthest
-            if (at + static_cast<float>(pixel + (t.linear ? 8 : 0) - first) * step >= end) return false;
+[[nodiscard]] bool only_mixed_in(const Texture& t, std::span<const Vertex> vertices, std::span<const std::uint32_t> indices, bool across, int texel) {
+    // The last sixteenth before its middle counts as well: there is almost nothing else, and the shader rounds.
+    const double end = static_cast<double>(texel) + (t.linear ? 0.5 : 0.0) - 1.0 / 16, size = 1 << (across ? t.log2_width : t.log2_height);
+    // How far a corner is behind it, times Q: like Q itself, this grows evenly between the corners.
+    const auto behind = [&](const Vertex& v) {
+        return t.texel_coordinates ? (across ? v.u : v.v) / 16.0 - end : double{across ? v.s : v.t} * size - end * double{v.q};
+    };
+    if (!t.texel_coordinates && std::ranges::any_of(vertices, [](const Vertex& v) { return !(v.q > 1.0e-8f); })) return false;
+    if (std::ranges::all_of(vertices, [&](const Vertex& v) { return behind(v) < 0; })) return true;
+    for (std::size_t i = 0; i + 3 <= indices.size(); i += 3) {
+        const Vertex* const corner[3]{&vertices[indices[i]], &vertices[indices[i + 1]], &vertices[indices[i + 2]]};
+        const double at[3]{behind(*corner[0]), behind(*corner[1]), behind(*corner[2])};
+        if (at[0] < 0 && at[1] < 0 && at[2] < 0) continue;
+        const double x1 = corner[1]->x - corner[0]->x, y1 = corner[1]->y - corner[0]->y, x2 = corner[2]->x - corner[0]->x, y2 = corner[2]->y - corner[0]->y;
+        const double area = x1 * y2 - x2 * y1;
+        if (area == 0) continue;
+        const double along = ((at[1] - at[0]) * y2 - (at[2] - at[0]) * y1) / area, down = ((at[2] - at[0]) * x1 - (at[1] - at[0]) * x2) / area;
+        // Of every row the first and the last pixel whose middle is inside: what lies between them is not further behind. An edge at the left or at the top belongs to it.
+        const auto [top, bottom] = std::minmax({corner[0]->y, corner[1]->y, corner[2]->y});
+        const auto middle_from = [](double place) { return std::ceil((place - 8) / 16) * 16 + 8; };
+        for (double y = middle_from(top); y < bottom; y += 16) {
+            double left = 1e9, right = -1e9;
+            for (int k = 0; k < 3; ++k) {
+                const auto &a = *corner[k], &b = *corner[(k + 1) % 3];
+                if (y < std::min(a.y, b.y) || y >= std::max(a.y, b.y)) continue;
+                const double x = a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y);
+                left = std::min(left, x), right = std::max(right, x);
+            }
+            const double first = middle_from(left), last = middle_from(right) - 16, shift = t.linear ? 0 : 8;
+            if (first > last) continue;
+            for (const double x : {first, last})
+                if (at[0] + (x - shift - corner[0]->x) * along + (y - shift - corner[0]->y) * down >= 0) return false;
+        }
     }
     return true;
 }
@@ -332,8 +359,8 @@ Direct3D11::Work::Source Direct3D11::Work::inside(Target& t, Format format, std:
     return s;
 }
 
-Direct3D11::Work::Source Direct3D11::Work::find_texture(const Texture& t, std::span<const Vertex> vertices, bool sprites,
-                                                        DrawConstants& c) {
+Direct3D11::Work::Source Direct3D11::Work::find_texture(const Texture& t, std::span<const Vertex> vertices, std::span<const std::uint32_t> indices,
+                                                        bool sprites, DrawConstants& c) {
     const bool indexed = is_indexed(t.format);
     c.texture_size[0] = static_cast<float>(1u << t.log2_width), c.texture_size[1] = static_cast<float>(1u << t.log2_height);
     c.filter_linear = t.linear;
@@ -357,7 +384,7 @@ Direct3D11::Work::Source Direct3D11::Work::find_texture(const Texture& t, std::s
     auto* target = target_at(t.format, t.block, t.width64, read);
     Spare spare{false, false}, ends{false, false}; // with a coordinate that never begins again at the other side
     if (target && !exact_edges) {
-        spare = {several_u && only_mixed_in(t, vertices, sprites, true, read.x1 - 1), several_v && only_mixed_in(t, vertices, sprites, false, read.y1 - 1)};
+        spare = {several_u && only_mixed_in(t, vertices, indices, true, read.x1 - 1), several_v && only_mixed_in(t, vertices, indices, false, read.y1 - 1)};
         ends = {spare.column && clamps(wrap_u), spare.line && clamps(wrap_v)};
         // If the card has nothing but these, the texture is none of the card's pictures. In one of them it would be made of large squares above factor 1.
         if ((ends.column || ends.line) && !target_at(t.format, t.block, t.width64, {read.x0, read.y0, read.x1 - ends.column, read.y1 - ends.line})) target = nullptr;
@@ -395,9 +422,9 @@ Direct3D11::Work::Source Direct3D11::Work::find_texture(const Texture& t, std::s
             return (axis.mode == Wrap::region_clamp || (axis.mode == Wrap::clamp && !t.levels)) && texel > begin && texel % static_cast<int>(size) == 0;
         };
         const bool line = alone(wrap_v, read.y0, end_v - 1, block.height / 4) && only_on_the_card(read.x0, end_v - 1, end_u, end_v) &&
-                          only_mixed_in(t, vertices, sprites, false, end_v - 1);
+                          only_mixed_in(t, vertices, indices, false, end_v - 1);
         const bool column = alone(wrap_u, read.x0, end_u - 1, block.width) && only_on_the_card(end_u - 1, read.y0, end_u, end_v - line) &&
-                            only_mixed_in(t, vertices, sprites, true, end_u - 1);
+                            only_mixed_in(t, vertices, indices, true, end_u - 1);
         if ((line || column) && !only_on_the_card(read.x0, read.y0, end_u - column, end_v - line)) {
             if (line) --end_v, keep_inside(wrap_v, first(wrap_v), end_v);
             if (column) --end_u, keep_inside(wrap_u, first(wrap_u), end_u);
@@ -523,7 +550,7 @@ void Direct3D11::Work::draw(const Draw& d) {
     const auto& t = s.texture;
     const bool textured = t.on && (triangles || d.kind == Kind::sprites); // the console model draws lines without
     if (textured) {
-        texture = find_texture(t, vertices, d.kind == Kind::sprites, c);
+        texture = find_texture(t, vertices, indices, d.kind == Kind::sprites, c);
         const auto from = texture.highest_alpha;
         if (t.use_alpha)
             lowest_alpha = std::min(255u, t.combine == Combine::modulate    ? texture.lowest_alpha * lowest_alpha >> 7
@@ -714,9 +741,13 @@ void Direct3D11::Work::draw(const Draw& d) {
 void Direct3D11::Work::copy(const Copy& c) {
     const auto from_blocks = blocks_of(c.from), to_blocks = blocks_of(c.to);
     const PixelRect all{c.from.x, c.from.y, c.from.x + c.from.width, c.from.y + c.from.height};
-    const auto source = find_target(c.from.format, c.from.block, c.from.width64, all);
-    if (source.target && c.from.format == c.to.format && !is_indexed(c.to.format) && c.from.format != Format::C24 &&
-        c.to.block % blocks_in_page == 0) {
+    auto source = find_target(c.from.format, c.from.block, c.from.width64, all);
+    const bool colours = c.from.format == c.to.format && !is_indexed(c.to.format) && c.from.format != Format::C24;
+    // What is read may just have been sent into a picture of the card, so that the memory has it. But if it goes into the middle of blocks that only the card
+    // has, the memory would have to wait for these. The picture gets what has been sent, and the card copies.
+    if (!source.target && colours && std::ranges::any_of(to_blocks, [&](BlockUse b) { return (mirror.missing(b.number) & b.torn) != 0; }))
+        if (auto* const around = targets.around(c.from.format, c.from.block, c.from.width64, all)) source = inside(*around, c.from.format, c.from.block, c.from.width64, all);
+    if (source.target && colours && c.to.block % blocks_in_page == 0) {
         auto& to = targets.get(c.to.block / blocks_in_page, c.to.width64, c.to.format, false, c.to.y + c.to.height);
         const PixelRect place{c.to.x, c.to.y, c.to.x + c.to.width, c.to.y + c.to.height};
         // Where the two cover each other the direction matters: see below. They can do so in one target or in two.

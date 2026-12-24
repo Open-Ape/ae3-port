@@ -287,6 +287,13 @@ bool Targets::others_have(const Target& t, const PixelRect& rect) const {
     return false;
 }
 
+Target* Targets::around(Format format, std::uint32_t block, std::uint32_t width64, const PixelRect& rect) const {
+    if (block % blocks_in_page || (format != Format::C32 && format != Format::C16 && format != Format::C16S)) return nullptr;
+    const auto corner = locate(format, block, width64, static_cast<std::uint32_t>(rect.x0), static_cast<std::uint32_t>(rect.y0)).byte / 256;
+    auto* const t = owner_[corner / blocks_in_page];
+    return t && t->place_of(format, block / blocks_in_page, width64, rect) ? t : nullptr;
+}
+
 Target* Targets::source_of(Format format, std::uint32_t first, std::uint32_t width64, const PixelRect& rect) const {
     // A line and a column more may lie beside it: a copy can do without them.
     const auto holds = [&](const Target& t) {

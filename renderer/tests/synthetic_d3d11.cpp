@@ -1539,6 +1539,123 @@ void repeated_regions(ID3D11Device* device) {
             }
 }
 
+// Something small is sent into a picture of the card, and a copy takes it from there into the middle of blocks of another one, which only the card has.
+// The memory has all that is read, but it would have to wait for the other picture: so the card copies.
+void sent_and_copied(ID3D11Device* device) {
+    for (const unsigned scale : {1u, 3u}) {
+        Pair p(device, 38, scale);
+        constexpr std::uint16_t one = 64, other = 96;
+        for (int i = 0; i < 90; ++i) {
+            const auto format = std::array{Format::C32, Format::C16, Format::C16S}[i % 3];
+            const auto size = block_size(format);
+            const auto u16 = [](unsigned value) { return static_cast<std::uint16_t>(value); };
+            for (const auto page : {one, other}) p.state.frame = {page, width / 64, format, 0}, p.texture(Format::C32), p.sprite(0, 0, width, height, 0, 0);
+            // whole quarters of blocks, or no more than one, so that sending them does not wait either
+            const auto w = u16(size.width * (1 + p.number(3))), h = u16(size.height / 4 * (1 + p.number(6)));
+            const auto x = u16(size.width * p.number((width - w) / size.width)), y = u16(size.height / 4 * p.number((height - h) / (size.height / 4)));
+            (void)p.card->take_counts();
+            p.upload({one * 32, width / 64, format, x, y, w, h});
+            const auto left = p.number(w - 1), top = p.number(h - 1); // a part of it, to any place
+            const auto wide = u16(1 + p.number(w - left)), high = u16(1 + p.number(h - top));
+            const Area to{other * 32, width / 64, format, u16(p.number(width - wide)), u16(p.number(height - high)), wide, high};
+            p.copy({{one * 32, width / 64, format, u16(x + left), u16(y + top), wide, high}, to, p.number(2) != 0, p.number(2) != 0});
+            CHECK(p.card->take_counts().read_backs == 0);
+            p.software.start_download(to), p.card->start_download(to);
+            CHECK(p.card->finish_download() == p.software.finish_download());
+            if (scale == 1 && i % 9 == 8) p.check_equal("sent and copied " + std::to_string(i));
+        }
+    }
+}
+
+// A small dark texture has been sent into a bright picture of the card, and draws of all kinds show its edges. What lies behind it may be left out where the filter would only mix it in,
+// and never where a pixel shows it almost alone. So a pixel is the same as with the same bytes at another place of the memory, or darker, but not dark where that one is bright.
+void left_out(ID3D11Device* device) {
+    constexpr std::uint16_t page = 64, elsewhere = 200, other_frame = 16;
+    constexpr int bright = 0x80, dark = 0x18; // two numbers that a palette does not exchange with others
+    Pair p(device, 37, 1, false);
+    const Area colours{8000, 1, Format::C32, 0, 0, 16, 16};
+    std::vector<std::uint8_t> greys(16 * 16 * 4);
+    for (std::size_t i = 0; i < greys.size(); ++i) greys[i] = static_cast<std::uint8_t>(i / 4 % 16 + (i / 64) * 16);
+    p.upload(colours, greys);
+    p.palette({8000, Format::C32});
+    unsigned pixels = 0, darker = 0;
+    for (int i = 0; i < 6000; ++i) {
+        const auto format = std::array{Format::C32, Format::C24, Format::C16, Format::P8}[p.number(4)];
+        const auto size = block_size(format);
+        const auto fill = [&](const Area& a, int value) {
+            std::vector<std::uint8_t> data(std::size_t{a.width} * a.height * bits_in_transfer(format) / 8, static_cast<std::uint8_t>(value));
+            if (format == Format::C16) // the same grey in five bits
+                for (std::size_t k = 0; k < data.size(); k += 2) data[k] = static_cast<std::uint8_t>(value >> 3 | value >> 3 << 5), data[k + 1] = static_cast<std::uint8_t>(value >> 6 | value >> 3 << 2);
+            p.upload(a, data);
+        };
+        const auto grey = [&](std::uint16_t frame, int value, int w, int h) {
+            p.state.frame = {frame, width / 64, frame == page && format == Format::C16 ? format : Format::C32, 0}, p.state.texture = {};
+            auto a = Pair::vertex(0, 0), b = Pair::vertex(w, h);
+            b.r = b.g = b.b = b.a = static_cast<std::uint8_t>(value);
+            p.draw(Kind::sprites, {a, b});
+        };
+        const unsigned ends = p.number(3); // the columns, the lines, or both
+        const auto w = static_cast<std::uint16_t>(ends == 1 ? 128 : size.width * (1 + p.number(3))), h = static_cast<std::uint16_t>(ends == 0 ? 64 : size.height / 4 * (1 + p.number(8)));
+        grey(page, bright, width, height);
+        fill({elsewhere * 32, width / 64, format, 0, 0, 144, 72}, bright); // more than the size of the texture: a region may end behind it
+        for (const auto at : {page, elsewhere}) // the direction without an end is dark as far as anything can be read
+            fill({static_cast<std::uint16_t>(at * 32), width / 64, format, 0, 0, ends == 1 ? std::uint16_t{144} : w, ends == 0 ? std::uint16_t{72} : h}, dark);
+
+        p.texture(format);
+        auto t = p.state.texture;
+        t.palette = {Format::C32, 0, false}, t.log2_width = 7, t.log2_height = 6, t.linear = true, t.use_alpha = false, t.texel_coordinates = p.number(2) != 0;
+        const auto axis = [&](int end) {
+            const auto mode = std::array{Wrap::clamp, Wrap::region_clamp, Wrap::repeat}[p.number(3)];
+            return WrapAxis{mode, 0, static_cast<std::uint16_t>(mode == Wrap::region_clamp ? end - 1 + static_cast<int>(p.number(3)) : 0)};
+        };
+        t.u = axis(w), t.v = axis(h);
+        // Coordinates in sixteenths, about the end of what has been sent
+        const auto place = [&](int end) { return std::max(0, end * 16 + (p.number(3) ? static_cast<int>(p.number(48)) - 32 : -static_cast<int>(p.number(static_cast<unsigned>(end) * 16)))); };
+        const auto corner = [&](int x, int y, int u, int v) {
+            auto c = Pair::vertex(0, 0);
+            c.x = static_cast<std::uint16_t>(c.x + x), c.y = static_cast<std::uint16_t>(c.y + y);
+            c.u = static_cast<std::uint16_t>(u), c.v = static_cast<std::uint16_t>(v);
+            return c;
+        };
+        std::vector<Vertex> v;
+        const auto kind = p.number(4) ? Kind::triangles : Kind::sprites;
+        const unsigned form = std::min(3u, p.number(6)); // of triangles: a rectangle, one that shows the same place everywhere, or any
+        const int x0 = static_cast<int>(p.number(64)), y0 = static_cast<int>(p.number(64)), x1 = x0 + 16 + static_cast<int>(p.number(400)), y1 = y0 + 16 + static_cast<int>(p.number(400));
+        const int u0 = place(w), v0 = place(h), u1 = form == 1 ? u0 : place(w), v1 = form == 1 ? v0 : place(h);
+        if (kind == Kind::sprites) v = {corner(x0, y0, u0, v0), corner(x1, y1, u1, v1)};
+        else if (form < 3) v = {corner(x0, y0, u0, v0), corner(x1, y0, u1, v0), corner(x0, y1, u0, v1), corner(x0, y1, u0, v1), corner(x1, y0, u1, v0), corner(x1, y1, u1, v1)};
+        else for (int k = 0; k < 3; ++k) v.push_back(corner(static_cast<int>(p.number(600)), static_cast<int>(p.number(600)), place(w), place(h)));
+        const bool turned = form == 3 && p.number(2); // Q changes its sign, or is 0
+        for (auto& c : v) {
+            c.q = turned ? static_cast<float>(static_cast<int>(p.number(5)) - 2) / 2 : 0.25f + static_cast<float>(p.number(4)) / 4;
+            if (kind != Kind::sprites && form < 3) c.q = 1;
+            const float by = std::fabs(c.q) > 1.0e-8f ? c.q : 1;
+            c.s = static_cast<float>(c.u) / 16 / 128 * by, c.t = static_cast<float>(c.v) / 16 / 64 * by;
+        }
+        std::array<std::vector<std::uint8_t>, 2> got;
+        for (const bool there : {false, true}) {
+            const auto frame = there ? other_frame : std::uint16_t{frame_page};
+            grey(frame, 0x40, width, 64);
+            t.block = static_cast<std::uint16_t>((there ? elsewhere : page) * 32), p.state.texture = t;
+            p.draw(kind, v);
+            p.card->start_download({static_cast<std::uint16_t>(frame * 32), width / 64, Format::C32, 0, 0, 64, 48});
+            got[there] = p.card->finish_download();
+        }
+        for (std::size_t k = 0; k < got[0].size(); k += 4) {
+            const int here = got[0][k], there = got[1][k];
+            ++pixels;
+            if (std::abs(here - there) <= 1) continue;
+            ++darker;
+            if (here < there && there <= dark + (ends == 2 ? 255 * (bright - dark) / 256 : 15 * (bright - dark) / 16) + 1) continue; // a part of a column and of a line together are more
+            std::printf("  number %d, pixel %zu,%zu is %02x, elsewhere %02x: format %d, %dx%d sent, %s, form %u, by %s, wrap %d to %d and %d to %d\n", i, k / 4 % 64, k / 256, here, there, int(format), w, h,
+                        kind == Kind::sprites ? "sprite" : "triangles", form, t.texel_coordinates ? "UV" : "STQ", int(t.u.mode), t.u.max, int(t.v.mode), t.v.max);
+            for (const auto& c : v) std::printf("    at %g,%g: %g,%g, Q %g\n", c.x / 16.0 - 1024, c.y / 16.0 - 1024, c.u / 16.0, c.v / 16.0, double(c.q));
+            throw std::runtime_error("something is left out that a pixel shows");
+        }
+    }
+    std::printf("  of %u pixels %u are darker\n", pixels, darker);
+}
+
 } // namespace
 
 int main(int count, char** arguments) try {
@@ -1563,7 +1680,8 @@ int main(int count, char** arguments) try {
         {"small uploads into a picture", small_uploads}, {"two widths", two_widths}, {"beside a picture", beside_a_picture}, {"colours as alpha", colours_as_alpha},
         {"alpha of a palette", alpha_of_a_palette}, {"behind a texture", behind_a_texture}, {"sent over a picture", sent_over_a_picture},
         {"sent to the beginning", sent_to_the_beginning}, {"part of a palette", part_of_a_palette}, {"repeated regions", repeated_regions},
-        {"a piece of a texture", piece_of_a_texture}, {"turned regions", turned_regions},
+        {"a piece of a texture", piece_of_a_texture}, {"turned regions", turned_regions}, {"left out", left_out},
+        {"sent and copied", sent_and_copied},
         {"nothing of the source", nothing_of_the_source}, {"palettes that stay", palettes_that_stay},
         {"starting again with another device", starting_again}};
     if (count > 4) first_life = static_cast<unsigned>(std::stoul(arguments[3])), lives = static_cast<unsigned>(std::stoul(arguments[4]));

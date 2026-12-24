@@ -78,6 +78,8 @@ public:
     // where the rectangle begins, or else the one with most of them. None if the memory has everything that is read: a picture that has been sent whole does
     // not become one of the card's because an older one lies below it, whose top bytes, for example, nobody has replaced.
     [[nodiscard]] Target* source_of(Format format, std::uint32_t page, std::uint32_t width64, const PixelRect& rect) const;
+    // The target in which a rectangle begins, whether its newest bytes are there or in the memory. For colours that have their own order of the pixels.
+    [[nodiscard]] Target* around(Format format, std::uint32_t block, std::uint32_t width64, const PixelRect& rect) const;
     // Whether another target has the newest bytes of a page that a rectangle touches.
     [[nodiscard]] bool others_have(const Target& target, const PixelRect& rect) const;
     void refresh_copy(Target& target, const PixelRect& rect, bool colour);

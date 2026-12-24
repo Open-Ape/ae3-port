@@ -519,6 +519,12 @@ void f_00100220(void)
     __asm__("btl $11, %1; setc %0" : "=q"(c) : "m"(*r) : "cc"); CHECK(c == 1);
     __asm__("movslq %1, %0" : "=r"(b) : "m"(*r)); CHECK(b == 0x23456800);
     __asm__("movq %1, %0" : "=r"(b) : "m"(*r)); CHECK(b == 0x23456800);
+    // Also with the registers from r8 on. Loading 32 bits clears the upper half.
+    __asm__ volatile("movq $-1, %%r10; movl %1, %%r10d; movq %%r10, %0" : "=r"(b) : "m"(*r) : "r10");
+    CHECK(b == 0x23456800);
+    *r = 0;
+    __asm__ volatile("movq %1, %%r12; movq %%r12, %0" : "=m"(*(volatile u64 *)r) : "r"(b) : "r12");
+    CHECK(*r == 0x23456800);
     a = 0xF1;
     __asm__("xchgl %0, %1" : "+r"(a), "+m"(*r)); CHECK(a == 0x23456800 && *r == 0xF1);
     __asm__("movups %1, %0" : "=x"(v) : "m"(*r)); CHECK(v[0] == 0xF1 && v[1] == 0 && v[3] == 0);

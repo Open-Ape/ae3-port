@@ -31,6 +31,7 @@ struct Place {
     std::uint8_t original[16]{};                // of such a test, for restore()
     bool replaced = false;
     std::uint64_t uses = 0;  // that came through a replaced instruction
+    std::uint64_t Interrupted::*move = nullptr; // the register on the other side, if the instruction is a plain MOV of 4 or 8 bytes
 };
 // The place of an instruction; it is made when it is not known yet. Null: an instruction that is not possible here.
 Place *place_of(Address instruction);

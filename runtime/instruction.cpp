@@ -207,6 +207,15 @@ Place *place_of(Address address)
         throw std::runtime_error("There is no room for another instruction that uses the hardware.");
     const Instruction &i = place->instruction;
     const std::uint8_t form = code[i.start];
+    // Most of them are a plain MOV between the hardware and a register, of 4 or 8 bytes and without other prefixes. It leaves the flags alone, so
+    // carry_out() only has to move the value and needs no copy. Not for the stack pointer, which the copy would see differently.
+    const auto opcode = code[i.start - 1];
+    if ((opcode == 0x8B || opcode == 0x89) && (i.start == 1 || (i.start == 2 && (code[0] & 0xF0) == 0x40))) {
+        static constexpr std::uint64_t Interrupted::*registers[] = {
+            &Interrupted::rax, &Interrupted::rcx, &Interrupted::rdx, &Interrupted::rbx, nullptr, &Interrupted::rbp, &Interrupted::rsi, &Interrupted::rdi,
+            &Interrupted::r8, &Interrupted::r9, &Interrupted::r10, &Interrupted::r11, &Interrupted::r12, &Interrupted::r13, &Interrupted::r14, &Interrupted::r15};
+        place->move = registers[(form >> 3 & 7) + (i.start == 2 && (code[0] & 4) ? 8 : 0)];
+    }
     if ((form & 0xC7) == 0x04 && code[i.start + 1] == 0x25) // no register in the address
         std::memcpy(&place->fixed, code + i.start + 2, 4);
     // Sony's library waits for the DMA with TEST dword ptr [register], constant: seven bytes, enough for a call as well. Only the form
@@ -250,6 +259,18 @@ const std::vector<Place *> &places() { return in_order; }
 void carry_out(const Place &place, Interrupted &registers, Vector *vectors, const ReadOperand &read, const WriteOperand &write)
 {
     const Instruction &i = place.instruction;
+    if (place.move) {
+        auto &value = registers.*place.move;
+        if (i.loads) {
+            std::uint64_t loaded = 0; // 4 bytes clear the upper half of the register
+            read(&loaded, i.size);
+            value = loaded;
+        }
+        registers.rip += i.length();
+        if (i.stores)
+            write(&value, i.size);
+        return;
+    }
     if (i.loads)
         read(at(operand_page.start), i.size);
     ae3_carry_out(&registers, vectors, at(place.copy));

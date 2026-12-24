@@ -50,6 +50,10 @@ std::string functions_on_stack(const GameCall &call);
 // the call into the game. integers[0] and [1] are the addresses of struct Interrupted and of its 16 vector registers; the function
 // carries the instruction out and moves rip behind it (instruction.h).
 void on_hardware(Entry function);
+inline bool is_hardware(std::uint64_t address) // also through the views of the PS2's kernel, 0x90000000 and 0xB0000000
+{
+    return address >> 28 == 1 || address >> 28 == 9 || address >> 28 == 0xB;
+}
 struct HardwareAccess {
     Address address; // between 0x10000000 and 0x1FFFFFFF
     bool writes;

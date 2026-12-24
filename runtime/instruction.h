@@ -27,6 +27,8 @@ struct Place {
     Address copy;
     Instruction instruction;
     Address fixed = 0;       // the register, if the instruction has its address as a number
+    std::uint64_t Interrupted::*base = nullptr; // or the pointer to it, if the instruction is a test through one
+    std::uint8_t original[16]{};                // of such a test, for restore()
     bool replaced = false;
     std::uint64_t uses = 0;  // that came through a replaced instruction
 };
@@ -40,9 +42,11 @@ using ReadOperand = std::function<void(void *to, std::uint32_t size)>;
 using WriteOperand = std::function<void(const void *from, std::uint32_t size)>;
 void carry_out(const Place &place, Interrupted &registers, Vector *vectors, const ReadOperand &read, const WriteOperand &write);
 
-// An exception for each access is slow. An instruction that has the address of the register as a number has at least 7 bytes, so there is room for a
-// call: from then on it enters the function given to on_replaced(), with struct Interrupted as after an exception; replaced_place() is where it was.
+// An exception for each access is slow. An instruction that has the address of the register as a number has at least 7 bytes, and so has a test through
+// a pointer. There is room for a call: from then on it enters the function given to on_replaced(), with struct Interrupted as after an exception;
+// replaced_place() is where it was. restore() puts a test back when its pointer leads to ordinary memory.
 void replace(Place &place);
+void restore(Place &place);
 void on_replaced(Entry function);
 Place &replaced_place();
 

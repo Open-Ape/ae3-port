@@ -483,6 +483,14 @@ void f_001001D0(void) // loops that only an interrupt ends, and a timer
     CHECK(ready == 1 && !(reg(0x10001010) & 0x400));
 }
 
+// The test of a bit through a pointer with which the library waits for the DMA: each time for another channel, or even in ordinary memory
+static __attribute__((noinline)) int busy(u32 address)
+{
+    unsigned char bit;
+    __asm__ volatile("testl $0x100, (%%ebx); setnz %0" : "=q"(bit) : "b"(address) : "cc", "memory");
+    return bit;
+}
+
 // Every kind of instruction that compilers use for a value in memory, on a register that keeps what is written (D_PCR)
 void f_00100220(void)
 {
@@ -492,6 +500,14 @@ void f_00100220(void)
     u64 b = 0;
     unsigned char c = 0;
     v4 v = {1, 2, 3, 4};
+    *r = 0x100;
+    reg(0x1000E030) = 0;
+    for (int i = 0; i < 32; i++)
+        CHECK(busy((u32)r) == 1);
+    CHECK(!busy(0x1000E030) && busy(0xB000E020));
+    CHECK(!busy((u32)&a));
+    a = 0x100;
+    CHECK(busy((u32)&a) && busy((u32)r));
     *r = 0x12345678;
     __asm__("movzbl %1, %0" : "=r"(a) : "m"(*r)); CHECK(a == 0x78);
     __asm__("movswl 2+%1, %0" : "=r"(a) : "m"(*r)); CHECK(a == 0x1234);

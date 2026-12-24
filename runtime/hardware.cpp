@@ -417,9 +417,18 @@ bool Hardware::access(GameCall &call, Place &place, Address address, bool writes
 void Hardware::enter_replaced(GameCall &call)
 {
     Place &place = replaced_place();
+    Address address = place.fixed & 0x1FFFFFFF;
+    if (place.base) {
+        const auto pointer = static_cast<Address>(at<const Interrupted>(call.integers[0])->*place.base);
+        if (!is_hardware(pointer))
+            return restore(place); // rip has not moved: the processor carries it out now, and what is wrong with the pointer comes up there
+        address = pointer & 0x1FFFFFFF;
+        hardware.uses_[{place.address, address}]++; // one test waits for several channels
+    } else {
+        place.uses++;
+    }
     hardware.halfway_ = false;
-    place.uses++;
-    if (access(call, place, place.fixed & 0x1FFFFFFF, place.instruction.stores) && !hardware.halfway_)
+    if (access(call, place, address, place.instruction.stores) && !hardware.halfway_)
         kernel.go_on(call, false);
 }
 

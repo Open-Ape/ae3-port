@@ -45,10 +45,6 @@ struct Pending {
 std::atomic<bool> interruption_waits;
 std::string interruption;
 
-bool is_hardware(std::uint64_t address) // also through the views of the PS2's kernel, 0x90000000 and 0xB0000000
-{
-    return address >> 28 == 1 || address >> 28 == 9 || address >> 28 == 0xB;
-}
 HardwareAccess access_now;
 
 // The instruction that is being repeated with another address

@@ -109,8 +109,9 @@ There are three doors, and Sony's libraries above them run as they are, with the
 2. **Hardware registers.** They are not memory here, so an access raises an exception. The handler saves all registers and lets the
    function behind `on_hardware()` run like a call out of the game; `instruction.h` carries out a copy of the instruction with
    the value of the register. An exception costs 1.4 millionths of a second, a kernel call 0.04. So an instruction that has used a register 16 times is replaced
-   by a call that leads to the same function (`replace()`); then an access costs about a tenth of it. It only works for instructions that have the address as a number,
-   which are all frequent ones.
+   by a call that leads to the same function (`replace()`); then an access costs about a tenth of it. There is room for the call in every instruction that has
+   the address as a number, and in the test of a bit through a pointer with which Sony's library waits for the DMA. For such a test the pointer is looked at
+   each time: if it does not lead to a register any more, the original instruction is put back (`restore()`).
 3. **The second processor.** The library sends packets with `sceSifSetDma`. `sif.cpp` reads them, does what Sony's library does on the other side,
    and sends packets back, with an interrupt.
 

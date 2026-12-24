@@ -209,6 +209,14 @@ Place *place_of(Address address)
     const std::uint8_t form = code[i.start];
     if ((form & 0xC7) == 0x04 && code[i.start + 1] == 0x25) // no register in the address
         std::memcpy(&place->fixed, code + i.start + 2, 4);
+    // Sony's library waits for the DMA with TEST dword ptr [register], constant: seven bytes, enough for a call as well. Only the form
+    // without an offset, and without a prefix for the registers from r8 on.
+    if (code[0] == 0x67 && code[1] == 0xF7 && form < 8 && i.operand == 1) {
+        static constexpr std::uint64_t Interrupted::*bases[] = {&Interrupted::rax, &Interrupted::rcx, &Interrupted::rdx, &Interrupted::rbx,
+                                                               nullptr, nullptr, &Interrupted::rsi, &Interrupted::rdi};
+        place->base = bases[form];
+        std::memcpy(place->original, code, i.length());
+    }
     std::uint8_t text[copy_size];
     std::memset(text, 0xCC, sizeof text);
     std::memcpy(text, code, i.start);
@@ -250,18 +258,30 @@ void carry_out(const Place &place, Interrupted &registers, Vector *vectors, cons
         write(at(operand_page.start), i.size);
 }
 
-void replace(Place &place)
+static void write_instruction(Place &place, const std::uint8_t *text)
 {
-    const std::uint32_t length = place.instruction.length();
-    if (place.replaced || !place.fixed || length < 5)
-        return;
-    std::uint8_t text[16];
-    std::memset(text, 0xCC, sizeof text); // nothing comes back to these bytes
-    write_call(text, place.address, place.copy + call_at);
+    const auto length = place.instruction.length();
     const Range pages{place.address & ~0xFFFu, (place.address + length + 0xFFF) & ~0xFFFu};
     protect(pages, Access::read_write);
     std::memcpy(at(place.address), text, length);
     protect(pages, Access::execute);
+}
+
+void restore(Place &place)
+{
+    write_instruction(place, place.original);
+    place.replaced = false;
+}
+
+void replace(Place &place)
+{
+    const std::uint32_t length = place.instruction.length();
+    if (place.replaced || (!place.fixed && !place.base) || length < 5)
+        return;
+    std::uint8_t text[16];
+    std::memset(text, 0xCC, sizeof text); // nothing comes back to these bytes
+    write_call(text, place.address, place.copy + call_at);
+    write_instruction(place, text);
     place.replaced = true;
 }
 

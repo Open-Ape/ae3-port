@@ -50,6 +50,14 @@ float4 to_alpha(Corner c) : SV_Target {
     return channel < 1 ? v.rrrr : channel < 2 ? v.gggg : channel < 3 ? v.bbbb : v.aaaa;
 }
 
+// The colour at a place of the picture, with the linear filter
+float3 filtered(float2 at) {
+    const float2 corner = floor(at), part = at - corner;
+    const int2 a = clamp(int2(corner), inside.xy, inside.zw), b = clamp(int2(corner) + 1, inside.xy, inside.zw);
+    return lerp(lerp(colours.Load(int3(a, 0)).rgb, colours.Load(int3(b.x, a.y, 0)).rgb, part.x),
+                lerp(colours.Load(int3(a.x, b.y, 0)).rgb, colours.Load(int3(b, 0)).rgb, part.x), part.y);
+}
+
 // The average of evenly spread, linearly filtered samples: sharp when enlarged, smooth when made smaller.
 float4 show(Corner c) : SV_Target {
     const int n = int(samples);
@@ -57,13 +65,14 @@ float4 show(Corner c) : SV_Target {
     for (int y = 0; y < n; ++y) {
         for (int x = 0; x < n; ++x) {
             const float2 at = first + (floor(c.position.xy) + (float2(x, y) + 0.5) / n) * step - 0.5;
-            const float2 corner = floor(at), part = at - corner;
-            const int2 a = clamp(int2(corner), inside.xy, inside.zw), b = clamp(int2(corner) + 1, inside.xy, inside.zw);
-            sum += lerp(lerp(colours.Load(int3(a, 0)).rgb, colours.Load(int3(b.x, a.y, 0)).rgb, part.x),
-                        lerp(colours.Load(int3(a.x, b.y, 0)).rgb, colours.Load(int3(b, 0)).rgb, part.x), part.y);
+            sum += filtered(at);
         }
     }
     return float4(sum / (n * n), 1);
+}
+// The same with one sample, which is enough for a picture that is enlarged. This draws every pixel of the window: without the loops it is less work for a weak card.
+float4 enlarge(Corner c) : SV_Target {
+    return float4(filtered(first + (floor(c.position.xy) + 0.5) * step - 0.5), 1);
 }
 
 // Of a picture whose lines come from two moments, one field: its own lines, and between them the mean of the two beside them.

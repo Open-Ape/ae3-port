@@ -856,7 +856,7 @@ void Direct3D11::Work::show(const Display& display, ID3D11RenderTargetView* to, 
     const bool one_field = woven && display.interlaced;
     not_shown();
     c.field = display.second_field ? 1.0f : 0.0f, c.line = static_cast<float>(factor);
-    pipeline.show(one_field ? CopyKind::show_field : CopyKind::show, source.view, c, where, right, down);
+    pipeline.show(one_field ? CopyKind::show_field : c.samples == 1 ? CopyKind::enlarge : CopyKind::show, source.view, c, where, right, down);
     pipeline.unbind();
 }
 

@@ -61,7 +61,7 @@ struct Quad { // from a rectangle of the source to one of the target, in pixels
     float u0, v0, u1, v1;
 };
 
-enum class CopyKind { load_colour, load_depth, store_colour, store_depth, show, show_field, to_alpha };
+enum class CopyKind { load_colour, load_depth, store_colour, store_depth, show, show_field, to_alpha, enlarge };
 
 class Pipeline {
 public:
@@ -102,7 +102,7 @@ private:
     UINT place(ComPtr<ID3D11Buffer>& ring, UINT& used, UINT& size, UINT bytes, UINT alignment, UINT bind, void*& to);
 
     ComPtr<ID3D11VertexShader> draw_vertex_, copy_vertex_;
-    ComPtr<ID3D11PixelShader> copy_pixel_[7];
+    ComPtr<ID3D11PixelShader> copy_pixel_[8];
     ComPtr<ID3D11InputLayout> draw_layout_, copy_layout_;
     ComPtr<ID3D11Buffer> draw_constants_, copy_constants_, vertices_, indices_;
     UINT vertices_used_ = 0, vertices_size_ = 0, indices_used_ = 0, indices_size_ = 0;

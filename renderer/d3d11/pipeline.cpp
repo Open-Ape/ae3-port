@@ -43,7 +43,8 @@ Pipeline::Pipeline(ID3D11Device* d) : device(d) {
     const std::pair<const unsigned char*, std::size_t> copies[]{
         {shaders::load_colour, sizeof shaders::load_colour}, {shaders::load_depth, sizeof shaders::load_depth},
         {shaders::store_colour, sizeof shaders::store_colour}, {shaders::store_depth, sizeof shaders::store_depth},
-        {shaders::show, sizeof shaders::show}, {shaders::show_field, sizeof shaders::show_field}, {shaders::to_alpha, sizeof shaders::to_alpha}};
+        {shaders::show, sizeof shaders::show}, {shaders::show_field, sizeof shaders::show_field}, {shaders::to_alpha, sizeof shaders::to_alpha},
+        {shaders::enlarge, sizeof shaders::enlarge}};
     static_assert(std::size(copies) == std::extent_v<decltype(copy_pixel_)>);
     for (std::size_t i = 0; i < std::size(copies); ++i)
         check(d->CreatePixelShader(copies[i].first, copies[i].second, nullptr, &copy_pixel_[i]), d, "pixel shader");

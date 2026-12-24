@@ -295,11 +295,15 @@ Target* Targets::source_of(Format format, std::uint32_t first, std::uint32_t wid
     };
     const int ph = is_16bit(format) ? 64 : 32;
     const auto page_at = [&](int x, int y) { return (first + static_cast<std::uint32_t>(y / ph) * width64 + static_cast<std::uint32_t>(x / 64)) % page_count; };
-    const auto only_there = [&, parts = parts_of(format)](std::uint32_t block) { return (mirror_.missing(block) & parts) != 0; };
-    const auto corner = locate(format, first * blocks_in_page, width64, static_cast<std::uint32_t>(rect.x0), static_cast<std::uint32_t>(rect.y0)).byte / 256;
-    if (auto* const t = owner_[corner / blocks_in_page]; t && only_there(corner) && holds(*t)) return t;
-
     const auto size = block_size(format);
+    const auto only_there = [&](std::uint32_t block, int top) { // `top`: the row in which it begins
+        const auto missing = mirror_.missing(block);
+        return missing && (missing & parts_of(format, rect.y0 - top, rect.y1 - top)) != 0;
+    };
+    const auto corner = locate(format, first * blocks_in_page, width64, static_cast<std::uint32_t>(rect.x0), static_cast<std::uint32_t>(rect.y0)).byte / 256;
+    const int corner_top = rect.y0 / static_cast<int>(size.height) * static_cast<int>(size.height);
+    if (auto* const t = owner_[corner / blocks_in_page]; t && only_there(corner, corner_top) && holds(*t)) return t;
+
     std::vector<Cell> cells;
     std::map<Target*, int> pixels;
     for (int top = rect.y0 / ph * ph; top < rect.y1; top += ph)
@@ -309,8 +313,8 @@ Target* Targets::source_of(Format format, std::uint32_t first, std::uint32_t wid
             if (!owner || !holds(*owner) || !has_newest(*owner, page)) continue;
             if (cells.empty()) cells = cells_of(format, ph);
             for (const auto& cell : cells) {
-                if (!only_there(page * blocks_in_page + cell.block)) continue;
                 const int x = left + cell.x, y = top + cell.y;
+                if (!only_there(page * blocks_in_page + cell.block, y)) continue;
                 const auto part = intersection(rect, {x, y, x + static_cast<int>(size.width), y + static_cast<int>(size.height)});
                 if (!part.empty()) pixels[owner] += (part.x1 - part.x0) * (part.y1 - part.y0);
             }

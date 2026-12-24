@@ -268,8 +268,8 @@ every size, so a new window size only needs new buffers for the swap chain. The 
   - A target that is used again gets only what is newer elsewhere: from the memory, or on the card from another target that has the same pages
     with another width.
   - The picture behind the menus is made by 224 copies of one colour each, as 4-bit pixels, into the alpha of another picture. The card does them.
-  - Of a texture only that much is loaded as the draw reads, also of a region that goes on behind it.
-  - A palette of which only a part has been sent, and that the game loads again and again, is fetched twice at most: the second time for good.
+  - Of a texture it only matters what the draw reads. Beside that there may be another picture, which is not fetched before a draw reads it too.
+  - The part of a palette that the game has not sent is fetched once, however often the palette is loaded, until the card draws there again.
   What remains is what the game itself asks for, small uploads that change only a part of such a quarter, and some rare forms.
 - **Targets** are textures of their own, one for each place, width and format. A texture that lies in a target of the
   same width is read there, at the high resolution, also as indices in the alpha byte. A draw that reads its own frame
@@ -279,8 +279,8 @@ every size, so a new window size only needs new buffers for the swap chain. The 
   place; all others by their place, until something writes there. The palette, and the alpha of 16-bit and 24-bit
   colours, are applied once and the result is kept by the content of both; the card filters such a finished texture by
   itself. A texture that gets new palettes all the time, repeated regions that do not begin at 0, and indices in a
-  target are looked up and filtered in the shader. Only the rows that a draw reads are unpacked, because the depth
-  picture may lie below them.
+  target are looked up and filtered in the shader. Only the rows down to the last one that a draw reads are unpacked, in
+  steps of 64.
 - **Smaller pictures** (mipmaps) belong to such a finished texture if the state has them and all of them lie in the memory; for 32-bit colours,
   repeated regions and textures in a target there are none. They are the game's own, never made here. For each pixel the shader takes the level of the GS's formula,
   (log2(1/|Q|) << L) + K, at every factor: the smaller pictures of this game are not only reductions. Far away the colours are paler, the sky of
@@ -310,8 +310,9 @@ every size, so a new window size only needs new buffers for the swap chain. The 
   When a picture of the card is copied with a shift, the filter would also mix in the column and the line beside it, which belong to other places of
   the memory. They are left out, because fetching them would send the picture through the main memory at the game's resolution. The same goes for the
   line that many regions of this game have too much, if only the card has it. But a column that a pixel of the game really shows is always fetched. With
-  the filter that is one which makes up more than half of the pixel here; without it, one that the console shows, which reads the texture at the corner of
-  the pixel and not in its middle. At factor 1 the constructor's `exact` keeps all of that, for the tests; the port does not ask for it.
+  the filter that is one whose middle a pixel reaches here, because up to there it is only mixed into the texel before; without it, one that the console
+  shows, which reads the texture at the corner of the pixel and not in its middle. At factor 1 the constructor's `exact` keeps all of that, for the tests;
+  the port does not ask for it.
 - **Lost device**: `DeviceLost` is thrown, at the latest by the next `show`. Drop the object and the device, make both new
   with the same `Memory`; pictures that only the card had are missing until the game draws them again.
 

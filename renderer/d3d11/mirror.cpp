@@ -78,7 +78,12 @@ void put_block(Memory& memory, const Picture& p, std::uint32_t index) {
 
 } // namespace
 
-Parts parts_of(Format format) { return static_cast<Parts>(filling_of(format).parts * 0x0F); }
+Parts parts_of(Format format, int first, int end) {
+    const int high = static_cast<int>(block_size(format).height) / 4;
+    unsigned columns = 0;
+    for (int i = 0; i < 4; ++i) columns |= (first < (i + 1) * high && end > i * high ? 1u : 0u) << i;
+    return static_cast<Parts>(filling_of(format).parts * columns);
+}
 
 std::vector<BlockUse> blocks_of(const Area& a) {
     const auto size = block_size(a.format);

@@ -18,6 +18,7 @@ struct Loaded {
     ComPtr<ID3D11Texture2D> texture;
     ComPtr<ID3D11ShaderResourceView> view;
     std::vector<BlockUse> blocks;
+    std::vector<Parts> holes; // of each block, what only the card had when this was loaded: no draw had read it. Empty if there is none
     std::uint64_t time = 0, last_use = 0;
     std::uint32_t lowest_alpha = 0, highest_alpha = 0; // of colours
     std::size_t bytes = 0;
@@ -49,9 +50,9 @@ public:
         : pipeline_(pipeline), mirror_(mirror), counts_(counts) {}
 
     // Indices as R8_UINT, colours as RGBA with 16-bit ones made wider and the alpha as it lies in the memory.
-    // `rows`: how many of them will be read. What lies below may be missing.
+    // `read`: what the draw reads of it. Everything else may be wrong, and what lies far enough below that is missing.
     [[nodiscard]] Loaded& get(Format format, std::uint32_t block, std::uint32_t width64, std::uint32_t width,
-                              std::uint32_t height, std::uint32_t rows);
+                              std::uint32_t height, const PixelRect& read);
     // `colours`: the palette, of an indexed texture, and its sum. Nothing if the texture gets new palettes all the time:
     // then applying them in the shader is cheaper. The result is valid until the next call.
     // `smaller`: its smaller pictures, each half as large as the one before.
@@ -119,9 +120,10 @@ private:
         PaletteLoad load;
         std::vector<BlockUse> blocks;
         std::uint64_t time = 0; // of the colours; 0: there are none yet
-        std::uint64_t waited = 0; // a draw has had to wait for the colours that were put aside at this time
         std::array<std::uint32_t, 256> colours;
         std::vector<std::uint32_t> places; // of the colours in the memory, in bytes, once they have been read there
+        std::vector<std::uint32_t> from_card; // the colours there as the card had them at `from_card_at`, once a draw has waited for them
+        std::uint64_t from_card_at = 0;
     };
     [[nodiscard]] Done& done(const PaletteLoad& load);
 

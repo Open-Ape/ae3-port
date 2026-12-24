@@ -218,8 +218,8 @@ namespace {
 
 // The texels between two coordinates that the wrapping lets through, as whole numbers. `size`: all that exist.
 [[nodiscard]] std::pair<int, int> reach(const WrapAxis& axis, int size, float low, float high) {
-    const int least = axis.mode == Wrap::region_clamp ? axis.min : 0;
-    const int most = axis.mode == Wrap::region_clamp ? std::max(axis.min, axis.max) : axis.mode == Wrap::region_repeat ? axis.min | axis.max : size - 1;
+    const int most = axis.mode == Wrap::region_clamp ? axis.max : axis.mode == Wrap::region_repeat ? axis.min | axis.max : size - 1;
+    const int least = axis.mode == Wrap::region_clamp ? std::min<int>(axis.min, most) : 0; // the end counts more than the beginning
     if (!(low > -1.0e6f && low < 1.0e6f && high > -1.0e6f && high < 1.0e6f)) return {least, most + 1};
     const int first = static_cast<int>(std::floor(low)), last = static_cast<int>(std::ceil(high)) - 1;
     // Of a coordinate the bits of `min` stay, and those of `max` are always there. A small number has no high bits, but one below 0 has all of them.
@@ -267,9 +267,9 @@ struct Reach {
     return {{left, top, right, bottom}, inside_u, inside_v};
 }
 
-// Whether the pixels of the game do not show a column or a line of the texture, nor anything behind it, but for what the filter mixes of it into the texel
-// before: that is half of the outermost pixels at most. With the filter it counts what this renderer shows, which takes the middle of a pixel. Without one
-// it counts what the console shows, which takes its corner: so a copy that is shifted by half a pixel never needs the column.
+// Whether no pixel of the game shows a column or a line of the texture alone, nor anything behind it. The filter may mix it into the texel before, and the
+// closer the outermost pixels come to its middle, the more of it they would have. With the filter it counts what this renderer shows, which takes the middle of
+// a pixel. Without one it counts what the console shows, which takes its corner: so a copy that is shifted by half a pixel never needs the column.
 [[nodiscard]] bool only_mixed_in(const Texture& t, std::span<const Vertex> vertices, bool sprites, bool across, int texel) {
     const float end = static_cast<float>(texel) + (t.linear ? 0.5f : 0.0f);
     if (!sprites) return std::ranges::all_of(vertices, [&](const Vertex& v) { return place_in(t, v, across) <= end; });
@@ -383,8 +383,8 @@ Direct3D11::Work::Source Direct3D11::Work::find_texture(const Texture& t, std::s
     const int across_all = 1 << t.log2_width, down_all = 1 << t.log2_height;
     int end_u = read.x1, end_v = read.y1;
     if (!s.target && !exact_edges) {
-        // Regions of this game often have one column and one line more than the texture, and the filter mixes them into its edge. If they lie in blocks of
-        // their own, which only the card has, they are left out like those beside a copied picture. Not if that would cost the smaller pictures.
+        // Regions of this game often have one column and one line more than the texture, and the filter mixes them into its edge. If they are all that only the
+        // card has, they are left out like those beside a copied picture. Not if that would cost the smaller pictures.
         const auto block = block_size(t.format);
         const auto only_on_the_card = [&](int x0, int y0, int x1, int y1) {
             const auto u16 = [](int v) { return static_cast<std::uint16_t>(v); };
@@ -394,10 +394,14 @@ Direct3D11::Work::Source Direct3D11::Work::find_texture(const Texture& t, std::s
         const auto alone = [&](const WrapAxis& axis, int begin, int texel, std::uint32_t size) {
             return (axis.mode == Wrap::region_clamp || (axis.mode == Wrap::clamp && !t.levels)) && texel > begin && texel % static_cast<int>(size) == 0;
         };
-        if (alone(wrap_v, read.y0, end_v - 1, block.height) && only_on_the_card(read.x0, end_v - 1, end_u, end_v) && only_mixed_in(t, vertices, sprites, false, end_v - 1))
-            --end_v, keep_inside(wrap_v, first(wrap_v), end_v);
-        if (alone(wrap_u, read.x0, end_u - 1, block.width) && only_on_the_card(end_u - 1, read.y0, end_u, end_v) && only_mixed_in(t, vertices, sprites, true, end_u - 1))
-            --end_u, keep_inside(wrap_u, first(wrap_u), end_u);
+        const bool line = alone(wrap_v, read.y0, end_v - 1, block.height / 4) && only_on_the_card(read.x0, end_v - 1, end_u, end_v) &&
+                          only_mixed_in(t, vertices, sprites, false, end_v - 1);
+        const bool column = alone(wrap_u, read.x0, end_u - 1, block.width) && only_on_the_card(end_u - 1, read.y0, end_u, end_v - line) &&
+                            only_mixed_in(t, vertices, sprites, true, end_u - 1);
+        if ((line || column) && !only_on_the_card(read.x0, read.y0, end_u - column, end_v - line)) {
+            if (line) --end_v, keep_inside(wrap_v, first(wrap_v), end_v);
+            if (column) --end_u, keep_inside(wrap_u, first(wrap_u), end_u);
+        }
     }
     c.wrap_mode[0] = std::uint32_t(wrap_u.mode), c.wrap_mode[1] = std::uint32_t(wrap_v.mode);
     c.wrap_region[0] = wrap_u.min, c.wrap_region[1] = wrap_u.max, c.wrap_region[2] = wrap_v.min, c.wrap_region[3] = wrap_v.max;
@@ -435,7 +439,7 @@ Direct3D11::Work::Source Direct3D11::Work::find_texture(const Texture& t, std::s
             return static_cast<std::uint32_t>(std::min(all, std::max(size, (end + 63) / 64 * 64)));
         };
         auto& loaded = textures.get(t.format, t.block, t.width64, extent(t.u, across_all, end_u, end_u < read.x1), extent(t.v, down_all, end_v, end_v < read.y1),
-                                    static_cast<std::uint32_t>(end_v));
+                                    {read.x0, read.y0, end_u, end_v});
         s.view = loaded.view.Get();
         s.lowest_alpha = loaded.lowest_alpha, s.highest_alpha = loaded.highest_alpha;
         if (across.possible && down.possible) {
@@ -453,7 +457,7 @@ Direct3D11::Work::Source Direct3D11::Work::find_texture(const Texture& t, std::s
                 for (; levels < t.levels && std::max(width, height) >> (levels + 1); ++levels) {
                     const auto w = std::max(width >> (levels + 1), 1u), h = std::max(height >> (levels + 1), 1u);
                     const auto& place = t.smaller[levels];
-                    auto& next = textures.get(t.format, place.block, place.width64, w, h, h);
+                    auto& next = textures.get(t.format, place.block, place.width64, w, h, {0, 0, static_cast<int>(w), static_cast<int>(h)});
                     if (next.width != w || next.height != h || next.texels.empty()) break;
                     smaller[levels] = &next;
                 }
@@ -798,8 +802,7 @@ void Direct3D11::Work::show(const Display& display, ID3D11RenderTargetView* to, 
         source.view = source.target->read_view.Get();
         factor = scale;
     } else {
-        source.view = textures.get(p.format, p.block, width64, p.x + std::uint32_t{p.width}, p.y + std::uint32_t{p.height},
-                                   p.y + std::uint32_t{p.height}).view.Get();
+        source.view = textures.get(p.format, p.block, width64, p.x + std::uint32_t{p.width}, p.y + std::uint32_t{p.height}, all).view.Get();
         source.read = all;
     }
     CopyConstants c{};

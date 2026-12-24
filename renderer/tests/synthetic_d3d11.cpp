@@ -1370,9 +1370,10 @@ void beside_a_picture(ID3D11Device* device) {
 void sent_over_a_picture(ID3D11Device* device) {
     constexpr std::uint16_t page = 64, elsewhere = 200;
     for (const auto& [scale, exact] : {std::pair{1u, true}, {1u, false}, {3u, true}})
-        for (const auto format : {Format::C24, Format::P8H, Format::C32, Format::C16}) {
+        for (int i = 0; i < 12; ++i) {
+            const auto format = std::array{Format::C24, Format::P8H, Format::C32, Format::C16}[static_cast<std::size_t>(i % 4)];
             const bool whole = format == Format::C32 || format == Format::C16, left_out = whole && !(exact && scale == 1);
-            const std::uint16_t lines = format == Format::C16 ? 64 : 32; // one row of pages
+            const std::uint16_t lines = i / 4 == 1 ? 60 : i / 4 == 2 ? 4 : format == Format::C16 ? 64 : 32; // one row of pages, or it ends in the middle of a block
             Pair p(device, 30, scale, exact);
             p.palette({8000, Format::C32});
             p.state.frame = {page, width / 64, whole ? format : Format::C32, 0};
@@ -1384,7 +1385,7 @@ void sent_over_a_picture(ID3D11Device* device) {
                 p.state.frame = {static_cast<std::uint16_t>(at == page ? 0 : 16), width / 64, Format::C32, 0};
                 p.texture(format, at * 32u);
                 auto& t = p.state.texture;
-                t.log2_height = lines == 64 ? 6 : 5, t.linear = true, t.use_alpha = false, t.palette = {Format::C32, 0, false}, t.u.mode = Wrap::clamp;
+                t.log2_height = lines >= 60 ? 6 : lines == 32 ? 5 : 2, t.linear = true, t.use_alpha = false, t.palette = {Format::C32, 0, false}, t.u.mode = Wrap::clamp;
                 t.v = {Wrap::region_clamp, 0, static_cast<std::uint16_t>(at == page && left_out ? lines : lines - 1)}; // a line of the picture as well, which is left out
                 auto a = Pair::vertex(0, 0), b = Pair::vertex(width, height);
                 b.u = 64 * 16, b.v = static_cast<std::uint16_t>(lines * 16); // four times as wide
@@ -1426,28 +1427,92 @@ void sent_to_the_beginning(ID3D11Device* device) {
         }
 }
 
-// Only a part of a palette has been sent, the rest belongs to a picture of the card, and the game loads it again and again without sending it anew. The first draw
-// has to wait for the rest. The next load may put it into the memory for good, and then nobody waits any more until the card draws there again.
+// Into every picture of the card a little is sent, and drawn out of a texture that is declared much larger. The rest of that is still the card's: nobody waits for it
+// before a draw reads it, and then it has to be right.
+void piece_of_a_texture(ID3D11Device* device) {
+    constexpr std::uint16_t page = 64;
+    const Area all{0, width / 64, Format::C32, 0, 0, width, height};
+    const auto same = [&](Pair& p) {
+        p.software.start_download(all), p.card->start_download(all); // brings nothing into the memory
+        return p.card->finish_download() == p.software.finish_download();
+    };
+    for (const unsigned scale : {1u, 3u})
+        for (const auto format : {Format::C32, Format::C24, Format::C16, Format::P8H, Format::P8})
+            for (const auto& [x, y] : {std::pair{0, 0}, {16, 16}, {128, 0}, {0, 64}}) { // at the beginning, further inside the page, in the next page, and below
+                Pair p(device, 35, scale, false);
+                p.palette({8000, Format::C32});
+                const auto show = [&](int w, int h, int u, int v) {
+                    p.state.frame = {frame_page, width / 64, Format::C32, 0};
+                    p.texture(format, page * 32), p.state.texture.palette = {Format::C32, 0, false};
+                    (void)p.card->take_counts();
+                    p.sprite(0, 0, w, h, u, v);
+                    const auto waits = p.card->take_counts().read_backs;
+                    CHECK(same(p));
+                    return waits;
+                };
+                for (int i = 0; i < 3; ++i) {
+                    p.state.frame = {page, width / 64, format == Format::C16 ? format : Format::C32, 0};
+                    p.texture(Format::C32), p.sprite(0, 0, width, height, 0, i);
+                    p.upload({page * 32, width / 64, format, static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y), 32, 16});
+                    CHECK(show(32, 16, x, y) == 0);
+                    if (i == 1) continue;
+                    // More of the same texture: in one of 256 colours the card's pictures cannot be read, all others are read there.
+                    const unsigned once = format == Format::P8;
+                    CHECK(show(100, y + 40, 3, 2) == once);
+                    CHECK(show(32, 16, x, y) == 0);
+                    CHECK(show(width, height, 0, 0) <= once);
+                    CHECK(show(width, height, 0, 0) == 0);
+                }
+                p.check_equal("a piece of a texture");
+            }
+}
+
+// A region that ends before it begins shows nothing but its end. Here only the place where it begins has been sent, all the rest is the card's.
+void turned_regions(ID3D11Device* device) {
+    for (const unsigned scale : {1u, 3u})
+        for (const bool linear : {false, true}) {
+            Pair p(device, 36, scale, false);
+            constexpr std::uint16_t page = 64;
+            p.state.frame.page = page, p.texture(Format::C32), p.cover();
+            p.upload({page * 32, width / 64, Format::C32, 40, 40, 16, 16});
+            p.state.frame.page = frame_page, p.texture(Format::C32, page * 32);
+            p.state.texture.linear = linear, p.state.texture.u = {Wrap::region_clamp, 45, 6}, p.state.texture.v = {Wrap::region_clamp, 44, 5};
+            (void)p.card->take_counts();
+            p.cover();
+            CHECK(p.card->take_counts().read_backs == 0);
+            p.check_equal("turned regions");
+        }
+}
+
+// Only a part of a palette has been sent, the rest belongs to a picture of the card, and the game loads it again and again, or sends its part anew each time. Only the first
+// draw has to wait for the rest, until the card draws there again.
 void part_of_a_palette(ID3D11Device* device) {
     constexpr std::uint16_t page = 64;
-    for (const bool alpha : {false, true}) { // of 256 colours the second half is missing, or of 16 the alpha
-        Pair p(device, 33);
-        for (int round = 0; round < 3; ++round) {
-            p.state.frame = {page, width / 64, Format::C32, 0};
-            p.texture(Format::C32), p.sprite(0, 0, width, 64, 0, round);
-            if (alpha) p.upload({page * 32, 1, Format::C24, 0, 0, 8, 2});
-            else p.upload({page * 32, 1, Format::C32, 0, 0, 16, 8});
-            p.state.frame = {frame_page, width / 64, Format::C32, 0};
-            (void)p.card->take_counts();
-            for (int i = 0; i < 6; ++i) {
-                p.palette({page * 32, Format::C32, alpha});
-                p.texture(alpha ? Format::P4 : Format::P8), p.state.texture.palette = {Format::C32, 0, false};
-                p.cover();
-                CHECK(p.card->take_counts().read_backs <= (i < 2 ? 1u : 0u));
+    const Area all{0, width / 64, Format::C32, 0, 0, width, height};
+    for (const unsigned scale : {1u, 3u})
+        for (const bool alpha : {false, true}) // of 256 colours the second half is missing, or of 16 the alpha
+            for (const bool anew : {false, true}) {
+                Pair p(device, 33, scale);
+                const auto send = [&] { p.upload(alpha ? Area{page * 32, 1, Format::C24, 0, 0, 8, 2} : Area{page * 32, 1, Format::C32, 0, 0, 16, 8}); };
+                for (int round = 0; round < 3; ++round) {
+                    p.state.frame = {page, width / 64, Format::C32, 0};
+                    p.texture(Format::C32), p.sprite(0, 0, width, 64, 0, round);
+                    send();
+                    p.state.frame = {frame_page, width / 64, Format::C32, 0};
+                    (void)p.card->take_counts();
+                    for (int i = 0; i < 6; ++i) {
+                        if (anew) send();
+                        p.palette({page * 32, Format::C32, alpha}), p.palette({page * 32, Format::C32, alpha});
+                        p.texture(alpha ? Format::P4 : Format::P8), p.state.texture.palette = {Format::C32, 0, false};
+                        p.cover();
+                        CHECK(p.card->take_counts().read_backs == (i ? 0u : 1u));
+                        p.software.start_download(all), p.card->start_download(all); // brings nothing into the memory
+                        CHECK(p.card->finish_download() == p.software.finish_download());
+                        (void)p.card->take_counts();
+                    }
+                }
+                p.check_equal("part of a palette");
             }
-            if (round) p.check_equal("part of a palette"); // not after the first one: then the picture is still the card's
-        }
-    }
 }
 
 // One sprite that shows a repeated region at its own size, or a region with a bit that is always set. The line behind the last one that it shows is another one than the first of the
@@ -1498,6 +1563,7 @@ int main(int count, char** arguments) try {
         {"small uploads into a picture", small_uploads}, {"two widths", two_widths}, {"beside a picture", beside_a_picture}, {"colours as alpha", colours_as_alpha},
         {"alpha of a palette", alpha_of_a_palette}, {"behind a texture", behind_a_texture}, {"sent over a picture", sent_over_a_picture},
         {"sent to the beginning", sent_to_the_beginning}, {"part of a palette", part_of_a_palette}, {"repeated regions", repeated_regions},
+        {"a piece of a texture", piece_of_a_texture}, {"turned regions", turned_regions},
         {"nothing of the source", nothing_of_the_source}, {"palettes that stay", palettes_that_stay},
         {"starting again with another device", starting_again}};
     if (count > 4) first_life = static_cast<unsigned>(std::stoul(arguments[3])), lives = static_cast<unsigned>(std::stoul(arguments[4]));

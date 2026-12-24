@@ -26,10 +26,11 @@ void unpack(const Picture& picture, std::uint32_t width, std::uint32_t rows, std
 } // namespace
 
 Loaded& Textures::get(Format format, std::uint32_t block, std::uint32_t width64, std::uint32_t width,
-                      std::uint32_t height, std::uint32_t rows) {
+                      std::uint32_t height, const PixelRect& read) {
     ++uses_;
     if (bytes_ > most_bytes || sent_.size() + placed_.size() > most_textures) make_room();
     const auto texel_size = is_indexed(format) ? 1u : 4u;
+    const auto rows = static_cast<std::uint32_t>(std::max(read.y1, 1));
     const auto* picture = mirror_.picture(block, width64, format);
     if (picture && picture->area.width >= width && picture->area.height >= rows &&
         picture->area.width * bits_in_transfer(format) % 8 == 0) {
@@ -43,18 +44,30 @@ Loaded& Textures::get(Format format, std::uint32_t block, std::uint32_t width64,
         return t;
     }
 
-    // Only as far down as the draw reads: below may lie the depth picture, and getting it back would be for nothing. In
-    // steps, so that draws that read a little more or less share one texture.
-    height = std::min(height, (std::max(rows, 1u) + 63) / 64 * 64);
+    // Only as far down as the draw reads. In steps, so that draws that read a little more or less share one texture.
+    height = std::min(height, (rows + 63) / 64 * 64);
     auto& t = placed_[{std::uint32_t(format), block, width64, width, height}];
     t.last_use = uses_;
-    if (t.view && mirror_.unchanged_since(t.time, t.blocks)) return t;
+    const auto size = block_size(format);
+    const int wide = static_cast<int>(size.width), high = static_cast<int>(size.height), columns = (static_cast<int>(width) + wide - 1) / wide;
+    const auto reads = [&](const auto& parts) { // whether the draw reads something of these parts, which are asked for block by block
+        for (int y = read.y0 / high * high; y < read.y1; y += high)
+            for (int x = read.x0 / wide; x * wide < read.x1; ++x)
+                if (parts(static_cast<std::size_t>(y / high * columns + x)) & parts_of(format, read.y0 - y, read.y1 - y)) return true;
+        return false;
+    };
+    if (t.view && mirror_.unchanged_since(t.time, t.blocks) && (t.holes.empty() || !reads([&](std::size_t i) { return t.holes[i]; }))) return t;
     if (!t.view) {
         t.blocks = blocks_of({static_cast<std::uint16_t>(block), static_cast<std::uint8_t>(width64), format, 0, 0,
                               static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height)});
         make(t, format, width, height);
     }
-    const auto& memory = mirror_.read(t.blocks);
+    // Beside what the draw reads there may be another picture, or the depth, and getting that back from the card would be for nothing.
+    const auto missing = [&](std::size_t i) { return static_cast<Parts>(mirror_.missing(t.blocks[i].number) & t.blocks[i].parts()); };
+    const auto& memory = reads(missing) ? mirror_.read(t.blocks) : mirror_.read_here(t.blocks);
+    t.holes.clear();
+    for (std::size_t i = 0; i < t.blocks.size(); ++i)
+        if (const auto parts = missing(i)) t.holes.resize(t.blocks.size()), t.holes[i] = parts;
     texels_.resize(std::size_t{width} * height * texel_size);
     memory.read_rows(format, block, width64, width, height, texels_.data());
     if (is_16bit(format))
@@ -233,8 +246,10 @@ void Palettes::load(const PaletteLoad& load) {
         fill_palette(memory_, load, [&](std::uint32_t x, std::uint32_t y) {
             return known.places.emplace_back(locate(load.format, load.block, width64, x, y).byte);
         });
-    // If a draw has waited for just these colours before, the next one probably would too. So now they go into the memory, where all later loads find them.
-    const std::uint32_t aside = known.waited && mirror_.unchanged_since(known.waited, blocks) ? 0 : put_aside(load, blocks);
+    // If a draw has waited for the card's part of this palette and the card has not drawn there since, that part is known. The game may have sent others anew.
+    const bool here = !known.from_card.empty() &&
+                      std::ranges::all_of(blocks, [&](BlockUse b) { return mirror_.drawn(b.number / blocks_in_page) <= known.from_card_at; });
+    const std::uint32_t aside = here ? 0 : put_aside(load, blocks);
     if (aside) {
         any_from_card_ = true;
         fill_palette(from_card_, load, [&](std::uint32_t, std::uint32_t) {
@@ -244,10 +259,16 @@ void Palettes::load(const PaletteLoad& load) {
         });
         next = 0;
     }
-    const auto& memory = aside ? mirror_.read_here(blocks) : mirror_.read(blocks);
+    const auto& memory = aside || here ? mirror_.read_here(blocks) : mirror_.read(blocks);
     fill_palette(memory_, load, [&](std::uint32_t, std::uint32_t) -> std::uint32_t {
-        const auto* at = memory.bytes().data() + known.places[next];
-        return known.colours[next++] = read_pixel(load.format, at, 0);
+        const auto place = known.places[next];
+        auto colour = read_pixel(load.format, memory.bytes().data() + place, 0);
+        if (here) {
+            const auto missing = static_cast<std::uint32_t>(mirror_.missing(place / 256)) >> place / 64 % 4;
+            const auto part = (missing & 1 ? 0xFFFFFFu : 0) | (missing & 0x10 && load.format == Format::C32 ? 0xFF000000u : 0);
+            colour = (colour & ~part) | (known.from_card[next] & part);
+        }
+        return known.colours[next++] = colour;
     });
     known.time = aside ? 0 : mirror_.now();
 }
@@ -259,7 +280,7 @@ Palettes::Done& Palettes::done(const PaletteLoad& load) {
     if (done_.size() > 4096) done_.clear();
     auto& known = done_[key];
     if (!known.blocks.empty() && known.load == load) return known;
-    known.load = load, known.time = known.waited = 0, known.places.clear();
+    known.load = load, known.time = 0, known.places.clear(), known.from_card.clear();
     const auto entries = load.four_bit ? 16u : 256u;
     const auto width64 = load.straight ? std::max<std::uint8_t>(load.width64, 1) : std::uint8_t{1};
     // Of a square, 16 entries are two rows of 8.
@@ -303,7 +324,8 @@ std::uint16_t Palettes::put_aside(const PaletteLoad& load, std::span<const Block
 void Palettes::bring(std::uint16_t mark) {
     const auto number = static_cast<std::uint16_t>(mark & ~only_alpha);
     const auto& [load, from, time] = aside_[number - 1u];
-    done(load).waited = time;
+    auto& known = done(load);
+    known.from_card.clear(), known.from_card_at = time;
     D3D11_MAPPED_SUBRESOURCE mapped;
     check(pipeline_.context->Map(from.Get(), 0, D3D11_MAP_READ, 0, &mapped), pipeline_.device.Get(), "Map");
     ++counts_.read_backs;
@@ -311,8 +333,8 @@ void Palettes::bring(std::uint16_t mark) {
     const auto part = load.format == Format::C24 ? 0xFFFFFFu : ~0u; // the target has an alpha, the palette gets none
     PaletteMemory colours{};
     fill_palette(colours, load, [&](std::uint32_t x, std::uint32_t y) {
-        return part & renderer::load<std::uint32_t>(static_cast<const std::uint8_t*>(mapped.pData) +
-                                                    std::size_t{y * scale + middle} * mapped.RowPitch + (x * scale + middle) * 4);
+        const auto* at = static_cast<const std::uint8_t*>(mapped.pData) + std::size_t{y * scale + middle} * mapped.RowPitch + (x * scale + middle) * 4;
+        return known.from_card.emplace_back(part & renderer::load<std::uint32_t>(at));
     });
     pipeline_.context->Unmap(from.Get(), 0);
     any_from_card_ = false;

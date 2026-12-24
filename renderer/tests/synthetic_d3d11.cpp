@@ -525,8 +525,9 @@ std::size_t count_different(const Pair& p) {
 // The same without any order in it: targets, textures, palettes, uploads and copies of all formats and widths anywhere in 48
 // pages, so that they cover each other by a page, a block or a pixel. Only at the end everything is compared, because comparing
 // brings the card's pictures into the memory and hides mistakes. After a failure the shortest run that still fails is found.
+// The same seed is another run with another compiler, because the order in which the arguments of a call are made is not the same.
 bool long_life_one(ID3D11Device* device, unsigned scale, unsigned seed, int steps, std::string* what = nullptr) {
-    Pair p(device, 1000 + seed, scale);
+    Pair p(device, 1000 + seed, scale, seed % 4 != 1); // without exact edges only the filter may show something else, and there is none here
     constexpr unsigned pages = 48;
     std::vector<int> used(Memory::size / 256);
     int mark = 0;
@@ -1113,6 +1114,34 @@ void shifted_copies(ID3D11Device* device) {
         }
 }
 
+// Pixels really show the column or the line behind a picture of the card, where something else lies, and not only the filter mixes it in: then it may never
+// be left out.
+void shown_edges(ID3D11Device* device) {
+    for (const auto& [scale, exact] : {std::pair{1u, true}, {1u, false}, {3u, true}})
+        for (int i = 0; i < 24; ++i) {
+            const bool down = i % 2, linear = i / 2 % 2, sent = i / 12;
+            const auto mode = std::array{Wrap::repeat, Wrap::clamp, Wrap::region_clamp}[static_cast<std::size_t>(i / 4 % 3)];
+            Pair p(device, 28 + i, scale, exact);
+            constexpr std::uint16_t page = 64;
+            for (const auto other : {8, 0}) { // two pictures, one behind the other
+                p.state.frame.page = static_cast<std::uint16_t>(page + other);
+                p.texture(Format::C32), p.sprite(0, 0, width, 64, other, other);
+            }
+            p.state.frame.page = frame_page;
+            const int edge = down ? 64 : width, first = edge - (mode == Wrap::region_clamp ? 6 : 11); // of twelve pixels the last one, or half of them
+            if (sent) p.upload({page * 32, width / 64, Format::C32, static_cast<std::uint16_t>(down ? 0 : first & ~7), static_cast<std::uint16_t>(down ? first & ~7 : 0), 8, 8});
+            p.texture(Format::C32, page * 32);
+            auto& t = p.state.texture;
+            t.log2_width = t.log2_height = 9, t.linear = linear; // a larger texture than the picture
+            (down ? t.v : t.u) = {mode, 0, static_cast<std::uint16_t>(edge)};
+            auto a = Pair::vertex(10, 10), b = Pair::vertex(22, 22);
+            a.u = a.v = 8, b.u = b.v = 12 * 16 + 8;
+            (down ? a.v : a.u) = static_cast<std::uint16_t>(first * 16 + 8), (down ? b.v : b.u) = static_cast<std::uint16_t>((first + 12) * 16 + 8);
+            p.draw(Kind::sprites, {a, b});
+            p.check_equal("shown edges " + std::to_string(i) + ", scale " + std::to_string(scale) + (exact ? "" : ", not exact"));
+        }
+}
+
 // The game puts palettes and small textures into the memory of a picture that the card has drawn, and asks for 256 colours where it has sent only 16.
 // Nothing of the picture may be fetched for that, and what is left of it stays a part of the picture.
 void small_uploads(ID3D11Device* device) {
@@ -1318,7 +1347,7 @@ int main(int count, char** arguments) try {
         {"kinds of primitives", kinds}, {"scenes", scenes}, {"palettes that change", changing_palettes}, {"clearing", clearing},
         {"overlapping", self_reading}, {"lettering", lettering}, {"thin triangles", slivers},
         {"copies and targets as textures", reuse}, {"lifetimes", long_life}, {"limits", limits}, {"other widths", other_widths}, {"edges of sprites", sprite_edges}, {"turned sprites", turned_sprites}, {"smaller pictures", smaller_pictures}, {"refused", refused}, {"showing", showing}, {"places and fields", places_and_fields}, {"reading back", reading_back}, {"palettes", palettes},
-        {"showing exactly", showing_exactly}, {"rows that nobody reads", unread_rows}, {"copies with a shift", shifted_copies},
+        {"showing exactly", showing_exactly}, {"rows that nobody reads", unread_rows}, {"copies with a shift", shifted_copies}, {"shown edges", shown_edges},
         {"small uploads into a picture", small_uploads}, {"two widths", two_widths}, {"beside a picture", beside_a_picture}, {"colours as alpha", colours_as_alpha},
         {"alpha of a palette", alpha_of_a_palette}, {"behind a texture", behind_a_texture},
         {"nothing of the source", nothing_of_the_source}, {"palettes that stay", palettes_that_stay},

@@ -191,14 +191,14 @@ private:
         bool repeat_u = false, repeat_v = false;
     };
     [[nodiscard]] Target* target_at(Format format, std::uint32_t block, std::uint32_t width64, const PixelRect& read) const;
-    struct Clamps { // a coordinate that never begins again at the other side
-        bool u, v;
+    struct Spare { // whether a draw can do without the last column or line that it reads
+        bool column, line;
     };
     [[nodiscard]] Source find_target(Format format, std::uint32_t block, std::uint32_t width64, const PixelRect& read) {
         auto* const target = target_at(format, block, width64, read);
         return target ? inside(*target, format, block, width64, read) : Source{};
     }
-    [[nodiscard]] Source inside(Target& target, Format format, std::uint32_t block, std::uint32_t width64, const PixelRect& read, Clamps clamps = {false, false});
+    [[nodiscard]] Source inside(Target& target, Format format, std::uint32_t block, std::uint32_t width64, const PixelRect& read, Spare spare = {false, false});
     [[nodiscard]] Source find_texture(const Texture& t, std::span<const Vertex> vertices, bool sprites, DrawConstants& constants);
 
     Shapes shapes_;
@@ -225,6 +225,12 @@ namespace {
     return {std::clamp(first, least, most), std::clamp(last, least, most) + 1};
 }
 
+// Where a corner of a draw lies in its texture, in texels.
+[[nodiscard]] float place_in(const Texture& t, const Vertex& v, bool across) {
+    if (t.texel_coordinates) return static_cast<float>(across ? v.u : v.v) / 16;
+    return across ? v.s / divisor(v.q) * static_cast<float>(1 << t.log2_width) : v.t / divisor(v.q) * static_cast<float>(1 << t.log2_height);
+}
+
 struct Reach {
     PixelRect texels;
     // One sprite that is not enlarged, and the texture does not begin again in it: no pixel of the game reads anything beside
@@ -236,8 +242,7 @@ struct Reach {
     float u0 = 1e30f, v0 = 1e30f, u1 = -1e30f, v1 = -1e30f;
     int x0 = 0xFFFF, y0 = 0xFFFF, x1 = 0, y1 = 0;
     for (const auto& v : vertices) {
-        const float x = t.texel_coordinates ? static_cast<float>(v.u) / 16 : v.s / divisor(v.q) * static_cast<float>(width);
-        const float y = t.texel_coordinates ? static_cast<float>(v.v) / 16 : v.t / divisor(v.q) * static_cast<float>(height);
+        const float x = place_in(t, v, true), y = place_in(t, v, false);
         u0 = std::min(u0, x), u1 = std::max(u1, x), v0 = std::min(v0, y), v1 = std::max(v1, y);
         x0 = std::min<int>(x0, v.x), x1 = std::max<int>(x1, v.x), y0 = std::min<int>(y0, v.y), y1 = std::max<int>(y1, v.y);
     }
@@ -252,6 +257,22 @@ struct Reach {
         return mode == Wrap::repeat ? low >= 0 && high <= static_cast<float>(size) : mode != Wrap::region_repeat;
     };
     return {{left, top, right, bottom}, !beside_u && once(t.u.mode, u0, u1, width), !beside_v && once(t.v.mode, v0, v1, height)};
+}
+
+// Whether the pixels of the game do not show a column or a line of the texture, nor anything behind it, but for what the filter mixes of it into the texel
+// before: that is half of the outermost pixels at most.
+[[nodiscard]] bool only_mixed_in(const Texture& t, std::span<const Vertex> vertices, bool sprites, bool across, int texel) {
+    const float end = static_cast<float>(texel) + (t.linear ? 0.5f : 0.0f);
+    if (!sprites) return std::ranges::all_of(vertices, [&](const Vertex& v) { return place_in(t, v, across) <= end; });
+    for (std::size_t i = 0; i + 3 < vertices.size(); i += 4) {
+        const auto &a = vertices[i], &b = vertices[i + (across ? 1 : 2)];
+        const int first = across ? a.x : a.y, behind = across ? b.x : b.y;
+        if (first >= behind) continue;
+        const float at = place_in(t, a, across), step = (place_in(t, b, across) - at) / static_cast<float>(behind - first);
+        for (const int pixel : {(first + 15) / 16 * 16, (behind + 15) / 16 * 16 - 16}) // the outermost ones, of which only one can be the furthest
+            if (at + static_cast<float>(pixel - first) * step >= end) return false;
+    }
+    return true;
 }
 
 // How the card itself can keep a coordinate inside the texture as the GS does: by repeating all of it, or by clamping,
@@ -285,15 +306,15 @@ Target* Direct3D11::Work::target_at(Format format, std::uint32_t block, std::uin
 
 // The place of a texture in the target that target_at() has found, unless the draw reads something beside it.
 Direct3D11::Work::Source Direct3D11::Work::inside(Target& t, Format format, std::uint32_t block, std::uint32_t width64,
-                                                  const PixelRect& read, Clamps clamps) {
+                                                  const PixelRect& read, Spare spare) {
     Source s;
     s.read = t.place_of(format, block / blocks_in_page, width64, read).value();
     s.x = s.read.x0 - read.x0, s.y = s.read.y0 - read.y0;
     // Pictures are copied with a shift of half a pixel, and the filter mixes a column and a line from beside them into the last ones. The column
     // is the left edge, 32 lines further down, and the line the first one of whatever lies behind the picture. They are left out: to have them, a
     // picture would have to go through the main memory at the game's resolution, and the processor would wait for the card.
-    if (!exact_edges && clamps.u && s.read.x1 == t.width + 1 && s.read.x0 < t.width) --s.read.x1;
-    if (const int line = s.read.y1 - 1; !exact_edges && clamps.v && line > s.read.y0 && line % t.page_height() == 0 && s.read.x1 <= t.width &&
+    if (spare.column && s.read.x1 == t.width + 1 && s.read.x0 < t.width) --s.read.x1;
+    if (const int line = s.read.y1 - 1; spare.line && line > s.read.y0 && line % t.page_height() == 0 && s.read.x1 <= t.width &&
                                         (line == t.height || targets.others_have(t, {s.read.x0, line, s.read.x1, line + 1})))
         --s.read.y1;
     if (s.read.x1 > t.width || s.read.y1 > t.height) return {};
@@ -324,7 +345,8 @@ Direct3D11::Work::Source Direct3D11::Work::find_texture(const Texture& t, std::s
     Source s;
     if (auto* const target = target_at(t.format, t.block, t.width64, read)) {
         const auto clamps = [](const WrapAxis& axis) { return axis.mode == Wrap::clamp || axis.mode == Wrap::region_clamp; };
-        s = inside(*target, t.format, t.block, t.width64, read, {clamps(wrap_u), clamps(wrap_v)});
+        const Spare spare{!exact_edges && only_mixed_in(t, vertices, sprites, true, read.x1 - 1), !exact_edges && only_mixed_in(t, vertices, sprites, false, read.y1 - 1)};
+        s = inside(*target, t.format, t.block, t.width64, read, {spare.column && clamps(wrap_u), spare.line && clamps(wrap_v)});
         const auto first = [](const WrapAxis& axis) { return axis.mode == Wrap::clamp ? 0 : axis.min; };
         if (s.target && s.read.x1 < read.x1 + s.x) keep_inside(wrap_u, first(wrap_u), s.read.x1 - s.x);
         if (s.target && s.read.y1 < read.y1 + s.y) keep_inside(wrap_v, first(wrap_v), s.read.y1 - s.y);
@@ -333,8 +355,9 @@ Direct3D11::Work::Source Direct3D11::Work::find_texture(const Texture& t, std::s
             // place only once, the last line of the target stands in for the one behind it.
             const auto [exact, once_u, once_v] = reach(t, vertices, sprites, false);
             if (once_u && once_v) s = inside(*target, t.format, t.block, t.width64, {read.x0, read.y0, read.x1 - 1, read.y1 - 1});
+            if (s.target) s.read = {read.x0 + s.x, read.y0 + s.y, read.x1 + s.x, read.y1 + s.y};
+            if (s.target && ((s.read.x1 > s.target->width && !spare.column) || (s.read.y1 > s.target->height && !spare.line))) s = {};
             if (s.target) {
-                s.read = {read.x0 + s.x, read.y0 + s.y, read.x1 + s.x, read.y1 + s.y};
                 if (s.read.x1 > s.target->width) keep_inside(wrap_u, read.x0, read.x1 - 1), s.read.x1 = s.target->width;
                 if (s.read.y1 > s.target->height) keep_inside(wrap_v, read.y0, read.y1 - 1), s.read.y1 = s.target->height;
             }
@@ -351,13 +374,10 @@ Direct3D11::Work::Source Direct3D11::Work::find_texture(const Texture& t, std::s
                                        [&](BlockUse b) { return (mirror.missing(b.number) & b.parts()) != 0; });
         };
         const auto one_more = [](const WrapAxis& axis, int size, int end) { return axis.mode == Wrap::region_clamp && axis.min < size && end == size + 1; };
-        if (one_more(t.u, across_all, end_u) || one_more(t.v, down_all, end_v)) {
-            const auto shown = reach(t, vertices, sprites, false).texels; // by the pixels themselves, without the filter
-            if (one_more(t.v, down_all, end_v) && shown.y1 <= down_all && only_on_the_card(read.x0, down_all, end_u, end_v))
-                keep_inside(wrap_v, wrap_v.min, end_v = down_all);
-            if (one_more(t.u, across_all, end_u) && shown.x1 <= across_all && only_on_the_card(across_all, read.y0, end_u, end_v))
-                keep_inside(wrap_u, wrap_u.min, end_u = across_all);
-        }
+        if (one_more(t.v, down_all, end_v) && only_on_the_card(read.x0, down_all, end_u, end_v) && only_mixed_in(t, vertices, sprites, false, down_all))
+            keep_inside(wrap_v, wrap_v.min, end_v = down_all);
+        if (one_more(t.u, across_all, end_u) && only_on_the_card(across_all, read.y0, end_u, end_v) && only_mixed_in(t, vertices, sprites, true, across_all))
+            keep_inside(wrap_u, wrap_u.min, end_u = across_all);
     }
     c.wrap_mode[0] = std::uint32_t(wrap_u.mode), c.wrap_mode[1] = std::uint32_t(wrap_v.mode);
     c.wrap_region[0] = wrap_u.min, c.wrap_region[1] = wrap_u.max, c.wrap_region[2] = wrap_v.min, c.wrap_region[3] = wrap_v.max;

@@ -307,8 +307,8 @@ every size, so a new window size only needs new buffers for the swap chain. The 
   the texture; a draw of several sprites still can, at its edges.
   When a picture of the card is copied with a shift, the filter would also mix in the column and the line beside it, which belong to other places of
   the memory. They are left out, because fetching them would send the picture through the main memory at the game's resolution. The same goes for the
-  line that many regions of this game have too much, if only the card has it. At factor 1 the constructor's `exact` keeps all of that, for the tests; the
-  port does not ask for it.
+  line that many regions of this game have too much, if only the card has it. But a column that a pixel of the game really shows is always fetched. At
+  factor 1 the constructor's `exact` keeps all of that, for the tests; the port does not ask for it.
 - **Lost device**: `DeviceLost` is thrown, at the latest by the next `show`. Drop the object and the device, make both new
   with the same `Memory`; pictures that only the card had are missing until the game draws them again.
 

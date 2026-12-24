@@ -2,8 +2,12 @@
 
 State of 23 December 2026, American version of the game.
 
-**Nobody has played version 0.1.1 yet.** It is 0.1.0 with one function of the game changed, the one that repairs the sky of Toytown. Nothing else in the game is different, and
-in the program around it only the number. This is what a script did with the changed game:
+**One person has played version 0.1.1 for an hour,** without a stop. The launcher had brought it from 0.1.0 to 0.1.1, and they went on from the save of 0.1.0: Kung-Fu Alley, the
+fight against Monkey Red and Midnight Bay, each to its end, and then the hub with a shop, the fortune teller and Super Monkey Throw Stadium. Nobody has looked at the repaired sky
+of Toytown by hand in 0.1.1 yet.
+
+0.1.1 is 0.1.0 with one function of the game changed, the one that repairs that sky. Nothing else in the game is different, and in the program around it only the number.
+This is what a script did with the changed game:
 
 - It repeated the two-hour session that is described below, button by button, once with the old and once with the changed game. All 4,780 steps in the log came
   in the same order, three of them a millionth of a second later and one about a ten-thousandth of a second earlier. All saves at the end were the same, byte for byte,
@@ -12,7 +16,7 @@ in the program around it only the number. This is what a script did with the cha
 - It went through parts of 20 stages and the hub, once with the old and once with the changed game: 1,472 pictures, all the same.
 - It went from 0.1.0 to a trial build of 0.1.1 in the launcher. The new version was offered and started, and no save and no setting changed.
 
-**Everything else on this page was tried with 0.1.0 and earlier builds.** One person played the first download, 0.1.0, started from the launcher, for almost two
+**Everything else on this page was tried with 0.1.0 and earlier builds.** The same person had played 0.1.0, started from the launcher, for almost two
 hours in one go: a new game, up to the end of Airplane Squadron, without a stop. Before that they had played earlier builds for a good hour.
 A second player has written that they played the first download on a PC of their own, as Yumi, in Toytown among other places. We do not know
 yet what PC it is and how far they got, so the tables below count only what they told.
@@ -58,9 +62,9 @@ If something on this page is wrong or something is missing, please tell us: that
 | Monkey Pink Battle! (`boss4`) | 23 December, to its end | 3 times to its end | 3 times to its end | - |
 | Eversummer Island (`asia`) | 23 December, to its end | 3 times to its end | 3 times to its end | - |
 | Airplane Squadron (`plane`) | 23 December, to its end | 3 times to its end | 3 times to its end | - |
-| Kung-Fu Alley (`hong`) | no | 3 times to its end | 2 times to its end | - |
-| Monkey Red Battle! (`boss5`) | no | 3 times to its end | 3 times to its end | - |
-| Midnight Bay (`bay`) | no | 3 times to its end | 3 times to its end | - |
+| Kung-Fu Alley (`hong`) | 23 December, to its end, with 0.1.1 | 3 times to its end | 2 times to its end | - |
+| Monkey Red Battle! (`boss5`) | 23 December, to its end, with 0.1.1 | 3 times to its end | 3 times to its end | - |
+| Midnight Bay (`bay`) | 23 December, to its end, with 0.1.1 | 3 times to its end | 3 times to its end | - |
 | Tomoki City (`tomo`) | no | 3 times to its end | 4 times to its end | - |
 | Dr. Tomoki Battle! (`boss6`) | no | 3 times to its end | 2 times to its end | - |
 | Space-TV Fortress (`space`) | no | 3 times to its end | 3 times to its end | c |
@@ -75,7 +79,7 @@ If something on this page is wrong or something is missing, please tell us: that
 | Yumi | in Toytown only, by two players | yes, 23 December: from power-on through both ends in one go, with all films | |
 | Stun Club, Monkey Net | yes | yes | |
 | Monkey Radar, Super Hoop, Slingback Shooter, Water Net, RC Car, Sky Flyer | yes, all of them | yes | The script takes each of them into the hand and uses it on purpose in five stages |
-| The seven costumes: Fantasy Knight, Wild West Kid, Miracle Ninja, Genie Dancer, Dragon Kung Fu Fighter, Cyber Ace, Super Monkey | the first four | yes: each worn and used, Cyber Ace once, the others in three stages or more | Most of the finishing moves were not reached |
+| The seven costumes: Fantasy Knight, Wild West Kid, Miracle Ninja, Genie Dancer, Dragon Kung Fu Fighter, Cyber Ace, Super Monkey | the first five | yes: each worn and used, Cyber Ace once, the others in three stages or more | Most of the finishing moves were not reached |
 | Car, robot, boat, tank | yes, all four | yes: gets in, drives, shoots, gets out | |
 | Losing a life, energy at zero | not noted | yes | |
 | Extra life (a cookie or a jacket at full count) | yes, with the first download too; an earlier build stopped here, which is repaired | yes | |
@@ -93,10 +97,10 @@ If something on this page is wrong or something is missing, please tell us: that
 | Pause menu, choice of gadgets, options | yes, some of it | yes, at random | Not every option was changed on purpose |
 | Monkey Mart, Hobby shop, Book shop, Music shop | one of them, which one is not noted | yes, all four: goods bought, turned down and sold out | |
 | Monkepedia, photos, Home theater | Monkepedia | yes, at random | Not every page was opened |
-| Fortune Zone: today's fortune, Apeology, love-life Apeology | no | yes, all three | |
+| Fortune Zone: today's fortune, Apeology, love-life Apeology | yes, with 0.1.1; which of the three is not noted | yes, all three | |
 | Simian Cinema: watching the monkeys' films, Monkey Movie Studio | no | films watched; in the studio a film opened, changed, played back and saved, at random | The studio was opened by hand (its film comes later in the story). The screens for cameras, actors, sounds and spoken words were hardly reached |
 | Mesal Gear Solid | no | nine of its ten parts with the last duel, each entered directly, at random; game over | Never played from its start to its end |
-| Super Monkey Throw Stadium | no | 12,000 fields at random, with two controllers | No match was won on purpose |
+| Super Monkey Throw Stadium | yes, with 0.1.1 | 12,000 fields at random, with two controllers | No match was won on purpose |
 | The fighting game with the monkeys | no | 12,000 fields at random, with two controllers | |
 | Time attack | no | one stage to its end: new record, gold | |
 | Free play | no | one stage | |
@@ -148,7 +152,7 @@ If something on this page is wrong or something is missing, please tell us: that
   its way, and the picture gets coarser if the chip needs too long. That was tried with a fast card and without any, not on a slow chip.
 - **Small things in the picture.** Flat pictures can lie up to one point of the game's own resolution too far to the left or too high. The rain in
   one part of Bootown has hard edges. The picture behind some menus is less sharp than the rest.
-- Nothing else is known. In all runs of the script that drew a picture, and in the two hours that a person played the first download in one go, the program did not stop by itself.
+- Nothing else is known. In all runs of the script that drew a picture, and in the three hours that a person played 0.1.0 and 0.1.1, the program did not stop by itself.
   Apart from the sky of Toytown (see below), no other picture that was looked at was wrong. That says little about what is marked "no" above.
 
 ## What was wrong, and is repaired

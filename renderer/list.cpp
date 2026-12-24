@@ -162,6 +162,11 @@ __m128i merged(const Merge& m, __m128i input, __m128i old) {
 
 // Only from the registers: the list gives nothing.
 void fill(const Unpack& u) {
+    if (!u.masked || !(u.mask & 0xAAAAAAAAu)) { // no lane from a column register and none that is protected
+        const auto row = _mm_loadu_si128(reinterpret_cast<const __m128i*>(u.row.data()));
+        for (unsigned i = 0; i < u.count; ++i) _mm_store_si128(u.target(u.at + i), row);
+        return;
+    }
     Merge lines[4];
     for (unsigned line = 0; line < std::min({u.write, u.count, 4u}); ++line) lines[line] = u.merge(line, true);
     for (unsigned i = 0, in_cycle = 0; i < u.count; ++i) {
@@ -495,7 +500,14 @@ std::size_t List::unpack(std::uint32_t code, std::size_t position, std::span<con
     const unsigned start = (code & 0x3FF) + ((code & 0x8000) ? vif.next_top : 0);
     unsigned i = 0;
     if (!elements.colour && vif.mode != 1 && vif.mode != 2) { // all that the game sends; the loop below knows the rest
-        const Unpack u{data_.data(), start, count, write, cycle, stride, masked, vif.mask, vif.row, vif.column};
+        Unpack u{data_.data(), start, count, write, cycle, stride, masked && vif.mask != 0, vif.mask, vif.row, vif.column};
+        // Without gaps it is one quadword after the other. If the mask does the same in all four lines, the lines do not count either, unless
+        // a lane comes from a column register (2): there is one for each line.
+        if (write == cycle && write > 1) {
+            const auto line = u.mask & 0xFFu;
+            const bool from_column = (line & ~(line << 1) & 0xAAu) != 0;
+            if (!u.masked || (!from_column && u.mask == line * 0x01010101u)) u.write = u.cycle = u.stride = 1;
+        }
         if (!cycle) fill(u), i = count;
         else i = unpack_fast(elements, u, source, end);
     }

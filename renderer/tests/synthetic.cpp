@@ -135,8 +135,17 @@ void unpack_cycles_masks_and_modes() {
     CHECK(m.data(0x20) == (Words{7, 20, 1, 0}));
     CHECK(m.data(0x21) == (Words{7, 7, 7, 7}));
     CHECK(m.data(0x23, 2) == (Words{4, 4, 4, 4, 7, 20, 1, 0}));
+    // The same bits in all lines: the column register is still that of the line.
+    m.commands({0x01000404, 0x20000000, 0x24242424, 0x70050028, 7, 7, 7, 7, 7});
+    CHECK(m.data(0x28, 5) == (Words{7, 20, 1, 7, 7, 20, 2, 7, 7, 20, 3, 7, 7, 20, 4, 7, 7, 20, 1, 7}));
+    // CL 0: nothing from the list. The row registers fill every lane that asks for them or for data. The start wraps here as well.
+    m.commands({0x01000300, 0x20000000, 0x44114411, 0x700503FE});
+    CHECK(m.data(1022, 2) == (Words{10, 20, 30, 40, 10, 20, 30, 40}) && m.data(0, 3) == (Words{10, 20, 30, 40, 10, 20, 30, 40, 10, 20, 30, 40}));
+    // The same with a protected lane, only in the fourth line.
+    m.commands({0x30000000, 1, 2, 3, 4, 0x01000400, 0x20000000, 0xC0000000, 0x700503FE, 0x30000000, 10, 20, 30, 40});
+    CHECK(m.data(1022, 2) == (Words{1, 2, 3, 4, 1, 2, 3, 4}) && m.data(0, 3) == (Words{1, 2, 3, 4, 1, 2, 3, 40, 1, 2, 3, 4}));
     // Mode 1 adds the row registers, mode 2 also keeps the sum in them.
-    m.commands({0x05000001, 0x60010030, 1, 0x05000002, 0x60020031, 1, 1, 0x05000000});
+    m.commands({0x01000404, 0x05000001, 0x60010030, 1, 0x05000002, 0x60020031, 1, 1, 0x05000000});
     CHECK(m.data(0x30, 3) == (Words{11, 21, 31, 41, 11, 21, 31, 41, 12, 22, 32, 42}));
     CHECK(m.list.vif.row == (std::array<std::uint32_t, 4>{12, 22, 32, 42}));
 }
@@ -152,11 +161,12 @@ void unpack_both_ways() {
     const auto start = [&](Machine& m) { std::ranges::copy(as_bytes({0x01020304, 0x05060708}), m.list.vu1_data().begin()); };
     start(fast), start(slow);
     for (int i = 0; i < 3000; ++i) {
-        const auto format = below(15), count = 1 + below(40), cycle = below(6), write = below(6);
+        const auto format = below(15), count = 1 + below(40), cycle = below(6), write = below(3) ? cycle : below(6);
         if (!sizes[format]) continue;
         const auto each = std::max(write, 1u), given = cycle || write ? cycle : 1u;
         const auto elements = given >= each ? count : count / each * given + std::min(count % each, given);
-        Words words{0x31000000, word(), word(), word(), word(), 0x20000000, word(), 0x01000000 | write << 8 | cycle,
+        const auto mask = below(2) ? word() : below(256) * 0x01010101u; // or the same in all four lines
+        Words words{0x31000000, word(), word(), word(), word(), 0x20000000, mask, 0x01000000 | write << 8 | cycle,
                     0x60000000 | format << 24 | count << 16 | (word() & 0x100043FF)};
         for (unsigned bytes = 0; bytes < elements * sizes[format]; bytes += 4) words.push_back(word());
         while (words.size() % 4) words.insert(words.begin(), 0);

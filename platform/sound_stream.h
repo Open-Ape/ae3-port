@@ -1,7 +1,8 @@
 // The game's sound on its way to a sound card with another clock. No device and no clock in here: only samples.
 //
 // The game delivers a lump of 801 pairs of samples for each picture, the card takes small pieces at its own rate. What lies in
-// between is kept near a target by playing up to 0.5 percent faster or slower (8 hundredths of a semitone); nothing is dropped or repeated.
+// between is kept near a target by playing up to 0.5 percent faster or slower (8 hundredths of a semitone); nothing is dropped or repeated
+// as long as the game keeps its time. If it is late, a hundredth of a second or two is played once more, so that there is no silence.
 #pragma once
 
 #include <cstddef>
@@ -34,6 +35,7 @@ public:
     static constexpr double reserve = 0.030;    // seconds of sound that wait here on average, besides one piece for the device. See README.md
     static constexpr double growth = 0.030;     // so much more if pictures often come late
     static constexpr double fade_time = 0.0027; // of a fade; so much is kept back, to have something to fade out with
+    static constexpr double most_again = 0.040; // once so much was played again and still nothing new has come, the game stands still: silence
 
     // `piece`: seconds of sound that the device usually takes at once.
     explicit SoundStream(double output_rate, double piece = 0.010);
@@ -52,11 +54,13 @@ public:
     [[nodiscard]] double wanted() const { return target_; }       // the target now
     [[nodiscard]] bool playing() const { return playing_; }
     [[nodiscard]] unsigned gaps() const { return gaps_; }         // how often the game's sound ran out
+    [[nodiscard]] unsigned again() const { return again_; }       // how often a little was played once more, because the game was late
     [[nodiscard]] unsigned leaps() const { return leaps_; }       // how often far too much waited
 
 private:
     void steer(double level, double time);
     void begin(double surplus);
+    bool once_more();
     [[nodiscard]] std::size_t obtainable() const;
     [[nodiscard]] float ramp(std::size_t i, std::size_t of) const;
     void produce(std::span<float> out);
@@ -64,7 +68,7 @@ private:
     double output_rate_, base_; // base_: the target without growth
     std::size_t fade_;
     Interpolator filter_;
-    std::vector<float> queue_; // pairs; the first ones are the past that the filter needs
+    std::vector<float> queue_; // pairs; the first ones are the past that the filter and once_more() need
     std::size_t first_ = 0;    // in pairs
     double part_ = 0;
 
@@ -73,8 +77,10 @@ private:
     double dry_ = 1;           // seconds without anything new since the sound ran out
     bool dry_counts_ = false;
     double hurry_ = 0;         // seconds
+    std::size_t repeated_ = 0; // pairs since the last ones from the game
+    double in_time_ = 10;      // seconds since something was played once more
     double target_, mean_, learned_ = 0, speed_ = 1;
-    unsigned gaps_ = 0, leaps_ = 0;
+    unsigned gaps_ = 0, again_ = 0, leaps_ = 0;
 };
 
 } // namespace platform

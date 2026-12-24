@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <numbers>
 #include <random>
 #include <string>
@@ -93,10 +94,12 @@ struct Course {
     double late = 0;                                   // a picture comes later by up to so much, at random
     double pair_up = 0;                                // how often a picture comes late and together with the next one
     double stop_at = -1, stop_for = 0;
+    double hitch_at = -1, hitch_for = 0;               // nothing comes for so long, and then everything at once
     double card = 48000, hertz = 440;
+    std::function<double(double)> wave = {};           // another sound than the sine: -1 to 1 for a time in seconds
 };
 struct Outcome {
-    unsigned gaps = 0, leaps = 0;
+    unsigned gaps = 0, again = 0, leaps = 0;
     double lowest = 1e9, highest = 0, sum = 0, slowest = 9, fastest = 0; // what waits when the card asks, and the speed
     double far_low = 1e9, far_high = 0;                                 // the average, after the first ten seconds
     double end = 0;
@@ -116,6 +119,7 @@ Outcome run(const Course& c, bool keep = false) {
     std::vector<float> out(2 * period);
     std::vector<std::int16_t> lump;
     double due = 0.0013, phase = 0, owed = 0, a = 0, b = 0;
+    std::uint64_t sent = 0;
     unsigned waiting = 0;
     double arrives = due;
     const double game_field = field / (1 + c.drift);
@@ -125,7 +129,7 @@ Outcome run(const Course& c, bool keep = false) {
         owed -= static_cast<double>(pairs);
         lump.clear();
         for (std::size_t i = 0; i < pairs; ++i) {
-            const auto s = static_cast<std::int16_t>(std::lround(16000 * std::sin(phase)));
+            const auto s = static_cast<std::int16_t>(std::lround(16000 * (c.wave ? c.wave(static_cast<double>(sent++) / 48000) : std::sin(phase))));
             phase = std::remainder(phase + 2 * pi * c.hertz / 48000, 2 * pi);
             lump.push_back(s), lump.push_back(static_cast<std::int16_t>(-s));
         }
@@ -134,9 +138,10 @@ Outcome run(const Course& c, bool keep = false) {
     for (double now = 0; now < c.seconds; now += 0.010) {
         while (arrives <= now) {
             const bool stopped = c.stop_at >= 0 && due >= c.stop_at && due < c.stop_at + c.stop_for;
+            const bool held = c.hitch_at >= 0 && due >= c.hitch_at && due < c.hitch_at + c.hitch_for;
             ++waiting;
             // Two at once: this one does not come now, but with the next.
-            if (!stopped && !(waiting == 1 && some(dice) < c.pair_up)) {
+            if (!stopped && !held && !(waiting == 1 && some(dice) < c.pair_up)) {
                 for (; waiting; --waiting) deliver();
             } else if (stopped) waiting = 0;
             due += game_field;
@@ -158,12 +163,12 @@ Outcome run(const Course& c, bool keep = false) {
             if (keep) o.wave.push_back(out[2 * i]);
         }
     }
-    o.gaps = stream.gaps(), o.leaps = stream.leaps(), o.end = stream.mean();
+    o.gaps = stream.gaps(), o.again = stream.again(), o.leaps = stream.leaps(), o.end = stream.mean();
     return o;
 }
 
 void show(const char* what, const Outcome& o) {
-    std::printf("    %-44s gaps %u, waits %4.1f..%4.1f ms, mean %4.1f, average moves %4.1f..%4.1f, at the end %4.1f, speed %+.3f..%+.3f %%\n", what, o.gaps, o.lowest * 1e3,
+    std::printf("    %-44s gaps %u, again %u, waits %4.1f..%4.1f ms, mean %4.1f, average moves %4.1f..%4.1f, at the end %4.1f, speed %+.3f..%+.3f %%\n", what, o.gaps, o.again, o.lowest * 1e3,
                 o.highest * 1e3, o.sum / static_cast<double>(std::max(1ull, o.count)) * 1e3, o.far_low * 1e3, o.far_high * 1e3, o.end * 1e3, (o.slowest - 1) * 100, (o.fastest - 1) * 100);
 }
 
@@ -175,7 +180,7 @@ void test_hour(double drift) {
     std::puts("  one hour, the card takes 10 ms at a time:");
     const auto o = run({.drift = drift, .seconds = 3600});
     show(drift > 0 ? "the game is 0.1 % faster" : "the game is 0.1 % slower", o);
-    CHECK(o.gaps == 0 && o.leaps == 0 && o.silent < 0.1 && o.apart == 0);
+    CHECK(o.gaps == 0 && o.again == 0 && o.leaps == 0 && o.silent < 0.1 && o.apart == 0);
     CHECK(std::abs(o.end - normal) < 0.002 && o.far_low > normal - 0.015 && o.far_high < normal + 0.015);
     CHECK(o.slowest >= 0.995 && o.fastest <= 1.005);
     CHECK(o.step < natural_step && o.bend < natural_bend); // nothing left out or repeated anywhere in the hour
@@ -199,13 +204,95 @@ void test_screens() {
     for (const auto& c : courses) {
         const auto o = run(c.course);
         show(c.what, o);
-        CHECK(o.gaps == 0 && o.leaps == 0);
+        CHECK(o.gaps == 0 && o.again == 0 && o.leaps == 0);
         CHECK(std::abs(o.end - normal) < 0.009);
     }
-    // Much worse than it should be: some gaps at first, then the buffer has grown and it stays whole.
+    // Much worse than it should be: a little is played again some times at first, then the buffer has grown and it stays whole.
     const auto o = run({.refresh = 1 / 60.0, .late = 0.006, .pair_up = 0.02});
     show("60 Hz, 6 ms late, one in 50 with the next", o);
-    CHECK(o.gaps < 12);
+    CHECK(o.gaps == 0 && o.again > 0 && o.again < 12);
+}
+
+double loudness(std::span<const float> x) { // of both the quietest and the loudest it is the same thing: the root of the mean square
+    double sum = 0;
+    for (const float v : x) sum += static_cast<double>(v) * v;
+    return std::sqrt(sum / static_cast<double>(x.size()));
+}
+
+// A PC that is too slow for the game: the sound is not cut into pieces, it takes longer. The pitch stays.
+void test_slow() {
+    std::puts("  a PC that is too slow, twenty seconds:");
+    for (const double speed : {0.97, 0.9, 0.8, 0.65, 0.5}) {
+        for (const double card : {48000.0, 44100.0}) {
+            const auto o = run({.drift = speed - 1, .seconds = 20, .late = 0.003, .card = card}, true);
+            char what[64];
+            std::snprintf(what, sizeof what, "%2.0f %% of the speed, card with %5.0f Hz", speed * 100, card);
+            show(what, o);
+            CHECK(o.gaps == 0 && o.leaps == 0 && o.silent < 0.1 && o.apart == 0);
+            // As much as is missing, in pieces of 8 to 20 ms.
+            CHECK(o.again > 20 * (1 - speed - 0.005) / 0.020 * 0.85 && o.again < 20 * (1 - speed) / 0.008);
+            const double wider = 48000 / card;
+            CHECK(o.step < natural_step * wider * 1.1 && o.bend < natural_bend * wider * wider * 1.5);
+            double low = 1e9, high = 0, dirt = -200, quiet = 1e9, loud = 0;
+            const auto part_of = static_cast<std::size_t>(card / 20);
+            for (std::size_t at = static_cast<std::size_t>(card); at + part_of < o.wave.size(); at += 3 * part_of) {
+                const auto f = fit(std::span(o.wave).subspan(at, part_of), card, 440);
+                low = std::min(low, f.frequency), high = std::max(high, f.frequency), dirt = std::max(dirt, f.dirt);
+                const double now = loudness(std::span(o.wave).subspan(at, part_of));
+                quiet = std::min(quiet, now), loud = std::max(loud, now);
+            }
+            std::printf("      440 Hz are heard as %.2f to %.2f, the rest at most %.1f dB, level %+.2f to %+.2f dB\n", low, high, dirt, 20 * std::log10(quiet / (part * std::sqrt(0.5))),
+                        20 * std::log10(loud / (part * std::sqrt(0.5))));
+            CHECK(low > 440 * 0.99 && high < 440 * 1.01 && dirt < -20);
+        }
+    }
+
+    // Not a single tone: a chord, with a beat twice a second, and noise. It stays as loud as it is, everywhere.
+    std::mt19937 dice(3);
+    std::vector<double> hiss(48000 * 25);
+    for (std::normal_distribution<double> n(0, 0.2); double& v : hiss) v = std::clamp(n(dice), -1.0, 1.0);
+    const struct {
+        const char* what;
+        std::function<double(double)> wave;
+        double range; // dB
+    } sounds[]{
+        {"chord", [](double t) { return 0.2 * (std::sin(2 * pi * 110 * t) + std::sin(2 * pi * 277.18 * t) + std::sin(2 * pi * 329.63 * t) + std::sin(2 * pi * 1760 * t)); }, 1.5},
+        {"noise", [&](double t) { return hiss[static_cast<std::size_t>(std::lround(t * 48000)) % hiss.size()]; }, 1.0},
+    };
+    for (const auto& s : sounds) {
+        double level[2][2]{};
+        double step[2]{};
+        for (const bool slow : {false, true}) {
+            const auto o = run({.drift = slow ? -0.2 : 0, .seconds = 20, .wave = s.wave}, true);
+            CHECK(o.gaps == 0 && (o.again > 0) == slow);
+            double quiet = 1e9, loud = 0;
+            for (std::size_t at = 48000; at + 9600 < o.wave.size(); at += 4800) {
+                const double now = loudness(std::span(o.wave).subspan(at, 9600));
+                quiet = std::min(quiet, now), loud = std::max(loud, now);
+            }
+            level[slow][0] = 20 * std::log10(quiet), level[slow][1] = 20 * std::log10(loud), step[slow] = o.step;
+        }
+        std::printf("    %s: level %.2f to %.2f dB at full speed, %.2f to %.2f at 80 %%; largest step %.4f and %.4f\n", s.what, level[0][0], level[0][1], level[1][0], level[1][1], step[0], step[1]);
+        CHECK(level[1][0] > level[0][0] - s.range && level[1][1] < level[0][1] + s.range && step[1] < step[0] * 1.3);
+    }
+}
+
+// One picture that comes much too late, with everything after it at once: up to 60 ms nothing is heard of it.
+void test_hitch() {
+    std::puts("  one picture comes late, then the game has caught up:");
+    for (const double late : {0.020, 0.040, 0.060, 0.080}) {
+        unsigned gaps = 0, again = 0, leaps = 0;
+        double silent = 0, step = 0, bend = 0;
+        for (int i = 0; i < 40; ++i) { // wherever it happens inside of a piece
+            const auto o = run({.seconds = 4, .hitch_at = 2 + i * 0.00077, .hitch_for = late});
+            gaps += o.gaps, again += o.again, leaps += o.leaps;
+            silent = std::max(silent, o.silent), step = std::max(step, o.step), bend = std::max(bend, o.bend);
+        }
+        std::printf("    by %2.0f ms, 40 times: gaps %u, played again %u times, largest step %.4f (a sine alone %.4f), largest corner %.5f (%.5f)\n", late * 1e3, gaps, again, step,
+                    natural_step, bend, natural_bend);
+        CHECK(leaps == 0 && step < natural_step * 1.15 && bend < natural_bend * 2);
+        CHECK(late > 0.060 || (gaps == 0 && silent < 0.06));
+    }
 }
 
 void test_pitch_and_dirt_in_the_stream() {
@@ -458,7 +545,8 @@ int main(int count, char** words) {
     SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS); // an hour of sound is some work
     const std::string which = count > 1 ? words[1] : ""; // so that they can run at the same time
     if (which.empty() || which == "filter") test_formats(), test_filter(), test_pitch_and_dirt_in_the_stream();
-    if (which.empty() || which == "stop") test_stop();
+    if (which.empty() || which == "stop") test_stop(), test_hitch();
+    if (which.empty() || which == "slow") test_slow();
     if (which.empty() || which == "faster") test_hour(0.001);
     if (which.empty() || which == "slower") test_hour(-0.001);
     if (which.empty() || which == "screens") test_screens();

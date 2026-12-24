@@ -102,10 +102,10 @@ void Speaker::play(SoundSystem& system, SoundDevice& device) {
     const HANDLE events[]{stop_, changed_, device.news()};
     double gain = loudness(volume_, mute_), delay = 0;
     const double step = 100 / device.rate(); // from silent to full in 10 ms: a jump would click
-    unsigned gaps_before, leaps_before, device_gaps_before, device_gaps = 0, quiet = 0;
+    unsigned gaps_before, again_before, leaps_before, device_gaps_before, device_gaps = 0, quiet = 0;
     {
         const std::lock_guard hold(lock_);
-        gaps_before = state_.gaps, leaps_before = state_.leaps, device_gaps_before = state_.device_gaps;
+        gaps_before = state_.gaps, again_before = state_.again, leaps_before = state_.leaps, device_gaps_before = state_.device_gaps;
     }
     const auto turn_down = [&] {
         const double wanted = loudness(volume_.load(std::memory_order_relaxed), mute_.load(std::memory_order_relaxed));
@@ -150,7 +150,7 @@ void Speaker::play(SoundSystem& system, SoundDevice& device) {
         const std::lock_guard hold(lock_);
         state_.playing = stream.playing(), state_.delay = delay, state_.waiting = stream.playing() ? stream.mean() : 0;
         state_.target = stream.wanted(), state_.speed = stream.speed();
-        state_.gaps = gaps_before + stream.gaps(), state_.leaps = leaps_before + stream.leaps();
+        state_.gaps = gaps_before + stream.gaps(), state_.again = again_before + stream.again(), state_.leaps = leaps_before + stream.leaps();
         state_.device_gaps = device_gaps_before + device.gaps();
     }
 }

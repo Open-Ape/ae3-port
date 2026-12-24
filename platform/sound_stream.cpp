@@ -13,10 +13,31 @@ namespace {
 constexpr double half_lump = 0.5 * 1001 / 60000; // seconds; right after a push so much more waits than on average
 constexpr double too_much = 0.100;               // over the target: only after a stop of this program, or while the game runs too fast
 
+// For once_more(), in pairs at 48,000 a second. Going back by 8 to 20 ms: every tone above 50 Hz has a whole number of waves in there,
+// and the ear does not hear two beats yet.
+constexpr std::size_t least_back = 384, most_back = 960;
+constexpr std::size_t compared = 480;
+constexpr std::size_t longest_change = 240, shortest_change = 64; // the fade from one place into the other
+constexpr std::size_t past = most_back + compared;
+
 double bessel(double x) { // I0
     double sum = 1, term = 1;
     for (int k = 1; term > sum * 1e-12; ++k) term *= x * x / (4.0 * k * k), sum += term;
     return sum;
+}
+
+// How alike two pieces are: 1 is the same, 0 has nothing in common, or is silent on one side only.
+float alike(const float* a, const float* b, std::size_t samples) {
+    __m128 both = _mm_setzero_ps(), alone = both;
+    for (std::size_t i = 0; i < samples; i += 4) {
+        const __m128 x = _mm_loadu_ps(a + i), y = _mm_loadu_ps(b + i);
+        both = _mm_add_ps(both, _mm_mul_ps(x, y));
+        alone = _mm_add_ps(alone, _mm_add_ps(_mm_mul_ps(x, x), _mm_mul_ps(y, y)));
+    }
+    alignas(16) float b4[4], a4[4];
+    _mm_store_ps(b4, both), _mm_store_ps(a4, alone);
+    const float sum = a4[0] + a4[1] + a4[2] + a4[3];
+    return sum > 0 ? 2 * (b4[0] + b4[1] + b4[2] + b4[3]) / sum : 0;
 }
 
 } // namespace
@@ -75,7 +96,8 @@ void SoundStream::push(std::span<const std::int16_t> pairs) {
     if (pairs.empty()) return;
     // Late by a little: a larger buffer would have covered it. A game that has stopped is another matter.
     if (std::exchange(dry_counts_, false) && dry_ < 0.030) target_ = std::min(base_ + growth, target_ + 0.005);
-    if (first_ > 8192) queue_.erase(queue_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(2 * first_)), first_ = 0;
+    repeated_ = 0;
+    if (first_ > 8192) queue_.erase(queue_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(2 * (first_ - past))), first_ = past;
     for (const auto s : pairs.first(pairs.size() / 2 * 2)) queue_.push_back(static_cast<float>(s) / 32768.0f);
 }
 
@@ -107,7 +129,8 @@ void SoundStream::steer(double level, double time) {
     mean_ += (level - mean_) * std::min(1.0, time / 2.0);
     const double error = mean_ - target_, beyond = error - std::clamp(error, -0.007, 0.007);
     const double gentle = 0.025 * error, firm = 0.15 * beyond; // of the speed, for each second of sound
-    learned_ = std::clamp(learned_ + (gentle / 120 + firm / 20) * time, -most, most);
+    in_time_ += time;
+    if (in_time_ > 2) learned_ = std::clamp(learned_ + (gentle / 120 + firm / 20) * time, -most, most); // a PC that is too slow is no clock
     speed_ = 1 + std::clamp(gentle + firm + learned_, -most, most);
 }
 
@@ -116,6 +139,34 @@ void SoundStream::begin(double surplus) {
     first_ += static_cast<std::size_t>(surplus * input_rate);
     playing_ = true, faded_in_ = 0, mean_ = target_, dry_counts_ = false;
     speed_ = 1 + learned_;
+}
+
+// The game is late, and what waits is not enough. Instead of a silence, the end of it is heard once more: from the place that looks most
+// like the end itself, so that a tone goes on, and with a fade from the one into the other. The pitch stays as it is. A PC that is too slow
+// for the game plays its sound more slowly in this way.
+bool SoundStream::once_more() {
+    const std::size_t end = queue_.size() / 2, unread = end - std::min(end, first_ + Interpolator::taps); // the filter has not come to these
+    const std::size_t change = std::min(unread, longest_change);
+    if (change < shortest_change || end < past || static_cast<double>(repeated_) >= most_again * input_rate) return false;
+
+    const float* const tail = &queue_[2 * (end - compared)];
+    std::size_t back = most_back;
+    float best = -1;
+    for (std::size_t i = most_back; i >= least_back; --i)
+        if (const float now = alike(tail, tail - 2 * i, 2 * compared); now > best) best = now, back = i;
+
+    queue_.resize(2 * (end + back));
+    std::copy_n(queue_.begin() + static_cast<std::ptrdiff_t>(2 * (end - back)), 2 * back, queue_.begin() + static_cast<std::ptrdiff_t>(2 * end));
+    best = std::max(best, 0.0f);
+    for (std::size_t i = 0; i < change; ++i) {
+        const float in = ramp(i, change), out = 1 - in;
+        const float level = 1 / std::sqrt(in * in + out * out + 2 * best * in * out); // equally loud on the way, also if the two are strangers
+        float* const to = &queue_[2 * (end - change + i)];
+        for (std::size_t side = 0; side < 2; ++side) to[side] = (to[side] * out + *(to + side - 2 * back) * in) * level;
+    }
+    repeated_ += back, in_time_ = 0, ++again_;
+    dry_ = 0, dry_counts_ = true;
+    return true;
 }
 
 void SoundStream::render(std::span<float> out) {
@@ -136,6 +187,7 @@ void SoundStream::render(std::span<float> out) {
     }
     hurry_ = std::max(0.0, hurry_ - time);
     const bool leap = level > target_ + half_lump + (hurry_ > 0 ? 0.020 : too_much) && faded_in_ == fade_;
+    while (!leap && obtainable() < frames + fade_ && once_more()) {}
     const std::size_t there = obtainable();
     const bool last = leap || there < frames + fade_; // it would run out in the next piece, or already in this one
     const std::size_t sound = std::min(there, frames);

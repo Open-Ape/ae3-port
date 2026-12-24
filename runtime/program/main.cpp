@@ -447,8 +447,8 @@ int play()
     speed.tell_all();
     if (speaker) {
         const auto s = speaker->state();
-        tell("Sound: %s, %.0f ms from the game to the ear, %u gaps of the game, %u of the device, %u parts left out, %llu samples lost",
-             s.device.empty() ? "no device" : ("\"" + s.device + "\"").c_str(), s.delay * 1000, s.gaps, s.device_gaps, s.leaps, static_cast<unsigned long long>(s.lost));
+        tell("Sound: %s, %.0f ms from the game to the ear, %u gaps of the game, %u times a little played again because it was late, %u gaps of the device, %u parts left out, %llu samples lost",
+             s.device.empty() ? "no device" : ("\"" + s.device + "\"").c_str(), s.delay * 1000, s.gaps, s.again, s.device_gaps, s.leaps, static_cast<unsigned long long>(s.lost));
     }
     if (pads)
         for (const std::string &name : pads->names())

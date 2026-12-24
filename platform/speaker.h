@@ -38,6 +38,7 @@ public:
         double waiting = 0;   // the part of it that is ours: what waits here when the device asks, on average
         double target = 0, speed = 1;
         unsigned gaps = 0;    // the game's sound ran out: it stopped, or was very late
+        unsigned again = 0;   // it was late, and a little was played once more
         unsigned leaps = 0;   // far too much had come, a part was left out
         unsigned device_gaps = 0; // this program was not woken in time
         unsigned devices = 0; // how many have been opened so far

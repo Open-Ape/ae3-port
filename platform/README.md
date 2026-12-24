@@ -98,11 +98,17 @@ of the card. Within 7 ms of the target the speed hardly moves; beyond that it do
 **Why 40 ms.** So much waits on average when the card asks. A lump of 16.7 ms swings the level by 8.3 ms up and down. A screen with 60 Hz shows
 59.94 pictures, so once in 17 seconds a refresh gets none, and that is another 8.3 ms. The card wants 10 ms at once, and
 3 ms are held back for a fade. The rest is for pictures that come late. A card that takes smaller pieces gets a smaller target (30 ms and one piece).
-If the sound runs out because of a short delay, the target grows by 5 ms, by at most 30; it comes back by 5 ms in five minutes.
+If a picture comes too late for that, the target grows by 5 ms, by at most 30; it comes back by 5 ms in five minutes.
 
 Behind that comes the way through Windows and the driver, about 20 ms on the laptop that was measured. The driver there offers no period but 10 ms.
 
-**Gaps.** The last 2.7 ms are held back. If nothing new has come, they fade out, and when enough waits again it fades in.
+**When the game is late.** Each picture brings its own sixtieth of a second of sound, so a PC that needs 20 ms for a picture has a sixth too little of it. Silence
+in between would be heard as stutter, many times a second. Instead, the end of what waits is played once more: `once_more()` goes back by 8 to 20 ms, to the
+place that is most like the end (the sum of the products over 10 ms, for every distance), and fades from one into the other. A tone goes on without a seam, and the pitch
+stays. So a game that runs at 80 % has sound that takes longer by a quarter, and one late picture is not heard at all. It costs 0.1 ms each time. While this happens
+nothing is learned about the clocks. After 40 ms without anything new the game stands still, and there is silence.
+
+**Gaps.** The last 2.7 ms are held back. If nothing new has come and nothing may be played again, they fade out, and when enough waits again it fades in.
 Samples are left out only in silence, or behind a fade: when more than 100 ms too much waits, or 20 ms in the half second after the card had a gap.
 
 **Devices.** The default device of Windows, with its own rate and format (float, 16, 24, 32 bits; one speaker to eight). When another one is chosen,
@@ -127,7 +133,7 @@ cmake --build build/platform
 ctest --test-dir build/platform --output-on-failure -j 3
 ```
 
-None of them needs a device or makes a sound; together they take about 15 seconds. `test_sound` also runs in parts: `filter`, `stop`, `faster`, `slower`, `screens`, `speaker`.
+None of them needs a device or makes a sound; together they take about 15 seconds. `test_sound` also runs in parts: `filter`, `stop`, `slow`, `faster`, `slower`, `screens`, `speaker`.
 
 Two programs try the real devices and are not part of the tests:
 `try_speaker [seconds] [stall]` plays zeros on the default device and ends at once if a sample is not zero; with `stall` it holds the sound thread for 60 ms and later
@@ -143,8 +149,10 @@ Laptop with Windows 11, Core i7-11800H, Realtek sound (48,000 Hz, float, two spe
 | 1000 Hz through the whole stream, one minute, 60 Hz screen, speed moving | 999.7 to 1001.1 Hz, everything else at least 62 dB below in pieces of 50 ms (most of it is the change of the speed itself) |
 | One simulated hour, clocks 0.1 % apart, both directions | no gap; the average moves at most 11.2 ms from 40 while the difference is learned, and ends at 40.0; speed at most 0.12 % |
 | Ten simulated minutes: screens with 60 and 144 Hz, 3 ms late, one picture in 100 together with the next | no gap |
-| The same with 6 ms late and one in 50 | 3 gaps, then the buffer has grown |
-| The game stops for 100 ms | silent for 100 ms, no step larger than in the tone itself (0.028; a cut would be up to 0.49) |
+| The same with 6 ms late and one in 50 | a little is played again 3 times, then the buffer has grown |
+| Twenty seconds at 97, 90, 80, 65 and 50 % of the speed, 440 Hz, cards with 48,000 and 44,100 Hz | no gap; the tone stays within 0.6 % of its pitch and 0.02 dB of its level, everything else at least 40 dB below it. A chord at 80 % is within 0.02 dB of its level at full speed, noise within 0.03 |
+| One picture late by 20, 40 and 60 ms, 40 times each | no gap, and no step larger than in the tone itself; at 80 ms 31 of 40 have a short one |
+| The game stops for 100 ms | silent for 50 ms, no step larger than in the tone itself (0.028; a cut would be up to 0.49) |
 | Real card, ten minutes, volume 0, made game on a made screen with 60 Hz | 605 seconds without a gap of the game or of the card, nothing left out or lost. From `push` to the ear 59.1 ms on average (50.2 to 70.9 with the slow swing of a 60 Hz screen), of it 40 here and 20 in Windows and the driver. Speed -0.042 to +0.115 %. Longest `push` 0.048 ms. 0.2 % of one core |
 | Real card, sound thread held for 60 ms | the gap is noticed, and a second later the delay is back to 70 ms |
 | Real card, another device chosen (simulated) | the device is opened again, playing within a second |

@@ -31,7 +31,7 @@ foreach(name pads sound settings)
 endforeach()
 add_test(NAME platform_pads COMMAND test_pads)
 add_test(NAME platform_settings COMMAND test_settings)
-foreach(part filter stop faster slower screens speaker)
+foreach(part filter stop slow faster slower screens speaker)
     add_test(NAME platform_sound_${part} COMMAND test_sound ${part})
 endforeach()
 # Not a test of its own accord: they need this PC's devices. See README.md.

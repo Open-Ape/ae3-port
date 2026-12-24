@@ -854,6 +854,32 @@ void lost_signal(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool hidden) {
     else CHECK(right());
 }
 
+// While the thread waits for room in the queue, the card has the work for the next picture already. It could lie in a buffer of the driver as long as that.
+void work_before_a_wait(ComPtr<ID3D11Device> device, ComPtr<ID3D11Device>, bool hidden) {
+    Window window(Loss::options(hidden));
+    Presenter presenter(window, device);
+    ComPtr<ID3D11DeviceContext> context;
+    device->GetImmediateContext(&context);
+    ComPtr<ID3D11Query> done;
+    const D3D11_QUERY_DESC event{D3D11_QUERY_EVENT, 0};
+    succeed(device->CreateQuery(&event, &done), "CreateQuery");
+    int waits = 0, early = 0;
+    for (int i = 0; i < 300 && waits < 40; ++i) {
+        (void)window.pump();
+        context->End(done.Get());
+        const double from = Presenter::now();
+        (void)presenter.begin();
+        const bool waited = Presenter::now() - from > 0.002;
+        BOOL is_done = FALSE;
+        waits += waited, early += waited && context->GetData(done.Get(), &is_done, sizeof is_done, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
+        presenter.present();
+        while (context->GetData(done.Get(), &is_done, sizeof is_done, 0) == S_FALSE) Sleep(0);
+    }
+    std::printf("  %d waits for the queue, and after %d of them the card was done with the next picture\n", waits, early);
+    if (waits < 10) std::printf("  NOT JUDGED: the queue had room nearly every time\n");
+    else CHECK(early * 4 > waits * 3);
+}
+
 // From the start of a list to the refresh at which its picture is on the screen, as DXGI tells it.
 void delay(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool hidden) {
     Loss t(hidden);
@@ -918,7 +944,7 @@ int main(int count, char** arguments) try {
             {"irregular clock", irregular_clock, true}, {"waiting for refreshes", waiting_for_refreshes, true}, {"busy pc", busy_pc, true},
             {"end of a source", end_of_a_source, true}, {"removed device", removed_device, true}, {"minimized", minimized, true},
             {"odd sizes", odd_sizes, true}, {"density after full screen", density_after_full_screen, true}, {"changed form", changed_form, true},
-            {"lost signal", lost_signal, true},
+            {"lost signal", lost_signal, true}, {"work before a wait", work_before_a_wait, true},
             {"removed device, shown there", removed_device, false}, {"minimized, shown there", minimized, false},
             {"odd sizes, shown there", odd_sizes, false}, {"delay, shown there", delay, false},
             {"window and player, shown on the other desktop", window_and_player, false}};

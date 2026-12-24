@@ -387,6 +387,9 @@ while (window.pump()) {
   was late gained nothing. On a 60 Hz screen one hiccup was enough, and a PC that needed more than half of a refresh for a field showed only every
   second one from then on, for seconds. Now the picture after a hiccup waits for the screen instead, and the next hiccup is not seen.
   That makes the way from a list to the screen one refresh longer, but only on such a PC. The test "busy pc" plays this on a made-up screen.
+- **While `begin` waits.** The queue takes one picture. As long as that one waits for the screen, `begin` waits as well, up to a whole refresh.
+  Before that it hands the card all that has been drawn. Otherwise a driver may keep the last part of it until `present`, and then a weak card has
+  nothing to do for up to 15 ms and has to hurry afterwards. The test "work before a wait" looks whether the card is done when the wait is over.
 - **Minimized**: keep calling `wait_for_refresh` and run the fields that are due, without `begin` and `present`. It sleeps as
   usual, and hands the card its work, which would otherwise pile up in main memory. `set_full_screen` does nothing then.
 - **Dragging the frame or an open menu**: Windows runs a loop of its own then and `pump` does not return.

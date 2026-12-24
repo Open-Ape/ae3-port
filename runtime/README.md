@@ -192,7 +192,7 @@ ae3::call_game(map.find(0x00100000)->at, registers, stack); // the result is in 
 until Windows started its driver anew. A card that is lost is noticed at the end of the same field; then another device draws, and the next fields of the game fill it.
 
 **How fine the picture is** follows from the window (`scale = auto`), as long as the card draws it in time. The card's own clock says how long it draws for each field, without the last step from the finished picture to the window,
-because there it may have to wait for the screen. With more than 12 ms for three seconds the picture gets coarser,
+because there it may have to wait for the screen. Before the program itself waits for the screen, the card gets all that is recorded, or this wait would count as work of the card. With more than 12 ms for three seconds the picture gets coarser,
 and it never becomes as fine again in this start. The log has the mean at its end. A number behind `scale =` is not changed.
 
 A card without a memory of its own begins with the resolution of the game. It gets a finer picture after 20 seconds in which it could have drawn that within 9 ms and no picture was late, and the

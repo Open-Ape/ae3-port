@@ -193,6 +193,7 @@ Presenter::Surface Presenter::begin(Form form) {
     // If nothing follows a late signal, it was the one for this present and the late one is lost. Still waiting for it would
     // cost the full time at every picture from now on.
     if (!has_room_ && WaitForSingleObject(room_, 0) != WAIT_OBJECT_0) {
+        context_->Flush(); // the card can draw the next picture while this thread waits. Else the driver may keep it until present()
         if (WaitForSingleObject(room_, 100) == WAIT_TIMEOUT) owed_ = paid ? 0 : owed_ + 1;
         else taken_ = now();
     }

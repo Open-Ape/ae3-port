@@ -27,6 +27,7 @@ public:
 
     renderer::Backend *to = nullptr; // who really draws; nothing is drawn without. Only touched in run() and later()
     std::function<void(bool begins)> around; // called around each piece of work that is done in one go, on this thread. Only touched in run() and later()
+    std::function<void()> rests; // called when it has drawn something and nothing is left to do yet. The same goes for it
 
     // Something else in its place in the order, for example showing the picture. run() waits until it is done. What it throws comes out here
     // as renderer::CannotDraw with the same text; for later() and all drawing, at one of the next calls.

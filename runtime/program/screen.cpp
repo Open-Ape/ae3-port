@@ -215,7 +215,7 @@ struct Screen::Parts { // they go in the opposite order
     ~Parts()
     {
         try {
-            drawing.run([this] { drawing.around = {}, load.forget(), backend.reset(), presenter.reset(); }); // on the thread that has used them
+            drawing.run([this] { drawing.around = {}, drawing.rests = {}, load.forget(), backend.reset(), presenter.reset(); }); // on the thread that has used them
         } catch (const std::exception &) {
         }
     }
@@ -283,6 +283,7 @@ Screen::Screen(const Options &options) : parts_(std::make_unique<Parts>(options)
             if (p.backend)
                 begins ? p.load.work_begins(p.presenter->device()) : p.load.work_ends();
         };
+        parts_->drawing.rests = [&p = *parts_] { p.load.no_more_work(); };
     });
     graphics.use(parts_->drawing, [](std::span<std::uint8_t> data, renderer::Packets &packets) {
         return std::make_unique<renderer::VectorPrograms>(std::span<const std::uint8_t>(), data, packets);

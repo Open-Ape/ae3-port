@@ -298,6 +298,39 @@ void choice()
     CHECK(silent.most() >= 4);
 }
 
+// The game reads a picture back and works on its next list, and the card has nothing to do until that comes: this time is not the card's.
+void rest()
+{
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    CHECK(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context)));
+    D3D11_TEXTURE2D_DESC form{8, 8, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+    ComPtr<ID3D11Texture2D> picture, copy;
+    CHECK(SUCCEEDED(device->CreateTexture2D(&form, nullptr, &picture)));
+    form.Usage = D3D11_USAGE_STAGING, form.BindFlags = 0, form.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    CHECK(SUCCEEDED(device->CreateTexture2D(&form, nullptr, &copy)));
+    ae3::CardLoad load;
+    double said = 0;
+    unsigned answers = 0;
+    constexpr DWORD pause = 12; // ms
+    for (unsigned field = 0; field < 30; field++) {
+        load.work_begins(device.Get());
+        context->CopyResource(copy.Get(), picture.Get());
+        D3D11_MAPPED_SUBRESOURCE bytes{};
+        CHECK(SUCCEEDED(context->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &bytes))); // waits, so the card has had all until here
+        context->Unmap(copy.Get(), 0);
+        load.work_ends();
+        load.no_more_work();
+        Sleep(pause);
+        load.work_begins(device.Get());
+        if (const double seconds = load.field_ends(device.Get()); seconds >= 0)
+            said += seconds, answers++;
+    }
+    CHECK(answers == 30 - ae3::CardLoad::most_on_their_way);
+    std::printf("a copy of 8 x 8 points and %lu ms without work: the card has worked for %.3f ms, as it says\n", pause, said / answers * 1000);
+    CHECK(said / answers * 1000 < pause / 2);
+}
+
 void limit()
 {
     ComPtr<ID3D11Device> device;
@@ -331,7 +364,7 @@ void limit()
     }
     const double took = now() - began;
     std::printf("%u fields in %.0f ms, of them %.0f in which the card has worked, as it says\n", fields, took * 1000, said * 1000);
-    CHECK(said > 0 && said < took * 1.05);
+    CHECK(said > took * 0.8 && said < took * 1.05); // all three pieces count
     load.forget();
     CHECK(load.field_ends(device.Get()) < 0); // begins again
 }
@@ -341,6 +374,7 @@ void limit()
 int main()
 {
     choice();
+    rest();
     limit();
     std::puts("card: good");
 }

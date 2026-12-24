@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <utility>
 
 namespace ae3 {
@@ -217,6 +218,7 @@ void DrawingThread::carry_out(Batch &b)
 
 void DrawingThread::go()
 {
+    bool drew = false; // since the last time that nothing was left to do
     std::unique_lock hold(lock_);
     while (true) {
         idle_ = waiting_.empty();
@@ -233,10 +235,17 @@ void DrawingThread::go()
         carry_out(*batch);
         if (around)
             around(false);
+        drew = drew || std::any_of(batch->items.begin(), batch->items.end(), [](const Item &i) { return i.what != Item::What::work; });
         batch->clear();
-        time_ += ticks() - began;
         hold.lock();
         free_.push_back(std::move(batch));
+        if (drew && waiting_.empty() && rests) {
+            hold.unlock();
+            rests();
+            drew = false;
+            hold.lock();
+        }
+        time_ += ticks() - began;
     }
 }
 

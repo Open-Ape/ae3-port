@@ -114,6 +114,75 @@ void end(const char *file)
     CHECK(told);
 }
 
+// The card gets everything from its driver when the drawing thread has nothing left to do, but not after each piece of work: that would cost time as well.
+void idle()
+{
+    Screen screen(hidden(1));
+    Screen::Parts &p = *screen.parts_;
+    DrawingThread &thread = p.drawing;
+    unsigned calls = 0;
+    thread.run([&] { thread.rests = [&calls, real = thread.rests] { ++calls, real(); }; });
+    const auto done = [&thread] { // waits until it has nothing left to do
+        while (true) {
+            Sleep(1);
+            const std::lock_guard hold(thread.lock_);
+            if (thread.waiting_.empty() && thread.idle_)
+                return;
+        }
+    };
+    thread.later([] {});
+    done();
+    CHECK(calls == 0); // nothing has been drawn
+    for (const bool more : {false, true}) {
+        calls = 0;
+        std::atomic<bool> goes_on{false};
+        thread.flush_textures(); // stands for everything that is drawn
+        thread.later([&goes_on] { goes_on.wait(false); });
+        if (more)
+            thread.flush_textures();
+        thread.later([] {}); // comes while the first one is not finished yet
+        goes_on = true, goes_on.notify_one();
+        done();
+        CHECK(calls == 1);
+        thread.later([] {});
+        done();
+        CHECK(calls == 1); // nothing new has been drawn
+    }
+
+    // The game reads a picture back in each field and works on its next list then. That is not work of the card, and it does not say so.
+    ComPtr<ID3D11DeviceContext> context;
+    ComPtr<ID3D11Texture2D> picture, copy;
+    thread.run([&] {
+        ID3D11Device *const device = p.presenter->device();
+        device->GetImmediateContext(&context);
+        D3D11_TEXTURE2D_DESC form{8, 8, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+        CHECK(SUCCEEDED(device->CreateTexture2D(&form, nullptr, &picture)));
+        form.Usage = D3D11_USAGE_STAGING, form.BindFlags = 0, form.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        CHECK(SUCCEEDED(device->CreateTexture2D(&form, nullptr, &copy)));
+    });
+    double said = 0;
+    unsigned answers = 0;
+    constexpr DWORD pause = 12; // ms
+    for (unsigned field = 0; field < 20; ++field) {
+        thread.flush_textures();
+        thread.later([&] {
+            context->CopyResource(copy.Get(), picture.Get());
+            D3D11_MAPPED_SUBRESOURCE bytes{};
+            CHECK(SUCCEEDED(context->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &bytes)));
+            context->Unmap(copy.Get(), 0);
+        });
+        Sleep(pause);
+        thread.later([&] {
+            if (const double seconds = p.load.field_ends(p.presenter->device()); seconds >= 0)
+                said += seconds, ++answers;
+        });
+    }
+    thread.run([&] { context.Reset(), picture.Reset(), copy.Reset(); });
+    CHECK(answers == 20 - CardLoad::most_on_their_way);
+    std::printf("idle: %lu ms without work in each field, and the card has worked for %.3f ms, as it says\n", pause, said / answers * 1000);
+    CHECK(said / answers * 1000 < pause / 2);
+}
+
 } // namespace
 
 int main(int count, char **words)
@@ -124,8 +193,10 @@ int main(int count, char **words)
         finer();
     else if (part == "restored")
         restored(0), restored(0.03);
+    else if (part == "idle")
+        idle();
     else if (part == "end")
         end(count > 2 ? words[2] : "screen_tests.log");
     else
-        return std::puts("screen_tests finer | restored | end [log]"), 2;
+        return std::puts("screen_tests finer | restored | idle | end [log]"), 2;
 }

@@ -18,6 +18,9 @@ public:
     // Around each piece of work that is handed over at once: between two of them the card may have nothing to do, and that does not count.
     void work_begins(ID3D11Device *device);
     void work_ends();
+    // The program has nothing more to do for the moment. The card gets everything that its driver still keeps, with the end of the last piece: else the card would wait
+    // as well, and its clock would count that.
+    void no_more_work();
     // Behind the last piece of a field. Waits until not more than most_on_their_way fields are left. Throws renderer::DeviceLost if the card is gone.
     // Seconds that the card has worked for the last field that is finished; less than 0 if it does not say.
     double field_ends(ID3D11Device *device);

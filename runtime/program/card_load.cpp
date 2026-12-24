@@ -102,6 +102,12 @@ void CardLoad::work_ends()
     p.mark(device.Get());
 }
 
+void CardLoad::no_more_work()
+{
+    if (parts_->open)
+        parts_->context->Flush();
+}
+
 double CardLoad::field_ends(ID3D11Device *device)
 {
     Parts &p = *parts_;

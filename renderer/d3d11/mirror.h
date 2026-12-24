@@ -88,6 +88,7 @@ private:
     void changed(std::span<const BlockUse> blocks);
     void fetch_missing(std::span<const BlockUse> blocks, bool replaced); // replaced: every pixel that is used gets a new value
     void settle(std::span<const BlockUse> blocks);
+    void tidy_a_little();
     void make_room();
 
     Memory& memory_;
@@ -101,6 +102,7 @@ private:
     std::shared_ptr<std::uint64_t> dropped_ = std::make_shared<std::uint64_t>();
     std::uint64_t made_ = 0;
     std::map<Key, std::shared_ptr<Picture>> pictures_;
+    Key looked_at_{}; // where tidy_a_little() goes on
     std::map<std::uint32_t, std::shared_ptr<Picture>> starting_at_;
     // Uploads that are not in the memory yet, for each block they touch, oldest first
     struct Waiting {

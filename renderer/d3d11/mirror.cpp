@@ -172,11 +172,29 @@ bool Mirror::upload(const Upload& upload) {
     }
     known = picture;
     if (!a.x && !a.y && !picture->covers_itself) starting_at_[a.block] = picture;
+    tidy_a_little();
     return true;
 }
 
-// Uploads that something has replaced are of no use but for the blocks that wait for a part of them. Those that are left
-// do not cover each other: together they have at most the 4 MB of the memory, and as many blocks.
+// Uploads that something has replaced are of no use but for the blocks that wait for a part of them. When many have come together, some of the
+// others are looked at with each new one, in turn: to look at thousands of them at once took as long as a whole picture.
+void Mirror::tidy_a_little() {
+    auto at = pictures_.upper_bound(looked_at_);
+    for (int i = 0; i < 8 && !pictures_.empty() && (*bytes_ > (16u << 20) || pictures_.size() > 4096); ++i) {
+        if (at == pictures_.end()) at = pictures_.begin();
+        looked_at_ = at->first;
+        const auto& picture = at->second;
+        if (unchanged_since(picture->time, picture->blocks)) {
+            ++at;
+            continue;
+        }
+        if (const auto same = starting_at_.find(picture->area.block); same != starting_at_.end() && same->second == picture) starting_at_.erase(same);
+        at = pictures_.erase(at);
+    }
+}
+
+// Only if blocks still wait for a part of so many uploads that they are too much together. Those that nothing has replaced do not cover each
+// other: together they have at most the 4 MB of the memory, and as many blocks.
 void Mirror::make_room() {
     const auto changed_since = [&](const auto& entry) { return !entry.second || !unchanged_since(entry.second->time, entry.second->blocks); };
     std::erase_if(pictures_, changed_since), std::erase_if(starting_at_, changed_since);

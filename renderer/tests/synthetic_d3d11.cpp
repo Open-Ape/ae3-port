@@ -435,9 +435,12 @@ void limits(ID3D11Device* device) {
     const auto start = p.card->kept();
     double uploads = 0, textures = 0; // MB, the most there have been
     std::size_t targets = 0;
+    std::uint64_t at_once = 0; // uploads that one new one has thrown away: many of them together take as long as a whole picture
     for (int i = 0; i < 320; ++i) {
         const unsigned place = 96 + i % 4 * 64;
+        const auto dropped = p.card->kept().uploads.dropped;
         p.upload({static_cast<std::uint16_t>(place * 32), 8, i % 3 ? Format::C32 : Format::P8, 0, 0, 512, static_cast<std::uint16_t>(200 + i % 150)}); // each size is kept
+        at_once = std::max<std::uint64_t>(at_once, p.card->kept().uploads.dropped - dropped);
         p.upload({8000, 1, Format::C32, 0, 0, 16, 16});
         for (int k = 0; k < 4; ++k) { // the last four uploads, of which some have been drawn long ago
             const int before = std::max(i - k, 0);
@@ -461,11 +464,11 @@ void limits(ID3D11Device* device) {
         if (i % 80 == 79) p.check_equal("limits " + std::to_string(i));
     }
     const auto k = p.card->kept();
-    std::printf("  most at once: textures %.0f MB, uploads %.0f MB, targets %zu; thrown away: %llu textures, %llu uploads, %llu targets, %llu palettes\n", textures, uploads, targets,
-                static_cast<unsigned long long>(k.textures.dropped), static_cast<unsigned long long>(k.uploads.dropped), static_cast<unsigned long long>(k.targets.dropped),
-                static_cast<unsigned long long>(k.palettes.dropped));
+    std::printf("  most at once: textures %.0f MB, uploads %.0f MB, targets %zu; thrown away: %llu textures, %llu uploads (at most %llu together), %llu targets, %llu palettes\n",
+                textures, uploads, targets, static_cast<unsigned long long>(k.textures.dropped), static_cast<unsigned long long>(k.uploads.dropped),
+                static_cast<unsigned long long>(at_once), static_cast<unsigned long long>(k.targets.dropped), static_cast<unsigned long long>(k.palettes.dropped));
     CHECK(k.textures.dropped > start.textures.dropped && k.uploads.dropped && k.targets.dropped && k.palettes.dropped);
-    CHECK(textures < 260 && uploads < 66 && targets <= 64);
+    CHECK(textures < 260 && uploads < 24 && at_once <= 16 && targets <= 64);
 }
 
 // A film brings a new picture all the time, many more than are kept, beside a texture that stays. A new one takes the place of the oldest: from some time on the

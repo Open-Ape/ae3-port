@@ -11,6 +11,7 @@
 #include <dxgi.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -214,11 +215,12 @@ namespace {
 
 // The texels between two coordinates that the wrapping lets through, as whole numbers. `size`: all that exist.
 [[nodiscard]] std::pair<int, int> reach(const WrapAxis& axis, int size, float low, float high) {
-    if (axis.mode == Wrap::region_repeat) return {0, (axis.min | axis.max) + 1};
     const int least = axis.mode == Wrap::region_clamp ? axis.min : 0;
-    const int most = axis.mode == Wrap::region_clamp ? std::max(axis.min, axis.max) : size - 1;
+    const int most = axis.mode == Wrap::region_clamp ? std::max(axis.min, axis.max) : axis.mode == Wrap::region_repeat ? axis.min | axis.max : size - 1;
     if (!(low > -1.0e6f && low < 1.0e6f && high > -1.0e6f && high < 1.0e6f)) return {least, most + 1};
     const int first = static_cast<int>(std::floor(low)), last = static_cast<int>(std::ceil(high)) - 1;
+    // Of a coordinate the bits of `min` stay, and those of `max` are always there. A small number has no high bits, but one below 0 has all of them.
+    if (axis.mode == Wrap::region_repeat) return {0, first < 0 ? most + 1 : ((axis.min & static_cast<int>(std::bit_ceil(last + 1u) - 1)) | axis.max) + 1};
     if (axis.mode == Wrap::repeat && (first < 0 || last >= size)) return {0, size};
     return {std::clamp(first, least, most), std::clamp(last, least, most) + 1};
 }
@@ -338,6 +340,25 @@ Direct3D11::Work::Source Direct3D11::Work::find_texture(const Texture& t, std::s
             }
         }
     }
+    const int across_all = 1 << t.log2_width, down_all = 1 << t.log2_height;
+    int end_u = read.x1, end_v = read.y1;
+    if (!s.target && !exact_edges) {
+        // Regions of this game often have one column and one line more than the texture, and the filter mixes them into its edge. If only the card has them,
+        // they are left out like those beside a copied picture.
+        const auto only_on_the_card = [&](int x0, int y0, int x1, int y1) {
+            const auto u16 = [](int v) { return static_cast<std::uint16_t>(v); };
+            return std::ranges::any_of(blocks_of({t.block, t.width64, t.format, u16(x0), u16(y0), u16(x1 - x0), u16(y1 - y0)}),
+                                       [&](BlockUse b) { return (mirror.missing(b.number) & b.parts()) != 0; });
+        };
+        const auto one_more = [](const WrapAxis& axis, int size, int end) { return axis.mode == Wrap::region_clamp && axis.min < size && end == size + 1; };
+        if (one_more(t.u, across_all, end_u) || one_more(t.v, down_all, end_v)) {
+            const auto shown = reach(t, vertices, sprites, false).texels; // by the pixels themselves, without the filter
+            if (one_more(t.u, across_all, end_u) && shown.x1 <= across_all && only_on_the_card(across_all, read.y0, end_u, end_v))
+                keep_inside(wrap_u, wrap_u.min, end_u = across_all);
+            if (one_more(t.v, down_all, end_v) && shown.y1 <= down_all && only_on_the_card(read.x0, down_all, end_u, end_v))
+                keep_inside(wrap_v, wrap_v.min, end_v = down_all);
+        }
+    }
     c.wrap_mode[0] = std::uint32_t(wrap_u.mode), c.wrap_mode[1] = std::uint32_t(wrap_v.mode);
     c.wrap_region[0] = wrap_u.min, c.wrap_region[1] = wrap_u.max, c.wrap_region[2] = wrap_v.min, c.wrap_region[3] = wrap_v.max;
     const auto across = card_wrap(wrap_u, 1 << t.log2_width), down = card_wrap(wrap_v, 1 << t.log2_height);
@@ -365,17 +386,17 @@ Direct3D11::Work::Source Direct3D11::Work::find_texture(const Texture& t, std::s
             finish(scale, c.origin[0], c.origin[1], static_cast<std::uint32_t>(s.target->width * scale),
                    static_cast<std::uint32_t>(s.target->height * scale));
     } else {
-        const auto extent = [](const WrapAxis& axis, std::uint32_t size) {
-            return axis.mode == Wrap::region_clamp    ? std::max<std::uint32_t>(axis.min, axis.max) + 1
-                   : axis.mode == Wrap::region_repeat ? (std::uint32_t{axis.min} | axis.max) + 1
-                                                      : size;
+        // A region that goes on behind the texture is only loaded as far as the draw reads, in steps as with the rows: another picture may lie there.
+        const auto extent = [](const WrapAxis& axis, int size, int end) {
+            if (axis.mode != Wrap::region_clamp && axis.mode != Wrap::region_repeat) return static_cast<std::uint32_t>(size);
+            const int all = (axis.mode == Wrap::region_clamp ? std::max(axis.min, axis.max) : axis.min | axis.max) + 1;
+            return static_cast<std::uint32_t>(std::min(all, std::max(size, (end + 63) / 64 * 64)));
         };
-        auto& loaded = textures.get(t.format, t.block, t.width64, extent(t.u, 1u << t.log2_width),
-                                    extent(t.v, 1u << t.log2_height), static_cast<std::uint32_t>(read.y1));
+        auto& loaded = textures.get(t.format, t.block, t.width64, extent(t.u, across_all, end_u), extent(t.v, down_all, end_v), static_cast<std::uint32_t>(end_v));
         s.view = loaded.view.Get();
         s.lowest_alpha = loaded.lowest_alpha, s.highest_alpha = loaded.highest_alpha;
         if (across.possible && down.possible) {
-            const auto palette = indexed ? palettes.row(t.palette, has_4bit_index(t.format)) : Palettes::Row{};
+            const auto palette = indexed ? palettes.row(t.palette, has_4bit_index(t.format), t.use_alpha) : Palettes::Row{};
             if (!indexed && c.alpha_bits == 8 && loaded.texels.empty()) {
                 finish(1, 0, 0, loaded.width, loaded.height);
                 return s;
@@ -404,7 +425,7 @@ Direct3D11::Work::Source Direct3D11::Work::find_texture(const Texture& t, std::s
         }
     }
     if (indexed) {
-        const auto palette = palettes.row(t.palette, has_4bit_index(t.format));
+        const auto palette = palettes.row(t.palette, has_4bit_index(t.format), t.use_alpha);
         c.palette_row = palette.row;
         s.lowest_alpha = palette.lowest_alpha, s.highest_alpha = palette.highest_alpha;
     }

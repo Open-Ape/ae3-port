@@ -567,7 +567,14 @@ bool long_life_one(ID3D11Device* device, unsigned scale, unsigned seed, int step
             p.texture(f, place);
             auto& t = p.state.texture;
             t.width64 = width_of(), t.log2_width = static_cast<std::uint8_t>(4 + p.number(5)), t.log2_height = static_cast<std::uint8_t>(4 + p.number(4));
-            t.u.mode = Wrap(p.number(2)), t.v.mode = Wrap(p.number(2)), t.black_is_clear = p.number(2);
+            t.black_is_clear = p.number(2), t.use_alpha = p.number(4) != 0;
+            const auto wrap = [&](WrapAxis& axis, unsigned size) { // and how far that can read
+                axis.mode = Wrap(p.number(4) ? p.number(2) : 2 + p.number(2));
+                if (axis.mode == Wrap::region_clamp) axis.min = u16(p.number(size)), axis.max = u16(axis.min + p.number(size + 2));
+                if (axis.mode == Wrap::region_repeat) axis.min = u16(p.number(2 * size)), axis.max = u16(p.number(size));
+                return u16(std::max(size, axis.mode == Wrap::region_repeat ? (axis.min | axis.max) + 1u : axis.max + 1u));
+            };
+            const auto reads_u = wrap(t.u, 1u << t.log2_width), reads_v = wrap(t.v, 1u << t.log2_height);
             const auto four = has_4bit_index(f);
             if (is_indexed(f)) t.palette = {loaded[four].format, loaded[four].offset, loaded[four].straight};
             // Where one draw covers its own texture or depth, the order of the pixels would decide.
@@ -575,13 +582,13 @@ bool long_life_one(ID3D11Device* device, unsigned scale, unsigned seed, int step
             const bool uses_depth = p.state.depth.write || p.state.depth.test > DepthTest::always;
             if (uses_depth && !cover(deep)) p.state.depth = {0, Format::Z32, DepthTest::always, false};
             else if (uses_depth) name(deep);
-            if (!cover({u16(place), t.width64, f, 0, 0, u16(1u << t.log2_width), u16(1u << t.log2_height)})) t = {};
+            if (!cover({u16(place), t.width64, f, 0, 0, reads_u, reads_v})) t = {};
             p.state.alpha_test = {p.number(3) ? Compare::always : Compare::less, 0x60, AlphaFail(p.number(4))};
             p.state.target_alpha_test = TargetAlphaTest(p.number(6) > 3 ? p.number(3) : 0);
             const auto z = p.number(is_16bit(p.state.depth.format) ? 1u << 16 : 1u << 24); // no more than the format holds
             if (p.number(5) == 0) p.sprite(0, 0, w * 64, 32 << p.number(3), 0, 0, z); // over whole pages
             else p.sprite(left, top, across, down, int(p.number(200)), int(p.number(100)), z);
-            if (t.on) tell("  reads", {u16(place), t.width64, f, 0, 0, u16(1u << t.log2_width), u16(1u << t.log2_height)});
+            if (t.on) tell("  reads", {u16(place), t.width64, f, 0, 0, reads_u, reads_v});
             tell(p.state.depth.write ? "draw, also depth," : "draw", drawn);
             if (p.state.depth.write) tell("  depth", deep);
         } else if (kind < 10) {
@@ -1197,6 +1204,70 @@ void colours_as_alpha(ID3D11Device* device) {
     }
 }
 
+// A palette is sent without its alpha to where the card has drawn a picture, and loaded with one, which is then the picture's. The game does that in its scenes and
+// does not use that alpha. Only a draw that uses it may wait for the card.
+void alpha_of_a_palette(ID3D11Device* device) {
+    for (const unsigned scale : {1u, 3u}) {
+        Pair p(device, 25, scale);
+        constexpr unsigned page = 64;
+        for (int i = 0; i < 48; ++i) {
+            const bool four = i % 2, all = i / 2 % 2; // 16 colours are used, 256 are sent
+            const auto block = static_cast<std::uint16_t>((page + p.number(8)) * 32 + p.number(8) * 4);
+            p.state.frame = {page, width / 64, Format::C32, 0};
+            p.texture(Format::C32), p.sprite(0, 0, width, 64, int(p.number(20)), int(p.number(20)));
+            p.upload({block, 1, Format::C24, 0, 0, static_cast<std::uint16_t>(all ? 16 : 8), static_cast<std::uint16_t>(all ? 16 : 2)});
+            p.state.frame = {frame_page, width / 64, Format::C32, 0};
+            (void)p.card->take_counts();
+            p.palette({block, Format::C32, four});
+            if (i % 5 == 4) p.palette({8000, Format::C16, true, 17}); // the alphas of the second 16 are something else now
+            p.texture(four ? Format::P4 : Format::P8);
+            p.state.texture.palette = {Format::C32, 0, false};
+            p.state.texture.use_alpha = false;
+            p.cover();
+            CHECK(p.card->take_counts().read_backs == (all || four ? 0u : 1u)); // colours that nobody has sent
+            p.state.texture.use_alpha = true;
+            if (i % 3) {
+                p.sprite(64, 32, 100, 60, 3, 5);
+                CHECK(p.card->take_counts().read_backs == (all || four ? 1u : 0u));
+            }
+            if (i % 4 == 3) p.check_equal("alpha of a palette " + std::to_string(i));
+        }
+        p.check_equal("alpha of a palette");
+    }
+}
+
+// The region of a texture goes on behind it, where the card has drawn a picture. Nothing of that may be fetched if no pixel reads it, and if only the filter
+// does, it is left out unless every edge has to be exact.
+void behind_a_texture(ID3D11Device* device) {
+    for (const auto& [scale, exact] : {std::pair{1u, true}, {1u, false}, {3u, true}})
+        for (int i = 0; i < 4; ++i) {
+            Pair p(device, 26, scale, exact);
+            constexpr unsigned page = 64;
+            const bool bits = i == 0, touched = i > 1, shown = i == 3; // single bits of the coordinate; the filter reads a line of the picture; pixels show it
+            p.palette({8000, Format::C32, bits});
+            p.state.frame.page = static_cast<std::uint16_t>(page + (i == 1 ? 2 : 1));
+            p.texture(Format::C32), p.cover();
+            p.state.frame.page = frame_page;
+            p.texture(bits ? Format::P4 : Format::P8, page * 32);
+            auto& t = p.state.texture;
+            t.palette = {Format::C32, 0, false}, t.linear = true, t.width64 = 2, t.log2_width = t.log2_height = bits ? 5 : 6;
+            if (bits) t.v = WrapAxis{Wrap::region_repeat, 628, 1};
+            else t.u = t.v = WrapAxis{Wrap::region_clamp, 0, 128};
+            const int size = 1 << t.log2_width;
+            auto a = Pair::vertex(0, 0), b = Pair::vertex(2 * size - 4, 2 * size - 4); // twice as large
+            a.u = a.v = 16, b.u = b.v = static_cast<std::uint16_t>((size - 1) * 16);
+            if (touched) b.x += 2 * 16, b.y += 2 * 16, b.u = b.v = static_cast<std::uint16_t>(size * 16);
+            if (shown) b.y += 4 * 16, b.v += 2 * 16;
+            (void)p.card->take_counts();
+            p.draw(Kind::sprites, {a, b});
+            const bool fetched = p.card->take_counts().read_backs != 0, exactly = exact && scale == 1;
+            CHECK(fetched == (shown || (touched && exactly)));
+            if (!exactly) continue;
+            const auto r = p.compare();
+            if (r.highest > 1) throw std::runtime_error("behind a texture " + std::to_string(i) + ": " + std::to_string(r.different) + " by up to " + std::to_string(r.highest));
+        }
+}
+
 // A picture of the card is read together with a column of the page to its left, where something else lies: the filter mixes it into the edge. The picture
 // must not go through the memory for that.
 void beside_a_picture(ID3D11Device* device) {
@@ -1242,6 +1313,7 @@ int main(int count, char** arguments) try {
         {"copies and targets as textures", reuse}, {"lifetimes", long_life}, {"limits", limits}, {"other widths", other_widths}, {"edges of sprites", sprite_edges}, {"turned sprites", turned_sprites}, {"smaller pictures", smaller_pictures}, {"refused", refused}, {"showing", showing}, {"places and fields", places_and_fields}, {"reading back", reading_back}, {"palettes", palettes},
         {"showing exactly", showing_exactly}, {"rows that nobody reads", unread_rows}, {"copies with a shift", shifted_copies},
         {"small uploads into a picture", small_uploads}, {"two widths", two_widths}, {"beside a picture", beside_a_picture}, {"colours as alpha", colours_as_alpha},
+        {"alpha of a palette", alpha_of_a_palette}, {"behind a texture", behind_a_texture},
         {"nothing of the source", nothing_of_the_source}, {"palettes that stay", palettes_that_stay},
         {"starting again with another device", starting_again}};
     if (count > 4) first_life = static_cast<unsigned>(std::stoul(arguments[3])), lives = static_cast<unsigned>(std::stoul(arguments[4]));

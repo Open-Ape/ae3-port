@@ -95,7 +95,8 @@ public:
         const std::array<std::uint32_t, 256>* colours = nullptr; // valid until the next palette is asked for
         std::uint64_t sum = 0;
     };
-    [[nodiscard]] Row row(const PaletteUse& use, bool four_bit);
+    // `alpha`: whether the draw uses the palette's. Without it nobody waits for an alpha that only the card has, and it can be wrong.
+    [[nodiscard]] Row row(const PaletteUse& use, bool four_bit, bool alpha);
     [[nodiscard]] const PaletteMemory& memory() const { return memory_; }
     void set_memory(const PaletteMemory& memory) { from_card_.fill(0), any_from_card_ = false, last_use_.reset(), memory_ = memory; }
     void finish_waiting(); // brings all colours that only the card has
@@ -105,13 +106,13 @@ public:
 private:
     // Colours that the card has drawn. Games load palettes they never use, often from the picture itself, and 256 colours where they have
     // sent only 16, into a place where a picture was before. So these colours are only put aside, and the processor waits for them when a
-    // draw needs them.
+    // draw needs them. Games also send a palette without its alpha, load it with one, and never use that: then only the alpha is the card's.
     struct Aside {
         PaletteLoad load;
         ComPtr<ID3D11Texture2D> colours;
     };
     [[nodiscard]] std::uint16_t put_aside(const PaletteLoad& load, std::span<const BlockUse> blocks); // its number, or 0 if that is not possible
-    void bring(std::uint16_t number);
+    void bring(std::uint16_t mark); // as it stands in from_card_
     // What a load has brought, by its place: most are done again for every picture.
     struct Done {
         PaletteLoad load;
@@ -130,6 +131,7 @@ private:
     Direct3D11::Counts& counts_;
     PaletteMemory memory_{};
     PaletteMemory from_card_{};  // for each half word of memory_: 0, or the number of the colours put aside in which it is
+    static constexpr std::uint16_t only_alpha = 0x8000; // with that number: the blue beside the alpha is here
     bool any_from_card_ = false; // so that most palettes need not look
     std::vector<Aside> aside_;   // the first has number 1. Those that nobody names any more are for the next ones: making a texture takes long
     std::unordered_map<std::uint64_t, Done> done_;
@@ -142,6 +144,7 @@ private:
     std::unordered_map<std::uint64_t, Known> known_;
     std::uint64_t made_ = 0;
     std::optional<std::pair<PaletteUse, bool>> last_use_; // still valid for last_row_
+    bool last_alpha_ = false;                             // and its alpha is right
     Row last_row_;
 };
 

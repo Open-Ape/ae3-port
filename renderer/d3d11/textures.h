@@ -110,6 +110,7 @@ private:
     struct Aside {
         PaletteLoad load;
         ComPtr<ID3D11Texture2D> colours;
+        std::uint64_t time = 0; // the mirror's
     };
     [[nodiscard]] std::uint16_t put_aside(const PaletteLoad& load, std::span<const BlockUse> blocks); // its number, or 0 if that is not possible
     void bring(std::uint16_t mark); // as it stands in from_card_
@@ -118,6 +119,7 @@ private:
         PaletteLoad load;
         std::vector<BlockUse> blocks;
         std::uint64_t time = 0; // of the colours; 0: there are none yet
+        std::uint64_t waited = 0; // a draw has had to wait for the colours that were put aside at this time
         std::array<std::uint32_t, 256> colours;
         std::vector<std::uint32_t> places; // of the colours in the memory, in bytes, once they have been read there
     };

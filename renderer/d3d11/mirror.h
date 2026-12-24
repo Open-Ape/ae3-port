@@ -35,6 +35,7 @@ struct BlockUse {
     [[nodiscard]] Parts parts() const { return full | torn; }
 };
 [[nodiscard]] std::vector<BlockUse> blocks_of(const Area& area);
+[[nodiscard]] Parts parts_of(Format format); // of a block, in which the pixels of a format lie
 
 // A complete upload, row by row as it came.
 struct Picture {

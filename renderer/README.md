@@ -269,10 +269,12 @@ every size, so a new window size only needs new buffers for the swap chain. The 
     with another width.
   - The picture behind the menus is made by 224 copies of one colour each, as 4-bit pixels, into the alpha of another picture. The card does them.
   - Of a texture only that much is loaded as the draw reads, also of a region that goes on behind it.
+  - A palette of which only a part has been sent, and that the game loads again and again, is fetched twice at most: the second time for good.
   What remains is what the game itself asks for, small uploads that change only a part of such a quarter, and some rare forms.
 - **Targets** are textures of their own, one for each place, width and format. A texture that lies in a target of the
   same width is read there, at the high resolution, also as indices in the alpha byte. A draw that reads its own frame
-  gets a copy.
+  gets a copy. A texture that has been sent whole over a target is read from the memory, even if the target still has the top bytes of its pixels,
+  or what lies behind it: in the target its pixels would be large squares, and it would have no smaller pictures.
 - **Textures** from an upload are kept by their content, because games send many of them one after another to the same
   place; all others by their place, until something writes there. The palette, and the alpha of 16-bit and 24-bit
   colours, are applied once and the result is kept by the content of both; the card filters such a finished texture by
@@ -307,8 +309,9 @@ every size, so a new window size only needs new buffers for the swap chain. The 
   the texture; a draw of several sprites still can, at its edges.
   When a picture of the card is copied with a shift, the filter would also mix in the column and the line beside it, which belong to other places of
   the memory. They are left out, because fetching them would send the picture through the main memory at the game's resolution. The same goes for the
-  line that many regions of this game have too much, if only the card has it. But a column that a pixel of the game really shows is always fetched. At
-  factor 1 the constructor's `exact` keeps all of that, for the tests; the port does not ask for it.
+  line that many regions of this game have too much, if only the card has it. But a column that a pixel of the game really shows is always fetched. With
+  the filter that is one which makes up more than half of the pixel here; without it, one that the console shows, which reads the texture at the corner of
+  the pixel and not in its middle. At factor 1 the constructor's `exact` keeps all of that, for the tests; the port does not ask for it.
 - **Lost device**: `DeviceLost` is thrown, at the latest by the next `show`. Drop the object and the device, make both new
   with the same `Memory`; pictures that only the card had are missing until the game draws them again.
 

@@ -78,6 +78,8 @@ void put_block(Memory& memory, const Picture& p, std::uint32_t index) {
 
 } // namespace
 
+Parts parts_of(Format format) { return static_cast<Parts>(filling_of(format).parts * 0x0F); }
+
 std::vector<BlockUse> blocks_of(const Area& a) {
     const auto size = block_size(a.format);
     const auto [parts, filled] = filling_of(a.format);

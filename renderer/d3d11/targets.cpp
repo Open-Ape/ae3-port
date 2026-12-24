@@ -295,7 +295,9 @@ Target* Targets::source_of(Format format, std::uint32_t first, std::uint32_t wid
     };
     const int ph = is_16bit(format) ? 64 : 32;
     const auto page_at = [&](int x, int y) { return (first + static_cast<std::uint32_t>(y / ph) * width64 + static_cast<std::uint32_t>(x / 64)) % page_count; };
-    if (auto* const t = newest(page_at(rect.x0, rect.y0) * blocks_in_page); t && holds(*t)) return t;
+    const auto only_there = [&, parts = parts_of(format)](std::uint32_t block) { return (mirror_.missing(block) & parts) != 0; };
+    const auto corner = locate(format, first * blocks_in_page, width64, static_cast<std::uint32_t>(rect.x0), static_cast<std::uint32_t>(rect.y0)).byte / 256;
+    if (auto* const t = owner_[corner / blocks_in_page]; t && only_there(corner) && holds(*t)) return t;
 
     const auto size = block_size(format);
     std::vector<Cell> cells;
@@ -307,7 +309,7 @@ Target* Targets::source_of(Format format, std::uint32_t first, std::uint32_t wid
             if (!owner || !holds(*owner) || !has_newest(*owner, page)) continue;
             if (cells.empty()) cells = cells_of(format, ph);
             for (const auto& cell : cells) {
-                if (mirror_.holds(page * blocks_in_page + cell.block)) continue;
+                if (!only_there(page * blocks_in_page + cell.block)) continue;
                 const int x = left + cell.x, y = top + cell.y;
                 const auto part = intersection(rect, {x, y, x + static_cast<int>(size.width), y + static_cast<int>(size.height)});
                 if (!part.empty()) pixels[owner] += (part.x1 - part.x0) * (part.y1 - part.y0);

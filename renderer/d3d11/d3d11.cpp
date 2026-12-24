@@ -213,6 +213,9 @@ private:
 
 namespace {
 
+// Below this number a repeated region changes nothing: it keeps all bits of such a coordinate and sets none.
+[[nodiscard]] int plain_texels(const WrapAxis& axis) { return axis.max ? 0 : 1 << std::countr_one(axis.min); }
+
 // The texels between two coordinates that the wrapping lets through, as whole numbers. `size`: all that exist.
 [[nodiscard]] std::pair<int, int> reach(const WrapAxis& axis, int size, float low, float high) {
     const int least = axis.mode == Wrap::region_clamp ? axis.min : 0;
@@ -220,7 +223,10 @@ namespace {
     if (!(low > -1.0e6f && low < 1.0e6f && high > -1.0e6f && high < 1.0e6f)) return {least, most + 1};
     const int first = static_cast<int>(std::floor(low)), last = static_cast<int>(std::ceil(high)) - 1;
     // Of a coordinate the bits of `min` stay, and those of `max` are always there. A small number has no high bits, but one below 0 has all of them.
-    if (axis.mode == Wrap::region_repeat) return {0, first < 0 ? most + 1 : ((axis.min & static_cast<int>(std::bit_ceil(last + 1u) - 1)) | axis.max) + 1};
+    if (axis.mode == Wrap::region_repeat) {
+        if (first >= 0 && last < plain_texels(axis)) return {first, last + 1};
+        return {0, first < 0 ? most + 1 : ((axis.min & static_cast<int>(std::bit_ceil(last + 1u) - 1)) | axis.max) + 1};
+    }
     if (axis.mode == Wrap::repeat && (first < 0 || last >= size)) return {0, size};
     return {std::clamp(first, least, most), std::clamp(last, least, most) + 1};
 }
@@ -246,21 +252,24 @@ struct Reach {
         u0 = std::min(u0, x), u1 = std::max(u1, x), v0 = std::min(v0, y), v1 = std::max(v1, y);
         x0 = std::min<int>(x0, v.x), x1 = std::max<int>(x1, v.x), y0 = std::min<int>(y0, v.y), y1 = std::max<int>(y1, v.y);
     }
+    const auto once = [](const WrapAxis& axis, float low, float high, int size) {
+        if (axis.mode == Wrap::clamp || axis.mode == Wrap::region_clamp) return true;
+        return low >= 0 && high <= static_cast<float>(axis.mode == Wrap::repeat ? size : plain_texels(axis));
+    };
     // Filtering reaches half a texel further, but not in one sprite that is not enlarged: the outermost pixels read half a
     // step inside. A line more could belong to another picture and would have to be fetched for nothing.
     const bool one = sprites && vertices.size() == 4;
-    const float beside_u = !filtering || (one && (u1 - u0) * 16 >= static_cast<float>(x1 - x0)) ? 0 : 0.5f;
-    const float beside_v = !filtering || (one && (v1 - v0) * 16 >= static_cast<float>(y1 - y0)) ? 0 : 0.5f;
+    const bool inside_u = (!filtering || (one && (u1 - u0) * 16 >= static_cast<float>(x1 - x0))) && once(t.u, u0, u1, width);
+    const bool inside_v = (!filtering || (one && (v1 - v0) * 16 >= static_cast<float>(y1 - y0))) && once(t.v, v0, v1, height);
+    const float beside_u = !filtering || inside_u ? 0 : 0.5f, beside_v = !filtering || inside_v ? 0 : 0.5f;
     const auto [left, right] = reach(t.u, width, u0 - beside_u, u1 + beside_u);
     const auto [top, bottom] = reach(t.v, height, v0 - beside_v, v1 + beside_v);
-    const auto once = [](Wrap mode, float low, float high, int size) {
-        return mode == Wrap::repeat ? low >= 0 && high <= static_cast<float>(size) : mode != Wrap::region_repeat;
-    };
-    return {{left, top, right, bottom}, !beside_u && once(t.u.mode, u0, u1, width), !beside_v && once(t.v.mode, v0, v1, height)};
+    return {{left, top, right, bottom}, inside_u, inside_v};
 }
 
 // Whether the pixels of the game do not show a column or a line of the texture, nor anything behind it, but for what the filter mixes of it into the texel
-// before: that is half of the outermost pixels at most.
+// before: that is half of the outermost pixels at most. With the filter it counts what this renderer shows, which takes the middle of a pixel. Without one
+// it counts what the console shows, which takes its corner: so a copy that is shifted by half a pixel never needs the column.
 [[nodiscard]] bool only_mixed_in(const Texture& t, std::span<const Vertex> vertices, bool sprites, bool across, int texel) {
     const float end = static_cast<float>(texel) + (t.linear ? 0.5f : 0.0f);
     if (!sprites) return std::ranges::all_of(vertices, [&](const Vertex& v) { return place_in(t, v, across) <= end; });
@@ -270,7 +279,7 @@ struct Reach {
         if (first >= behind) continue;
         const float at = place_in(t, a, across), step = (place_in(t, b, across) - at) / static_cast<float>(behind - first);
         for (const int pixel : {(first + 15) / 16 * 16, (behind + 15) / 16 * 16 - 16}) // the outermost ones, of which only one can be the furthest
-            if (at + static_cast<float>(pixel - first) * step >= end) return false;
+            if (at + static_cast<float>(pixel + (t.linear ? 8 : 0) - first) * step >= end) return false;
     }
     return true;
 }
@@ -342,15 +351,23 @@ Direct3D11::Work::Source Direct3D11::Work::find_texture(const Texture& t, std::s
     };
     if (!exact_edges && inside_u) keep_inside(wrap_u, read.x0, read.x1);
     if (!exact_edges && inside_v) keep_inside(wrap_v, read.y0, read.y1);
+    const auto clamps = [](const WrapAxis& axis) { return axis.mode == Wrap::clamp || axis.mode == Wrap::region_clamp; };
+    const auto first = [](const WrapAxis& axis) { return axis.mode == Wrap::clamp ? 0 : axis.min; };
+    const bool several_u = read.x1 - read.x0 > 1, several_v = read.y1 - read.y0 > 1;
+    auto* target = target_at(t.format, t.block, t.width64, read);
+    Spare spare{false, false}, ends{false, false}; // with a coordinate that never begins again at the other side
+    if (target && !exact_edges) {
+        spare = {several_u && only_mixed_in(t, vertices, sprites, true, read.x1 - 1), several_v && only_mixed_in(t, vertices, sprites, false, read.y1 - 1)};
+        ends = {spare.column && clamps(wrap_u), spare.line && clamps(wrap_v)};
+        // If the card has nothing but these, the texture is none of the card's pictures. In one of them it would be made of large squares above factor 1.
+        if ((ends.column || ends.line) && !target_at(t.format, t.block, t.width64, {read.x0, read.y0, read.x1 - ends.column, read.y1 - ends.line})) target = nullptr;
+    }
     Source s;
-    if (auto* const target = target_at(t.format, t.block, t.width64, read)) {
-        const auto clamps = [](const WrapAxis& axis) { return axis.mode == Wrap::clamp || axis.mode == Wrap::region_clamp; };
-        const Spare spare{!exact_edges && only_mixed_in(t, vertices, sprites, true, read.x1 - 1), !exact_edges && only_mixed_in(t, vertices, sprites, false, read.y1 - 1)};
-        s = inside(*target, t.format, t.block, t.width64, read, {spare.column && clamps(wrap_u), spare.line && clamps(wrap_v)});
-        const auto first = [](const WrapAxis& axis) { return axis.mode == Wrap::clamp ? 0 : axis.min; };
+    if (target) {
+        s = inside(*target, t.format, t.block, t.width64, read, ends);
         if (s.target && s.read.x1 < read.x1 + s.x) keep_inside(wrap_u, first(wrap_u), s.read.x1 - s.x);
         if (s.target && s.read.y1 < read.y1 + s.y) keep_inside(wrap_v, first(wrap_v), s.read.y1 - s.y);
-        if (!s.target && !exact_edges && read.x1 - read.x0 > 1 && read.y1 - read.y0 > 1) {
+        if (!s.target && !exact_edges && several_u && several_v) {
             // The same for a picture that lies in a corner of a larger one, or whose coordinates begin again at its end: if the draw reads every
             // place only once, the last line of the target stands in for the one behind it.
             const auto [exact, once_u, once_v] = reach(t, vertices, sprites, false);
@@ -366,18 +383,21 @@ Direct3D11::Work::Source Direct3D11::Work::find_texture(const Texture& t, std::s
     const int across_all = 1 << t.log2_width, down_all = 1 << t.log2_height;
     int end_u = read.x1, end_v = read.y1;
     if (!s.target && !exact_edges) {
-        // Regions of this game often have one column and one line more than the texture, and the filter mixes them into its edge. If only the card has them,
-        // they are left out like those beside a copied picture.
+        // Regions of this game often have one column and one line more than the texture, and the filter mixes them into its edge. If they lie in blocks of
+        // their own, which only the card has, they are left out like those beside a copied picture. Not if that would cost the smaller pictures.
+        const auto block = block_size(t.format);
         const auto only_on_the_card = [&](int x0, int y0, int x1, int y1) {
             const auto u16 = [](int v) { return static_cast<std::uint16_t>(v); };
             return std::ranges::any_of(blocks_of({t.block, t.width64, t.format, u16(x0), u16(y0), u16(x1 - x0), u16(y1 - y0)}),
                                        [&](BlockUse b) { return (mirror.missing(b.number) & b.parts()) != 0; });
         };
-        const auto one_more = [](const WrapAxis& axis, int size, int end) { return axis.mode == Wrap::region_clamp && axis.min < size && end == size + 1; };
-        if (one_more(t.v, down_all, end_v) && only_on_the_card(read.x0, down_all, end_u, end_v) && only_mixed_in(t, vertices, sprites, false, down_all))
-            keep_inside(wrap_v, wrap_v.min, end_v = down_all);
-        if (one_more(t.u, across_all, end_u) && only_on_the_card(across_all, read.y0, end_u, end_v) && only_mixed_in(t, vertices, sprites, true, across_all))
-            keep_inside(wrap_u, wrap_u.min, end_u = across_all);
+        const auto alone = [&](const WrapAxis& axis, int begin, int texel, std::uint32_t size) {
+            return (axis.mode == Wrap::region_clamp || (axis.mode == Wrap::clamp && !t.levels)) && texel > begin && texel % static_cast<int>(size) == 0;
+        };
+        if (alone(wrap_v, read.y0, end_v - 1, block.height) && only_on_the_card(read.x0, end_v - 1, end_u, end_v) && only_mixed_in(t, vertices, sprites, false, end_v - 1))
+            --end_v, keep_inside(wrap_v, first(wrap_v), end_v);
+        if (alone(wrap_u, read.x0, end_u - 1, block.width) && only_on_the_card(end_u - 1, read.y0, end_u, end_v) && only_mixed_in(t, vertices, sprites, true, end_u - 1))
+            --end_u, keep_inside(wrap_u, first(wrap_u), end_u);
     }
     c.wrap_mode[0] = std::uint32_t(wrap_u.mode), c.wrap_mode[1] = std::uint32_t(wrap_v.mode);
     c.wrap_region[0] = wrap_u.min, c.wrap_region[1] = wrap_u.max, c.wrap_region[2] = wrap_v.min, c.wrap_region[3] = wrap_v.max;
@@ -406,13 +426,16 @@ Direct3D11::Work::Source Direct3D11::Work::find_texture(const Texture& t, std::s
             finish(scale, c.origin[0], c.origin[1], static_cast<std::uint32_t>(s.target->width * scale),
                    static_cast<std::uint32_t>(s.target->height * scale));
     } else {
-        // A region that goes on behind the texture is only loaded as far as the draw reads, in steps as with the rows: another picture may lie there.
-        const auto extent = [](const WrapAxis& axis, int size, int end) {
+        // A region that goes on behind the texture is only loaded as far as the draw reads, in steps as with the rows: another picture may lie there. It surely
+        // does if a column or a line has been left out: then nothing behind that is loaded.
+        const auto extent = [](const WrapAxis& axis, int size, int end, bool left_out) {
+            if (left_out) return static_cast<std::uint32_t>(end);
             if (axis.mode != Wrap::region_clamp && axis.mode != Wrap::region_repeat) return static_cast<std::uint32_t>(size);
             const int all = (axis.mode == Wrap::region_clamp ? std::max(axis.min, axis.max) : axis.min | axis.max) + 1;
             return static_cast<std::uint32_t>(std::min(all, std::max(size, (end + 63) / 64 * 64)));
         };
-        auto& loaded = textures.get(t.format, t.block, t.width64, extent(t.u, across_all, end_u), extent(t.v, down_all, end_v), static_cast<std::uint32_t>(end_v));
+        auto& loaded = textures.get(t.format, t.block, t.width64, extent(t.u, across_all, end_u, end_u < read.x1), extent(t.v, down_all, end_v, end_v < read.y1),
+                                    static_cast<std::uint32_t>(end_v));
         s.view = loaded.view.Get();
         s.lowest_alpha = loaded.lowest_alpha, s.highest_alpha = loaded.highest_alpha;
         if (across.possible && down.possible) {
@@ -687,8 +710,7 @@ void Direct3D11::Work::draw(const Draw& d) {
 void Direct3D11::Work::copy(const Copy& c) {
     const auto from_blocks = blocks_of(c.from), to_blocks = blocks_of(c.to);
     const PixelRect all{c.from.x, c.from.y, c.from.x + c.from.width, c.from.y + c.from.height};
-    const auto source = targets.newest(from_blocks.front().number)
-                            ? find_target(c.from.format, c.from.block, c.from.width64, all) : Source{};
+    const auto source = find_target(c.from.format, c.from.block, c.from.width64, all);
     if (source.target && c.from.format == c.to.format && !is_indexed(c.to.format) && c.from.format != Format::C24 &&
         c.to.block % blocks_in_page == 0) {
         auto& to = targets.get(c.to.block / blocks_in_page, c.to.width64, c.to.format, false, c.to.y + c.to.height);
@@ -727,8 +749,7 @@ void Direct3D11::Work::start_download(const Area& from) {
     downloaded_.clear(), downloading_.reset();
     const auto blocks = blocks_of(from);
     const PixelRect all{from.x, from.y, from.x + from.width, from.y + from.height};
-    const auto source = !is_indexed(from.format) && targets.newest(blocks.front().number)
-                            ? find_target(from.format, from.block, from.width64, all) : Source{};
+    const auto source = !is_indexed(from.format) ? find_target(from.format, from.block, from.width64, all) : Source{};
     if (!source.target) {
         downloaded_ = read_area(mirror.read(blocks), from);
         return;
@@ -770,7 +791,7 @@ void Direct3D11::Work::show(const Display& display, ID3D11RenderTargetView* to, 
     if (!p.width || !p.height || !where.width || !where.height) return;
     const auto width64 = std::max<std::uint32_t>(p.width64, 1);
     const PixelRect all{p.x, p.y, p.x + p.width, p.y + p.height};
-    auto source = targets.newest(p.block) ? find_target(p.format, p.block, width64, all) : Source{};
+    auto source = find_target(p.format, p.block, width64, all);
     int factor = 1;
     if (source.target) {
         targets.need(*source.target, source.read);

@@ -233,7 +233,8 @@ void Palettes::load(const PaletteLoad& load) {
         fill_palette(memory_, load, [&](std::uint32_t x, std::uint32_t y) {
             return known.places.emplace_back(locate(load.format, load.block, width64, x, y).byte);
         });
-    const std::uint32_t aside = put_aside(load, blocks);
+    // If a draw has waited for just these colours before, the next one probably would too. So now they go into the memory, where all later loads find them.
+    const std::uint32_t aside = known.waited && mirror_.unchanged_since(known.waited, blocks) ? 0 : put_aside(load, blocks);
     if (aside) {
         any_from_card_ = true;
         fill_palette(from_card_, load, [&](std::uint32_t, std::uint32_t) {
@@ -258,7 +259,7 @@ Palettes::Done& Palettes::done(const PaletteLoad& load) {
     if (done_.size() > 4096) done_.clear();
     auto& known = done_[key];
     if (!known.blocks.empty() && known.load == load) return known;
-    known.load = load, known.time = 0, known.places.clear();
+    known.load = load, known.time = known.waited = 0, known.places.clear();
     const auto entries = load.four_bit ? 16u : 256u;
     const auto width64 = load.straight ? std::max<std::uint8_t>(load.width64, 1) : std::uint8_t{1};
     // Of a square, 16 entries are two rows of 8.
@@ -292,7 +293,7 @@ std::uint16_t Palettes::put_aside(const PaletteLoad& load, std::span<const Block
     std::size_t free = 0;
     while (free < aside_.size() && std::ranges::any_of(from_card_, [&](auto n) { return (n & ~only_alpha) == static_cast<int>(free + 1); })) ++free;
     if (free == aside_.size()) aside_.push_back({load, pipeline_.texture(DXGI_FORMAT_R8G8B8A8_UNORM, size, size, 0, D3D11_USAGE_STAGING)});
-    aside_[free].load = load;
+    aside_[free].load = load, aside_[free].time = mirror_.now();
     const auto at = [&](int v) { return static_cast<UINT>(v * scale_); };
     const D3D11_BOX box{at(x), at(y), 0, at(x) + size, at(y) + size, 1};
     pipeline_.context->CopySubresourceRegion(aside_[free].colours.Get(), 0, 0, 0, 0, target->texture.Get(), 0, &box);
@@ -301,7 +302,8 @@ std::uint16_t Palettes::put_aside(const PaletteLoad& load, std::span<const Block
 
 void Palettes::bring(std::uint16_t mark) {
     const auto number = static_cast<std::uint16_t>(mark & ~only_alpha);
-    const auto& [load, from] = aside_[number - 1u];
+    const auto& [load, from, time] = aside_[number - 1u];
+    done(load).waited = time;
     D3D11_MAPPED_SUBRESOURCE mapped;
     check(pipeline_.context->Map(from.Get(), 0, D3D11_MAP_READ, 0, &mapped), pipeline_.device.Get(), "Map");
     ++counts_.read_backs;

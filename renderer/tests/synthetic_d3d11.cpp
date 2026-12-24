@@ -70,11 +70,15 @@ public:
         t.combine = Combine::decal;
         t.alpha0 = 0x23, t.alpha1 = 0x9A;
     }
-    void upload(const Area& to) {
-        std::vector<std::uint8_t> data(std::size_t{to.width} * to.height * bits_in_transfer(to.format) / 8);
-        for (auto& byte : data) byte = static_cast<std::uint8_t>(random() >> 7);
+    void upload(const Area& to) { upload(to, some(to)); }
+    void upload(const Area& to, const std::vector<std::uint8_t>& data) {
         const Upload u{to, 0, std::uint32_t{to.width} * to.height, data};
         software.upload(u), card->upload(u);
+    }
+    std::vector<std::uint8_t> some(const Area& to) { // random numbers for it
+        std::vector<std::uint8_t> data(std::size_t{to.width} * to.height * bits_in_transfer(to.format) / 8);
+        for (auto& byte : data) byte = static_cast<std::uint8_t>(random() >> 7);
+        return data;
     }
     void copy(const Copy& c) { software.copy(c), card->copy(c); }
     void palette(const PaletteLoad& p) { software.flush_textures(), software.load_palette(p), card->load_palette(p); }
@@ -109,6 +113,13 @@ public:
     std::unique_ptr<Direct3D11> card;
     State state;
 };
+
+// What a window shows of a picture that begins with a page, one point for each of the card's
+std::vector<std::uint8_t> shown(ID3D11Device* device, Pair& p, unsigned page, unsigned scale, Format format = Format::C32) {
+    Screen screen(device, width * scale, height * scale);
+    p.card->show({{static_cast<std::uint16_t>(page * 32), width / 64, format, 0, 0, width, height}, false}, screen.view.Get(), {0, 0, screen.width, screen.height});
+    return screen.pixels(device);
+}
 
 void blending(ID3D11Device* device) {
     std::map<int, std::size_t> by;
@@ -829,23 +840,28 @@ void turned_sprites(ID3D11Device* device) {
 void smaller_pictures(ID3D11Device* device) {
     constexpr unsigned palette_block = 16000;
     constexpr std::array<std::uint32_t, 5> colours{0, 0x80000040, 0x80004000, 0x80400000, 0x80404040}; // of the numbers 1 to 4
-    for (const unsigned scale : {1u, 4u}) {
+    for (const auto& [scale, over] : {std::pair{1u, false}, {4u, false}, {1u, true}, {4u, true}}) { // over: a picture of the card lies there, of which the colours stay
         Pair p(device, 25, scale);
+        if (over) {
+            p.state.frame = {texture_page, 2, Format::C32, 0};
+            p.texture(Format::C32, 0), p.sprite(0, 0, 128, 128, 0, 0);
+            p.state.frame = {frame_page, width / 64, Format::C32, 0};
+        }
+        const auto format = over ? Format::P8H : Format::P8;
         std::vector<std::uint8_t> bytes(256 * 4);
         std::memcpy(bytes.data(), colours.data(), sizeof colours);
         p.card->upload({{palette_block, 1, Format::C32, 0, 0, 16, 16}, 0, 256, bytes});
         p.card->load_palette({palette_block, Format::C32});
-        p.texture(Format::P8);
+        p.texture(format);
         auto& t = p.state.texture;
         t.width64 = 2, t.log2_width = t.log2_height = 7, t.linear = true, t.texel_coordinates = false, t.palette = {Format::C32};
         t.levels = 3, t.mix_levels = true;
         for (unsigned level = 0; level < 4; ++level) {
             const auto size = static_cast<std::uint16_t>(128 >> level);
-            const auto block = static_cast<std::uint16_t>(texture_page * 32 + 64 * level);
-            const auto width64 = static_cast<std::uint8_t>(level ? 2 : 2);
+            const auto block = static_cast<std::uint16_t>(texture_page * 32 + (over ? 256 : 64) * level);
             const std::vector<std::uint8_t> own(std::size_t{size} * size, static_cast<std::uint8_t>(level + 1));
-            p.card->upload({{block, width64, Format::P8, 0, 0, size, size}, 0, std::uint32_t{size} * size, own});
-            if (level) t.smaller[level - 1] = {block, width64};
+            p.card->upload({{block, 2, format, 0, 0, size, size}, 0, std::uint32_t{size} * size, own});
+            if (level) t.smaller[level - 1] = {block, 2};
         }
         // A square of so many points shows the whole texture, at the distance 1 / q
         const auto shown = [&](unsigned size, float q) {
@@ -856,8 +872,11 @@ void smaller_pictures(ID3D11Device* device) {
                 v.push_back(one);
             }
             p.draw(Kind::triangles, v);
-            p.card->write_back();
-            return p.cards.read(Format::C32, 0, width / 64, size / 2, size / 2);
+            const auto middle = static_cast<std::uint16_t>(size / 2);
+            const auto bytes = p.card->download({0, width / 64, Format::C32, middle, middle, 1, 1}); // all pictures stay on the card
+            std::uint32_t colour;
+            std::memcpy(&colour, bytes.data(), sizeof colour);
+            return colour;
         };
         for (unsigned level = 0; level < 4; ++level) {
             const auto q = 1.0f / static_cast<float>(1u << level);
@@ -1082,10 +1101,11 @@ void unread_rows(ID3D11Device* device) {
 }
 
 // A picture of the card is copied with a shift of half a pixel, so that the filter reads a column and a line beside it, and another picture of the
-// card lies behind it. Factor 1 has to mix them in as the memory has them, if that is asked for. Otherwise nothing may be fetched for them.
+// card lies behind it. Factor 1 has to mix them in as the memory has them, if that is asked for. Otherwise nothing may be fetched for them, also if the copy is
+// turned round. Without a filter such a copy shows neither of them on the console.
 void shifted_copies(ID3D11Device* device) {
     for (const auto& [scale, exact] : {std::pair{1u, true}, {1u, false}, {2u, true}, {4u, true}})
-        for (const auto mode : {Wrap::clamp, Wrap::region_clamp}) {
+        for (const auto& [mode, linear, turned] : {std::tuple{Wrap::clamp, true, false}, {Wrap::region_clamp, true, false}, {Wrap::region_clamp, true, true}, {Wrap::region_clamp, false, false}}) {
             Pair p(device, 17, scale, exact);
             constexpr unsigned page = 64;
             const std::vector<std::uint8_t> grey(std::size_t{width} * 64 * 4, 0x80);
@@ -1097,9 +1117,9 @@ void shifted_copies(ID3D11Device* device) {
             p.state.frame.page = frame_page;
             p.texture(Format::C32, page * 32);
             auto& t = p.state.texture;
-            t.linear = true, t.u.mode = t.v.mode = mode, t.u.max = width, t.v.max = 64;
+            t.linear = linear, t.u.mode = t.v.mode = mode, t.u.max = width, t.v.max = 64;
             (void)p.card->take_counts();
-            auto a = Pair::vertex(0, 0), b = Pair::vertex(width, 64);
+            auto a = Pair::vertex(turned ? width : 0, 0), b = Pair::vertex(turned ? 0 : width, 64);
             a.u = a.v = 8, b.u = width * 16 + 8, b.v = 64 * 16 + 8;
             p.draw(Kind::sprites, {a, b});
             if (scale == 1 && exact) {
@@ -1295,6 +1315,24 @@ void behind_a_texture(ID3D11Device* device) {
             const auto r = p.compare();
             if (r.highest > 1) throw std::runtime_error("behind a texture " + std::to_string(i) + ": " + std::to_string(r.different) + " by up to " + std::to_string(r.highest));
         }
+    for (const auto& [scale, exact] : {std::pair{1u, false}, {3u, true}})
+        for (const int bits : {3, 4, 5, 6, 7}) { // small textures with one column and one line more, all around which a picture of the card lies
+            Pair p(device, 26, scale, exact);
+            constexpr unsigned page = 64;
+            const auto size = static_cast<std::uint16_t>(1 << bits);
+            p.palette({8000, Format::C32});
+            p.state.frame.page = page, p.texture(Format::C32), p.cover(), p.state.frame.page = frame_page;
+            p.upload({page * 32, 2, Format::P8, 0, 0, size, size});
+            p.texture(Format::P8, page * 32);
+            auto& t = p.state.texture;
+            t.palette = {Format::C32, 0, false}, t.linear = true, t.width64 = 2, t.log2_width = t.log2_height = static_cast<std::uint8_t>(bits);
+            t.u = t.v = WrapAxis{Wrap::region_clamp, 0, size};
+            auto a = Pair::vertex(0, 0), b = Pair::vertex(std::min<int>(2 * size, width), std::min<int>(2 * size, height));
+            b.u = static_cast<std::uint16_t>(size * 16), b.v = static_cast<std::uint16_t>((b.y - a.y) / 2);
+            (void)p.card->take_counts();
+            p.draw(Kind::sprites, {a, b});
+            CHECK(p.card->take_counts().read_backs == 0);
+        }
     Pair p(device, 27);
     for (const int lines : {1, 2, 3, 32, 33, 63, 64, 65, 66, 127, 128}) { // around the numbers from which on a coordinate has one bit more
         p.texture(Format::C32);
@@ -1327,6 +1365,115 @@ void beside_a_picture(ID3D11Device* device) {
         }
 }
 
+// Textures that are sent whole to where the card has drawn a picture. The top bytes of the picture stay, or its colours, or it goes on behind the texture. Such a
+// texture is the memory's, as it would be anywhere else: read in the picture of the card it would be made of large squares above factor 1.
+void sent_over_a_picture(ID3D11Device* device) {
+    constexpr std::uint16_t page = 64, elsewhere = 200;
+    for (const auto& [scale, exact] : {std::pair{1u, true}, {1u, false}, {3u, true}})
+        for (const auto format : {Format::C24, Format::P8H, Format::C32, Format::C16}) {
+            const bool whole = format == Format::C32 || format == Format::C16, left_out = whole && !(exact && scale == 1);
+            const std::uint16_t lines = format == Format::C16 ? 64 : 32; // one row of pages
+            Pair p(device, 30, scale, exact);
+            p.palette({8000, Format::C32});
+            p.state.frame = {page, width / 64, whole ? format : Format::C32, 0};
+            p.texture(Format::C32), p.cover();
+            const auto data = p.some({0, width / 64, format, 0, 0, width, lines});
+            (void)p.card->take_counts();
+            for (const auto at : {page, elsewhere}) p.upload({static_cast<std::uint16_t>(at * 32), width / 64, format, 0, 0, width, lines}, data);
+            for (const auto at : {page, elsewhere}) {
+                p.state.frame = {static_cast<std::uint16_t>(at == page ? 0 : 16), width / 64, Format::C32, 0};
+                p.texture(format, at * 32u);
+                auto& t = p.state.texture;
+                t.log2_height = lines == 64 ? 6 : 5, t.linear = true, t.use_alpha = false, t.palette = {Format::C32, 0, false}, t.u.mode = Wrap::clamp;
+                t.v = {Wrap::region_clamp, 0, static_cast<std::uint16_t>(at == page && left_out ? lines : lines - 1)}; // a line of the picture as well, which is left out
+                auto a = Pair::vertex(0, 0), b = Pair::vertex(width, height);
+                b.u = 64 * 16, b.v = static_cast<std::uint16_t>(lines * 16); // four times as wide
+                p.draw(Kind::sprites, {a, b});
+            }
+            CHECK(p.card->take_counts().read_backs == 0);
+            CHECK(shown(device, p, 0, scale) == shown(device, p, 16, scale));
+        }
+    for (const auto format : {Format::C24, Format::C32}) { // and what is shown at once
+        Pair p(device, 31, 3);
+        p.texture(Format::C32), p.cover();
+        const auto data = p.some({0, width / 64, format, 0, 0, width, height});
+        (void)p.card->take_counts();
+        for (const auto at : {frame_page, unsigned{elsewhere}}) p.upload({static_cast<std::uint16_t>(at * 32), width / 64, format, 0, 0, width, height}, data);
+        CHECK(shown(device, p, frame_page, 3, format) == shown(device, p, elsewhere, 3, format));
+        CHECK(p.card->take_counts().read_backs == 0);
+    }
+}
+
+// A little is sent to where a picture of the card begins. The rest is still the card's, and it can show, copy and give back the picture without waiting.
+void sent_to_the_beginning(ID3D11Device* device) {
+    for (const unsigned scale : {1u, 3u})
+        for (const Area& area : {Area{0, width / 64, Format::C32, 0, 0, 64, 32}, Area{0, 1, Format::P4, 0, 0, 32, 16}}) { // a page of it, or a block
+            Pair p(device, 32, scale);
+            p.texture(Format::C32), p.cover();
+            p.upload(area);
+            (void)p.card->take_counts();
+            const auto pixels = shown(device, p, frame_page, scale);
+            const Area all{0, width / 64, Format::C32, 0, 0, width, height};
+            p.copy({all, {32 * 32, width / 64, Format::C32, 0, 0, width, height}, false, false});
+            p.software.start_download(all), p.card->start_download(all);
+            CHECK(p.card->take_counts().read_backs == 0);
+            CHECK(p.card->finish_download() == p.software.finish_download());
+            for (unsigned y = 0; y < height; ++y)
+                for (unsigned x = 0; x < width; ++x)
+                    for (unsigned c = 0; c < 3; ++c)
+                        CHECK(pixels[(std::size_t{y} * scale * width + x) * scale * 4 + c] == (p.mine.read(Format::C32, 0, width / 64, x, y) >> c * 8 & 255));
+            p.check_equal("sent to the beginning");
+        }
+}
+
+// Only a part of a palette has been sent, the rest belongs to a picture of the card, and the game loads it again and again without sending it anew. The first draw
+// has to wait for the rest. The next load may put it into the memory for good, and then nobody waits any more until the card draws there again.
+void part_of_a_palette(ID3D11Device* device) {
+    constexpr std::uint16_t page = 64;
+    for (const bool alpha : {false, true}) { // of 256 colours the second half is missing, or of 16 the alpha
+        Pair p(device, 33);
+        for (int round = 0; round < 3; ++round) {
+            p.state.frame = {page, width / 64, Format::C32, 0};
+            p.texture(Format::C32), p.sprite(0, 0, width, 64, 0, round);
+            if (alpha) p.upload({page * 32, 1, Format::C24, 0, 0, 8, 2});
+            else p.upload({page * 32, 1, Format::C32, 0, 0, 16, 8});
+            p.state.frame = {frame_page, width / 64, Format::C32, 0};
+            (void)p.card->take_counts();
+            for (int i = 0; i < 6; ++i) {
+                p.palette({page * 32, Format::C32, alpha});
+                p.texture(alpha ? Format::P4 : Format::P8), p.state.texture.palette = {Format::C32, 0, false};
+                p.cover();
+                CHECK(p.card->take_counts().read_backs <= (i < 2 ? 1u : 0u));
+            }
+            if (round) p.check_equal("part of a palette"); // not after the first one: then the picture is still the card's
+        }
+    }
+}
+
+// One sprite that shows a repeated region at its own size, or a region with a bit that is always set. The line behind the last one that it shows is another one than the first of the
+// region, which is black here, and than those that nobody reads, which are black as well: above factor 1 none of them may come into the last lines of the sprite.
+void repeated_regions(ID3D11Device* device) {
+    for (const unsigned scale : {1u, 3u})
+        for (const auto always : {std::uint16_t{0}, std::uint16_t{128}})
+            for (const bool pieces : {false, true}) {
+                Pair p(device, 34, scale);
+                std::vector<std::uint8_t> lines(std::size_t{width} * 256 * 4);
+                for (std::size_t i = 0; i < lines.size(); ++i) {
+                    const auto line = i / (width * 4);
+                    lines[i] = line > always && line < always + 128u ? 0xFF : 0;
+                }
+                const std::uint16_t first = pieces ? 1 : 256; // lines in the first piece
+                p.upload({texture_page * 32, width / 64, Format::C32, 0, 0, width, first}, {lines.begin(), lines.begin() + std::ptrdiff_t{first} * width * 4});
+                if (pieces) p.upload({texture_page * 32, width / 64, Format::C32, 0, 1, width, 255}, {lines.begin() + width * 4, lines.end()});
+                p.texture(Format::C32);
+                p.state.texture.linear = true, p.state.texture.v = {Wrap::region_repeat, 127, always};
+                p.sprite(0, 0, width, 64, 0, 0);
+                const auto pixels = shown(device, p, frame_page, scale);
+                for (std::size_t y = 32 * scale; y < 64 * scale; ++y)
+                    for (std::size_t c = 0; c < 3; ++c) CHECK(pixels[(y * width * scale + 100) * 4 + c] == 0xFF);
+            }
+}
+
 } // namespace
 
 int main(int count, char** arguments) try {
@@ -1349,7 +1496,8 @@ int main(int count, char** arguments) try {
         {"copies and targets as textures", reuse}, {"lifetimes", long_life}, {"limits", limits}, {"other widths", other_widths}, {"edges of sprites", sprite_edges}, {"turned sprites", turned_sprites}, {"smaller pictures", smaller_pictures}, {"refused", refused}, {"showing", showing}, {"places and fields", places_and_fields}, {"reading back", reading_back}, {"palettes", palettes},
         {"showing exactly", showing_exactly}, {"rows that nobody reads", unread_rows}, {"copies with a shift", shifted_copies}, {"shown edges", shown_edges},
         {"small uploads into a picture", small_uploads}, {"two widths", two_widths}, {"beside a picture", beside_a_picture}, {"colours as alpha", colours_as_alpha},
-        {"alpha of a palette", alpha_of_a_palette}, {"behind a texture", behind_a_texture},
+        {"alpha of a palette", alpha_of_a_palette}, {"behind a texture", behind_a_texture}, {"sent over a picture", sent_over_a_picture},
+        {"sent to the beginning", sent_to_the_beginning}, {"part of a palette", part_of_a_palette}, {"repeated regions", repeated_regions},
         {"nothing of the source", nothing_of_the_source}, {"palettes that stay", palettes_that_stay},
         {"starting again with another device", starting_again}};
     if (count > 4) first_life = static_cast<unsigned>(std::stoul(arguments[3])), lives = static_cast<unsigned>(std::stoul(arguments[4]));

@@ -75,7 +75,8 @@ public:
         return mirror_.holds(block) ? nullptr : owner_[block / blocks_in_page];
     }
     // The target from which a rectangle in a picture that begins at `page` can be read, because the picture lies in it: the one that has the newest bytes
-    // where the rectangle begins, or else the one with most of them. Often there is none.
+    // where the rectangle begins, or else the one with most of them. None if the memory has everything that is read: a picture that has been sent whole does
+    // not become one of the card's because an older one lies below it, whose top bytes, for example, nobody has replaced.
     [[nodiscard]] Target* source_of(Format format, std::uint32_t page, std::uint32_t width64, const PixelRect& rect) const;
     // Whether another target has the newest bytes of a page that a rectangle touches.
     [[nodiscard]] bool others_have(const Target& target, const PixelRect& rect) const;

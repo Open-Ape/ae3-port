@@ -4,6 +4,8 @@
 #include <array>
 #include <map>
 
+#include <emmintrin.h>
+
 namespace renderer::d3d11 {
 namespace {
 
@@ -20,6 +22,28 @@ std::vector<Cell> cells_of(Format format, int page_height) {
         for (std::uint32_t x = 0; x < 64; x += size.width)
             cells.push_back({static_cast<int>(x), static_cast<int>(y), locate(format, 0, 1, x, y).byte / 256});
     return cells;
+}
+
+// A whole page of 32-bit colours. A block has two of its rows in turn, two pixels of each, so both are read together. Gives back the highest alpha.
+[[nodiscard]] std::uint32_t read_page(const std::uint8_t* page, std::span<const Cell> cells, std::uint32_t* to, int pitch) {
+    auto highest = _mm_setzero_si128();
+    for (const auto& cell : cells) {
+        const auto* from = page + cell.block * 256;
+        auto* row = to + cell.y * pitch + cell.x;
+        for (int y = 0; y < 8; y += 2) {
+            for (int x = 0; x < 8; x += 4) {
+                const auto a = _mm_loadu_si128(reinterpret_cast<const __m128i*>(from));
+                const auto b = _mm_loadu_si128(reinterpret_cast<const __m128i*>(from + 16));
+                from += 32;
+                _mm_storeu_si128(reinterpret_cast<__m128i*>(row + y * pitch + x), _mm_unpacklo_epi64(a, b));
+                _mm_storeu_si128(reinterpret_cast<__m128i*>(row + (y + 1) * pitch + x), _mm_unpackhi_epi64(a, b));
+                highest = _mm_max_epu8(highest, _mm_max_epu8(a, b));
+            }
+        }
+    }
+    highest = _mm_max_epu8(highest, _mm_srli_si128(highest, 8));
+    highest = _mm_max_epu8(highest, _mm_srli_si128(highest, 4));
+    return static_cast<std::uint32_t>(_mm_cvtsi128_si32(highest)) >> 24;
 }
 
 // What a target can take from the memory, of the parts of a block that are there. Only 32-bit colours have the top bytes in a channel of their own, and a depth of
@@ -239,6 +263,13 @@ void Targets::need(Target& t, const PixelRect& rect, bool replaced) {
         };
         std::uint32_t highest = 0;
         for (const auto& page : wanted) {
+            if (page.whole && t.format == Format::C32) {
+                const auto* from = memory.bytes().data() + page.page * Memory::page_size;
+                auto* to = words.data() + (page.y - area.y0) * w + (page.x - area.x0);
+                highest = std::max(highest, read_page(from, cells, to, w));
+                add_quad(3, page.x, page.y, 64, ph);
+                continue;
+            }
             for (const auto& cell : cells) {
                 const auto what = [parts = page.parts[cell.block]](int column) { return (parts >> column & 1) | (parts >> (column + 4) & 1) << 1; };
                 for (int y = 0; y < bh; ++y) {

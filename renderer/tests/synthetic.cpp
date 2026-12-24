@@ -581,7 +581,7 @@ void layers() {
     d3d11::Layers layers;
     for (unsigned draw = 0; draw < 600; ++draw) {
         // From tiny to as large as positions can be, all in one place or all over the picture, with common corners or without. Some are just as large as what
-        // still fits into numbers of 16 bits.
+        // still fits into numbers of 16 bits, and reach only a little over the edge of the next one.
         const bool limit = draw % 10 == 4;
         const unsigned count = draw % 100 == 99 ? 2500 : 1 + number(250), size = limit ? 16382 + number(5) : 2u << number(16), spread = 1u << (8 + number(9)),
                        grid = limit ? 1 : 1u << number(8);
@@ -589,7 +589,8 @@ void layers() {
         std::vector<Vertex> vertices;
         std::vector<std::uint32_t> indices;
         for (unsigned i = 0; i < count; ++i) {
-            const unsigned x = number(spread), y = number(spread);
+            const auto place = [&] { return limit ? number(3) * (size - 1 - number(3)) : number(spread); };
+            const unsigned x = place(), y = place();
             const bool goes_on = i && number(3) == 0; // shares an edge with the last one
             for (unsigned k = goes_on ? 2 : 0; k < 3; ++k) {
                 Vertex v;

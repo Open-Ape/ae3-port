@@ -169,6 +169,16 @@ if(BUILD_TESTING)
         target_link_libraries(card_load_tests PRIVATE ae3_renderer_d3d11 d3d11)
         add_test(NAME program_card_load COMMAND card_load_tests)
 
+        # The window of the program with its drawing thread, without a game. The test looks into both
+        add_executable(screen_tests tests/screen_tests.cpp program/card_load.cpp program/drawing_thread.cpp program/speed.cpp ../renderer/tests/png.cpp)
+        target_link_libraries(screen_tests PRIVATE ae3_console ae3_renderer_programs ae3_renderer_window)
+        target_compile_options(screen_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+        set_source_files_properties(tests/screen_tests.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
+        foreach(part finer restored end)
+            add_test(NAME program_screen_${part} COMMAND screen_tests ${part})
+            set_tests_properties(program_screen_${part} PROPERTIES TIMEOUT 60)
+        endforeach()
+
         # What is said about a file that is not the disc
         add_executable(disc_tests tests/disc_tests.cpp program/which_disc.cpp)
         target_compile_features(disc_tests PRIVATE cxx_std_20)

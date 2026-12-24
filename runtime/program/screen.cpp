@@ -229,6 +229,7 @@ struct Screen::Parts { // they go in the opposite order
     Fineness fineness; // for a scale that nobody has set
     double card_time = 0, card_longest = 0; // seconds that the card has worked
     double card_now = 1;                    // for one of the last fields; long, as long as it has not said anything
+    std::size_t unseen = 0;                 // so many of its next answers are about a minimized window
     std::uint64_t card_fields = 0;          // for so many fields
     std::string card;
     bool shown = false;
@@ -294,6 +295,7 @@ Screen::~Screen()
     try {
         if (const auto problem = graphics.settle()) // no list draws from here on
             std::rethrow_exception(problem);
+        parts_->drawing.run([] {}); // and the last picture is on its way, with the times that are told below
     } catch (const std::exception &problem) { // of the last field: no other field has come to hear of it
         tell("The last lists could not be drawn: %s", problem.what());
     }
@@ -339,8 +341,8 @@ void Screen::make_device(bool again)
             p.had_card |= p.card_number != 0;
             p.looks_for_better = again && p.had_card;
             p.fineness.new_card(again || !p.card_number || renderer::is_integrated(device.Get())); // a card that was lost may have had too much to do
-            p.looked = renderer::Presenter::now();
             p.card_now = 1;
+            p.looked = renderer::Presenter::now();
             p.scale = 0;
             fit_scale();
             p.new_device = true;
@@ -418,12 +420,18 @@ void Screen::draw(bool shows, bool late, const std::array<std::uint64_t, 15> &r,
         p.read_backs += done.read_backs;
         const auto end_of_field = [&] { // the card gets no further behind, also where nothing is shown
             const double seconds = p.load.field_ends(p.presenter->device());
+            if (minimized) // a picture that nobody sees stays as fine as it is, and the card's answers come some fields later
+                p.unseen = CardLoad::most_on_their_way;
+            const bool counts = !minimized && !std::exchange(p.unseen, p.unseen - (p.unseen > 0));
             if (seconds < 0)
                 return;
             p.card_time += seconds, p.card_fields++, p.card_now = seconds;
             p.card_longest = std::max(p.card_longest, seconds);
-            if (!p.options.scale && !minimized) // a picture that nobody sees stays as fine as it is
-                p.fineness.field({seconds, p.scale, p.wanted, done.draws, late});
+            if (p.options.scale || !counts)
+                return;
+            p.fineness.field({seconds, p.scale, p.wanted, done.draws, late});
+            if (p.fineness.most() > p.scale) // now, while there is nothing to draw: the next field can be the first of a stage
+                fit_scale();
         };
         if (!shows || (minimized && !saves)) {
             p.backend->not_shown();

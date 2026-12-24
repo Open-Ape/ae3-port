@@ -202,7 +202,7 @@ it waits until the game draws nothing, as it does while it loads.
 Such a card shares the memory, and in a laptop the power, with the processor, and newer drivers of Intel hold a finished picture back for a while. Its own time knows nothing of that. So its picture
 also gets coarser when pictures are late too often: after three seconds with four of them each, or after nine with two. Late means what the player sees, a picture that stays for two refreshes or is
 left out, and not a field that has taken longer than usual. The reason can be another program, so it may try again after five minutes, then after ten, and so on. What nobody sees is not judged: a
-minimized window, or a picture that is about to get coarser.
+minimized window, also not in the first fields after it, because the card answers later, or a picture that is about to get coarser.
 
 ## Trying the window
 

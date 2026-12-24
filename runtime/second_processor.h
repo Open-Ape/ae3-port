@@ -85,6 +85,8 @@ public:
 
     virtual std::uint32_t disc_sectors() = 0;
     virtual bool read_disc(std::uint32_t sector, std::uint32_t count, std::uint8_t *to) = 0; // 2,048 bytes each
+    // The console's drive begins to read these. read_disc() asks for them when it would have them. A drive of this computer has that time to get to their place.
+    virtual void disc_read_begins(std::uint32_t sector, std::uint32_t count) { (void)sector, (void)count; }
 
     virtual Pad pad(unsigned port) = 0; // 0 and 1
     virtual void rumble(unsigned port, bool small, std::uint8_t large) = 0;

@@ -29,6 +29,7 @@ public:
 
     std::uint32_t disc_sectors() override { return disc_.sectors(); }
     bool read_disc(std::uint32_t sector, std::uint32_t count, std::uint8_t *to) override { return disc_.read(sector, count, to); }
+    void disc_read_begins(std::uint32_t sector, std::uint32_t count) override { disc_.expect(sector, count); }
     Pad pad(unsigned port) override;
 
     // What a player has done, from a file: lines with the number of a field, and from this field on the pad's bytes: two for the buttons, where

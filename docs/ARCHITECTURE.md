@@ -33,7 +33,7 @@ one of them has a bug.
 | `ipu/` | The picture chip that decodes the movies | C++20 |
 | `platform/` | Controllers, sound device and settings of the PC | C++20 |
 | `renderer/` | Draws the game's lists, exactly or with the graphics card, and shows the picture | C++20, Direct3D 11 |
-| `host/` | Reading a disc image, and first versions of controller, memory card and timing | C++20 |
+| `host/` | First versions of disc reader, controller, memory card and timing, with their tests. The program has its own now | C++20 |
 | `testboard/` | Runs single functions against recordings of the original and shows what is the same | C++20 (clang) |
 
 Together they make one program, `ae3-port.exe`, and the compiled game beside it. [Open-Ape](https://github.com/Open-Ape/open-ape), the launcher

@@ -62,6 +62,7 @@ void Drive::stop(std::uint64_t time, std::function<void()> ended) {
 void Drive::read(Read read, Arrived arrived, Ended ended) {
     if (read.count == 0) unfinished("a read of no sectors");
     begin();
+    board_.outside().disc_read_begins(read.first, read.count);
     current_ = read;
     began_ = board_.now();
     head_before_ = head_;

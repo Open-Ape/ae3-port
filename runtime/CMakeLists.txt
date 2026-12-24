@@ -37,8 +37,7 @@ if(alone)
     target_compile_options(ae3_console PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
 
     add_executable(ae3-port program/main.cpp program/again.cpp program/chase.cpp program/coverage.cpp program/disc_image.cpp program/drawing_thread.cpp program/options.cpp program/patches.cpp program/pictures.cpp program/player.cpp
-                    program/profile.cpp program/screen.cpp program/speed.cpp program/steering.cpp program/waiting.cpp program/world.cpp ../host/src/disc.cpp ../renderer/tests/png.cpp)
-    target_include_directories(ae3-port PRIVATE ../host/include)
+                    program/profile.cpp program/screen.cpp program/speed.cpp program/steering.cpp program/waiting.cpp program/world.cpp ../renderer/tests/png.cpp)
     target_link_libraries(ae3-port PRIVATE ae3_console ae3_services ae3_renderer_programs ae3_renderer_window platform dbghelp shell32)
     # Its version, its picture and what Windows shows of it
     enable_language(RC)
@@ -107,11 +106,10 @@ if(BUILD_TESTING)
         add_test(NAME common_oddities COMMAND oddities_tests)
 
         # Parts of the program that need no game
-        add_executable(program_tests tests/program_tests.cpp program/disc_image.cpp program/player.cpp program/version.cpp program/waiting.cpp ../host/src/disc.cpp)
-        target_include_directories(program_tests PRIVATE ../host/include)
+        add_executable(program_tests tests/program_tests.cpp program/player.cpp program/version.cpp program/waiting.cpp)
         target_link_libraries(program_tests PRIVATE ae3_console)
         target_compile_options(program_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
-        foreach(case stillness disc)
+        foreach(case stillness disc expected slow_drive)
             add_test(NAME program_${case} COMMAND program_tests ${case})
             set_tests_properties(program_${case} PROPERTIES TIMEOUT 30)
         endforeach()

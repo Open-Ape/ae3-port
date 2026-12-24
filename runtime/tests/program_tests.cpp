@@ -2,7 +2,6 @@
 #include "check.h"
 #include "log.h"
 
-#include "program/disc_image.h"
 #include "program/player.h"
 #include "program/waiting.h"
 
@@ -14,10 +13,47 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
+
+// The disc image opens its file and reads it through these two, so that a test can stand in for the drive.
+const DWORD tests_thread = GetCurrentThreadId();
+std::function<bool(std::uint64_t at)> drive; // for the thread that reads ahead
+std::atomic<int> opened_ahead = 0; // by that thread, so many times
+std::atomic<std::uint64_t> sum_ahead = 0; // of the numbers of the sectors that it has read
+bool pulled_out = false; // the drive was away and is back: what was open before is of no use any more
+
+HANDLE WINAPI open_on_drive(const wchar_t *name, DWORD access, DWORD others, SECURITY_ATTRIBUTES *security, DWORD how, DWORD flags, HANDLE like)
+{
+    if (GetCurrentThreadId() == tests_thread)
+        pulled_out = false;
+    else
+        ++opened_ahead;
+    return CreateFileW(name, access, others, security, how, flags, like);
+}
+
+BOOL WINAPI read_from_drive(HANDLE file, void *to, DWORD size, DWORD *there, OVERLAPPED *from)
+{
+    const bool ahead = GetCurrentThreadId() != tests_thread;
+    const std::uint64_t at = std::uint64_t{from->OffsetHigh} << 32 | from->Offset;
+    if (ahead && drive) {
+        *there = size;
+        return drive(at);
+    }
+    for (std::uint64_t place = at; ahead && place < at + size; place += 2048)
+        sum_ahead += place / 2048;
+    return (ahead || !pulled_out) && ReadFile(file, to, size, there, from);
+}
+
+#define CreateFileW open_on_drive
+#define ReadFile read_from_drive
+#include "program/disc_image.cpp"
+#undef CreateFileW
+#undef ReadFile
 
 using namespace ae3;
 
@@ -84,14 +120,14 @@ struct Folder {
     }
 };
 
-std::string small_disc() // 40 sectors with their numbers in them, and the descriptor that every disc has
+std::string small_disc(std::size_t count = 40) // sectors with their numbers in them, and the descriptor that every disc has
 {
-    constexpr std::size_t sector = DiscImage::sector_size, count = 40;
+    constexpr std::size_t sector = DiscImage::sector_size;
     std::string bytes(sector * count, '\0');
     for (std::size_t i = 0; i < count; i++)
         bytes[i * sector] = static_cast<char>(i);
     std::memcpy(&bytes[16 * sector], "\x01" "CD001", 6);
-    bytes[16 * sector + 80] = count;
+    bytes[16 * sector + 80] = static_cast<char>(count), bytes[16 * sector + 81] = static_cast<char>(count >> 8);
     return bytes;
 }
 
@@ -110,6 +146,95 @@ private:
     HANDLE file_;
 };
 
+std::uint64_t bytes_read() // by this program so far
+{
+    IO_COUNTERS counters{};
+    CHECK(GetProcessIoCounters(GetCurrentProcess(), &counters));
+    return counters.ReadTransferCount;
+}
+
+// What the game will ask for is read by another thread before, and nothing else changes by that
+void expected()
+{
+    const Folder folder;
+    const auto file = folder.path / "disc.iso";
+    std::ofstream(file, std::ios::binary) << small_disc(2000);
+    std::uint8_t sectors[3 * DiscImage::sector_size];
+    {
+        DiscImage disc(file);
+        const auto reads = [&disc](std::uint32_t sector, std::uint32_t count, std::uint32_t there) { // so many, and not one more
+            const auto end = bytes_read() + std::uint64_t{there} * DiscImage::sector_size;
+            const auto sum = sum_ahead + (2 * std::uint64_t{sector} + there - 1) * there / 2;
+            disc.expect(sector, count);
+            for (int i = 0; i < 400 && bytes_read() < end; i++)
+                Sleep(5);
+            Sleep(20);
+            return bytes_read() == end && sum_ahead == sum;
+        };
+        CHECK(reads(5, 20, 20 + DiscImage::further));
+        CHECK(reads(100, 700, 700 + DiscImage::further));
+        CHECK(reads(1400, 400, 600)); // the disc ends before
+        CHECK(disc.read(6, 3, sectors) && sectors[0] == 6 && sectors[2 * DiscImage::sector_size] == 8);
+        for (std::uint32_t i = 0; i < 2000; i++) { // also what is not there, or nothing, and the next one before the last one is done
+            disc.expect(i % 2050, i % 7);
+            if (i % 100 == 0)
+                CHECK(disc.read(20 + i / 100, 1, sectors) && sectors[0] == 20 + i / 100);
+        }
+        const Away away(file);
+        disc.expect(1, 1);
+        Sleep(20);
+    }
+    for (int i = 0; i < 100; i++) { // the end comes while it reads
+        DiscImage disc(file);
+        disc.expect(0, 2000);
+    }
+    const HANDLE alone = CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr); // and nothing keeps the file
+    CHECK(alone != INVALID_HANDLE_VALUE && CloseHandle(alone));
+}
+
+// The drive of the thread that reads ahead needs long for its answer, and it is a bad one
+void slow_drive()
+{
+    const Folder folder;
+    const auto file = folder.path / "disc.iso";
+    std::ofstream(file, std::ios::binary) << small_disc(2000);
+    const HANDLE asked = CreateEventW(nullptr, FALSE, FALSE, nullptr), answer = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    std::atomic<std::uint64_t> where = 0;
+    drive = [&](std::uint64_t at) {
+        where = at / DiscImage::sector_size;
+        SetEvent(asked);
+        WaitForSingleObject(answer, INFINITE);
+        return false;
+    };
+    const auto asks = [&] { return WaitForSingleObject(asked, 2000) == WAIT_OBJECT_0; };
+    std::optional<DiscImage> disc(file);
+    std::uint8_t sector[DiscImage::sector_size];
+
+    // Meanwhile the game wants something else. It begins where the thread would have gone on, and has nothing to do with the bad answer all the same.
+    disc->expect(0, 1);
+    CHECK(asks() && where == 0 && opened_ahead == 1);
+    CHECK(disc->read(1, 1, sector) && sector[0] == 1); // the game itself does not wait for that thread
+    disc->expect(128, 1);
+    SetEvent(answer);
+    CHECK(asks() && where == 128 && opened_ahead == 2); // the drive may have been away
+    SetEvent(answer);
+    CHECK(WaitForSingleObject(asked, 100) == WAIT_TIMEOUT); // and behind a bad answer it does not go on by itself
+
+    // The game ends. Not every driver takes back a read that is on its way, and the player does not wait for it.
+    disc->expect(5, 1);
+    CHECK(asks() && where == 5);
+    const auto before = GetTickCount64();
+    disc.reset();
+    CHECK(GetTickCount64() - before < 1000);
+    SetEvent(answer);
+    HANDLE alone = INVALID_HANDLE_VALUE;
+    for (int i = 0; i < 200 && alone == INVALID_HANDLE_VALUE; i++, Sleep(5)) // the thread ends as well then, and nothing keeps the file
+        alone = CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(alone != INVALID_HANDLE_VALUE && CloseHandle(alone));
+    drive = nullptr;
+    CloseHandle(asked), CloseHandle(answer);
+}
+
 void disc()
 {
     const Folder folder;
@@ -123,6 +248,8 @@ void disc()
         // Nobody takes the disc out of the console by accident while it plays
         CHECK(!MoveFileW(file.c_str(), (folder.path / "moved.iso").c_str()) && !DeleteFileW(file.c_str()));
         CHECK(Waiting::lasts() == 0);
+        pulled_out = true; // while the PC slept, for example, and nobody has to wait for it now
+        CHECK(disc.read(8, 1, sector) && sector[0] == 8 && !pulled_out);
 
         std::atomic<bool> closed{false};
         disc.wait_until_it_is_back([&] { return closed.load(); });
@@ -157,11 +284,38 @@ void disc()
     CHECK(MoveFileW(file.c_str(), (folder.path / "moved.iso").c_str())); // afterwards it is the player's again
 }
 
+// Somebody else has the file for themselves while the game starts. That is said, and afterwards nothing here holds the file any more.
+void rejected()
+{
+    const Folder folder;
+    const auto file = folder.path / "disc.iso";
+    std::ofstream(file, std::ios::binary) << small_disc();
+    const auto is_free = [&] {
+        const HANDLE alone = CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        return alone != INVALID_HANDLE_VALUE && CloseHandle(alone);
+    };
+    {
+        DiscImage disc(file);
+        CHECK(!is_free());
+    }
+    CHECK(is_free());
+    bool said = false;
+    {
+        const Away away(file);
+        try {
+            DiscImage disc(file);
+        } catch (const std::runtime_error &) {
+            said = true;
+        }
+    }
+    CHECK(said && is_free());
+}
+
 } // namespace
 
 int main(int count, char **words)
 {
-    const std::map<std::string, std::function<void()>> cases = {{"stillness", stillness}, {"disc", disc}};
+    const std::map<std::string, std::function<void()>> cases = {{"stillness", stillness}, {"disc", [] { disc(), rejected(); }}, {"expected", expected}, {"slow_drive", slow_drive}};
     CHECK(count == 2 && cases.contains(words[1]));
     cases.at(words[1])();
 }

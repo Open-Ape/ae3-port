@@ -97,7 +97,7 @@ There are no dates. When something in this list changes, the list changes.
 | [`renderer/`](renderer/README.md) | From the game's drawing lists to the picture, with Direct3D 11, or exactly in software; the window |
 | [`platform/`](platform/README.md) | Controllers, sound device and settings of the PC |
 | [`testboard/`](testboard/README.md) | Compares the compiled functions one by one with recordings of the original |
-| [`host/`](host/README.md) | Reading a disc image, and first versions of other services |
+| [`host/`](host/README.md) | First versions of the disc reader and other services, with their tests. The program has its own now |
 | [`common/`](common/oddities.h) | One header for all parts: what a player's game goes on after, and where a test ends |
 | [`tools/release.py`](tools/release.py) | Makes a download out of the program and the compiled game, and refuses if anything in it is on the disc as well |
 

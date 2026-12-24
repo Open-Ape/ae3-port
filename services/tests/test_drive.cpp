@@ -31,14 +31,17 @@ constexpr std::uint32_t disc_sector = 100; // in front of the archive
 class Outside final : public ae3::Outside {
 public:
     std::vector<std::pair<std::uint32_t, std::uint32_t>> reads;
+    std::uint32_t begun = 0, begun_end = 0; // the read that the drive has said last
     std::uint32_t failures = 0;
     std::uint32_t disc_sectors() override { return 1u << 20; }
     bool read_disc(std::uint32_t sector, std::uint32_t count, std::uint8_t* to) override {
         reads.emplace_back(sector, count);
+        CHECK(sector >= begun && sector + count <= begun_end);
         if (failures) return --failures, false;
         MadeArchive::read(sector, count, to);
         return true;
     }
+    void disc_read_begins(std::uint32_t sector, std::uint32_t count) override { begun = sector, begun_end = sector + count; }
     ae3::Pad pad(unsigned) override { return {}; }
     void rumble(unsigned, bool, std::uint8_t) override {}
     ae3::DateTime now() override { return {2006, 1, 1, 0, 0, 0}; }

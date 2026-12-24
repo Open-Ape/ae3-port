@@ -69,6 +69,10 @@ and when an option or the settings file cannot be understood. When the player ha
 **The game waits without a limit**, as the console does, for a drive with the disc image or the memory cards that has to start or is away, and for a graphics card whose driver is being replaced. After two
 seconds the window says what it waits for. This time does not count as standing still, and neither does time in which the PC sleeps or the whole program is frozen.
 
+**The disc image may lie on a hard disk.** Such a drive needs 10 to 30 ms to get to a place, and a field that waits for it comes too late. The console's drive needs at least as long, and the game
+waits for that anyway. So when a read begins there, another thread reads the same sectors and a megabyte more from the file, and Windows has them in memory when the game gets them (`DiscImage::expect`).
+What the game reads, and when, does not depend on it.
+
 **The game goes on** after everything that is no reason to end it: a register that is not modelled here, a value that nobody has seen yet, a drawing list with a mistake, a sound that is not possible, a null
 pointer. `common/oddities.h` is the one place for that. A player's game does what the console does, or the least that is possible where that is not known (each place says which), and the log gets
 one line for each place (`Goes on after this: ...`) and a count at the end. A test ends there with the same sentence. `--oddities "go on"` or `stop` chooses the other way.

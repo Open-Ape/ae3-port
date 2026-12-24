@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -295,6 +296,140 @@ void test_hitch() {
     }
 }
 
+// The game stands still after 50 ms of sound. What is played again are 55 ms at most, whatever the length of a wave is, and a sound that was over does not come back.
+void test_end() {
+    const auto play = [](const std::function<double(int)>& wave, std::size_t output) {
+        SoundStream s(48000);
+        std::vector<std::int16_t> pairs;
+        for (int i = 0; i < 2400; ++i) pairs.insert(pairs.end(), 2, static_cast<std::int16_t>(std::lround(16000 * wave(i))));
+        s.push(pairs);
+        std::vector<float> all(2 * output);
+        for (std::size_t at = 0; at + 960 <= all.size(); at += 960) s.render(std::span(all).subspan(at, 960));
+        CHECK(!s.playing() && s.gaps() == 1);
+        return all;
+    };
+    std::size_t longest = 0, shortest = 1 << 20;
+    for (int length = 384; length <= 960; length += 7) { // of a wave: exactly so much is played again each time
+        const auto all = play([&](int i) { return 0.3 + 0.6 * (i % length) / length; }, 9600);
+        std::size_t end = all.size() / 2;
+        while (end && all[2 * end - 1] == 0) --end;
+        longest = std::max(longest, end), shortest = std::min(shortest, end);
+    }
+    std::printf("  50 ms of sound and nothing more: heard for %.1f to %.1f ms\n", static_cast<double>(shortest) / 48, static_cast<double>(longest) / 48);
+    CHECK(longest <= 106 * 48 && shortest >= 85 * 48);
+    double back = 0;
+    for (int over = 1440; over <= 1920; over += 16) { // from here on it is silent, for 10 to 20 ms
+        const auto all = play([&](int i) { return i < over ? 0.9 * std::cos(i * 0.05) : 0; }, 9600);
+        for (std::size_t i = static_cast<std::size_t>(over) + 60; i < all.size() / 2; ++i) back = std::max(back, std::abs(static_cast<double>(all[2 * i])));
+    }
+    std::printf("  a sound that is over, and then nothing more: at most %.5f comes back\n", back);
+    CHECK(back < 1e-4);
+}
+
+void test_over() { // The game stops shortly after a sound has ended
+    constexpr int waiting = 2400; // pairs
+    // What is heard from this place in the game's sound on
+    const auto play = [](int from, const std::function<std::array<double, 2>(int)>& wave) {
+        SoundStream s(48000);
+        std::vector<std::int16_t> pairs;
+        for (int i = 0; i < waiting; ++i)
+            for (const double x : wave(i)) pairs.push_back(static_cast<std::int16_t>(std::lround(16000 * x)));
+        s.push(pairs);
+        std::vector<float> all(2 * 9600);
+        s.render(std::span(all).first(960));
+        const auto left_out = std::lround(waiting - 480 - s.waiting() * 48000); // at the beginning
+        for (std::size_t at = 960; at < all.size(); at += 960) s.render(std::span(all).subspan(at, 960));
+        CHECK(!s.playing() && s.gaps() == 1 && s.again() > 1);
+        all.erase(all.begin(), all.begin() + 2 * (from - left_out));
+        return all;
+    };
+    const auto loudest = [](const std::vector<float>& all, std::size_t from, std::size_t to, std::size_t side) {
+        float most = 0;
+        for (std::size_t i = from; i < std::min(to, all.size() / 2); ++i) most = std::max(most, std::abs(all[2 * i + side]));
+        return static_cast<double>(most);
+    };
+    const auto tone = [](int i, int length) { return std::cos(2 * std::numbers::pi * i / length); };
+    double back = 0, alone = 0, other = 1, beat = 0;
+    for (const int silent : {100, 150, 200, 288, 380, 470, 600, 801, 1100})
+        for (const int length : {1, 37, 120, 400}) { // a level that stays, and tones
+            const auto sound = [&](int i) { return i < waiting - silent ? 0.9 * tone(i, length) : 0; };
+            const auto both = play(waiting - silent, [&](int i) { return std::array{sound(i), sound(i)}; });
+            for (const std::size_t side : {0U, 1U}) back = std::max(back, loudest(both, 30, 9600, side));
+            const auto left = play(waiting - silent, [&](int i) { return std::array{sound(i), 0.8 * tone(i, 480)}; }); // and something else goes on
+            alone = std::max(alone, loudest(left, 30, 9600, 0));
+            other = std::min(other, loudest(left, static_cast<std::size_t>(silent) + 480, static_cast<std::size_t>(silent) + 960, 1));
+        }
+    std::printf("  a sound that ended 2 to 23 ms before the game stops: at most %.5f comes back, %.5f if it was on one side, and the other side goes on with %.2f\n", back, alone, other);
+    CHECK(back < 1e-3 && alone < 1e-3 && other > 0.35);
+    double hit = 0; // short ones, with silence before them as well, and a level or a tone on the other side
+    for (const int silent : {100, 150, 200, 288, 380, 470, 600})
+        for (const int lasts : {20, 60, 144, 288, 480, 700})
+            for (const int length : {1, 90, 333}) {
+                const auto left = play(waiting - silent, [&](int i) { return std::array{i < waiting - silent && i >= waiting - silent - lasts ? 0.4 : 0, 0.5 * tone(i, length)}; });
+                hit = std::max(hit, loudest(left, 30, 9600, 0));
+            }
+    double loud = 0; // and with a much softer one before it: that does not make them beats
+    for (const int silent : {100, 200, 288, 380, 470})
+        for (const int between : {100, 200, 300, 400, 500, 600})
+            for (const int length : {1, 90, 333}) {
+                const auto left = play(waiting - silent, [&](int i) {
+                    const int ago = waiting - 1 - i - silent;
+                    return std::array{ago < 0 ? 0 : ago < 100 ? 0.4 : ago >= 100 + between && ago < 300 + between ? 0.1 : 0, 0.5 * tone(i, length)};
+                });
+                loud = std::max(loud, loudest(left, 30, 9600, 0));
+            }
+    std::printf("  a single hit on one side: at most %.5f comes back, %.5f with a softer one before it\n", hit, loud);
+    CHECK(hit < 1e-3 && loud < 1e-3);
+    double faded = 0; // one that has faded, and faint noise before it: it is as loud as the end of the hit, but not as the hit
+    std::mt19937 dirt(7);
+    const auto noise = [&] { return static_cast<double>(dirt()) / 0x7FFFFFFF - 1; };
+    for (const double before : {0.0, 0.0375})
+        for (int silent = 96; silent <= 576; silent += 24) {
+            const auto left = play(waiting - silent, [&](int i) {
+                const int ago = waiting - 1 - i - silent;
+                const double level = ago < 0 ? 0 : ago < 168 ? ago * 0.000375 : ago < 312 ? 0.0625 + (ago - 168) * 0.00475 : ago < 387 ? 0 : before;
+                return std::array{level * noise(), 0.8 * noise()};
+            });
+            faded = std::max(faded, loudest(left, 30, 9600, 0));
+        }
+    std::printf("  a hit that has faded: at most %.5f comes back\n", faded);
+    CHECK(faded < 0.03);
+    double after = 0; // a hit of 3 ms, and another sound that has ended well before it
+    for (const double level : {-1.0, 0.0, 0.125}) // of the other side: the same as this one, or noise
+        for (const int silent : {120, 144, 168}) {
+            const auto left = play(waiting, [&](int i) {
+                const int ago = waiting - 1 - i;
+                const double x = (ago >= silent && ago < silent + 144 ? 0.75 : ago >= 1200 ? 0.69 : 0) * noise();
+                return std::array{x, level < 0 ? x : level * noise()};
+            });
+            after = std::max(after, loudest(left, 30, 9600, 0));
+        }
+    std::printf("  a hit after another sound: at most %.5f comes back\n", after);
+    CHECK(after < 0.03);
+    double quiet = 0; // a loud sound has ended, and what goes on is fifteen times quieter
+    std::mt19937 random(5);
+    for (const int since : {480, 600, 720, 960, 980, 1000, 1030, 1060, 1100, 1150})
+        for (const int length : {1, 37, 120, 400, 0, 0, 0, 0}) { // 0: noise, and no place in it is like another one
+            const auto all = play(waiting - since, [&](int i) {
+                const double x = (i < waiting - since ? 0.9 : 0.06) * (length ? tone(i, i < waiting - since ? length : 150) : static_cast<double>(random()) / 0x7FFFFFFF - 1);
+                return std::array{x, x};
+            });
+            quiet = std::max(quiet, loudest(all, 30, 9600, 0));
+        }
+    std::printf("  a quiet sound goes on after a loud one with at most %.3f\n", quiet);
+    CHECK(quiet < 0.045);
+    for (const int pause : {200, 350, 500}) { // short beats, and the game stops in the middle of a pause: nobody can know that there is another one
+        const int length = pause + 100;
+        const auto all = play(waiting, [&](int i) {
+            const double x = (waiting - 1 - i + pause / 2) % length >= pause ? 0.7 : 0;
+            return std::array{x, x};
+        });
+        beat = std::max(beat, loudest(all, 30, 9600, 0));
+    }
+    std::printf("  beats with pauses of 4 to 10 ms: at most %.5f comes back\n", beat);
+    CHECK(beat < 1e-3);
+}
+
 void test_pitch_and_dirt_in_the_stream() {
     // Everything together: lumps, moving speed. In pieces of 50 ms, because the speed moves slowly on purpose.
     const auto o = run({.seconds = 60, .refresh = 1 / 60.0, .late = 0.003, .hertz = 1000}, true);
@@ -545,7 +680,7 @@ int main(int count, char** words) {
     SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS); // an hour of sound is some work
     const std::string which = count > 1 ? words[1] : ""; // so that they can run at the same time
     if (which.empty() || which == "filter") test_formats(), test_filter(), test_pitch_and_dirt_in_the_stream();
-    if (which.empty() || which == "stop") test_stop(), test_hitch();
+    if (which.empty() || which == "stop") test_stop(), test_hitch(), test_end(), test_over();
     if (which.empty() || which == "slow") test_slow();
     if (which.empty() || which == "faster") test_hour(0.001);
     if (which.empty() || which == "slower") test_hour(-0.001);

@@ -35,7 +35,7 @@ public:
     static constexpr double reserve = 0.030;    // seconds of sound that wait here on average, besides one piece for the device. See README.md
     static constexpr double growth = 0.030;     // so much more if pictures often come late
     static constexpr double fade_time = 0.0027; // of a fade; so much is kept back, to have something to fade out with
-    static constexpr double most_again = 0.040; // once so much was played again and still nothing new has come, the game stands still: silence
+    static constexpr double most_again = 0.055; // no more than this is played again: if still nothing new has come, the game stands still, and silence follows
 
     // `piece`: seconds of sound that the device usually takes at once.
     explicit SoundStream(double output_rate, double piece = 0.010);

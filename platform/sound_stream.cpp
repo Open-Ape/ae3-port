@@ -3,6 +3,7 @@
 #include <xmmintrin.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <utility>
@@ -19,6 +20,7 @@ constexpr std::size_t least_back = 384, most_back = 960;
 constexpr std::size_t compared = 480;
 constexpr std::size_t longest_change = 240, shortest_change = 64; // the fade from one place into the other
 constexpr std::size_t past = most_back + compared;
+constexpr std::size_t shortest_silence = 96; // 2 ms: no wave that can be heard stays near its zero for so long
 
 double bessel(double x) { // I0
     double sum = 1, term = 1;
@@ -38,6 +40,22 @@ float alike(const float* a, const float* b, std::size_t samples) {
     _mm_store_ps(b4, both), _mm_store_ps(a4, alone);
     const float sum = a4[0] + a4[1] + a4[2] + a4[3];
     return sum > 0 ? 2 * (b4[0] + b4[1] + b4[2] + b4[3]) / sum : 0;
+}
+
+double loudness(const float* pairs) { // of as many as are compared
+    double sum = 0;
+    for (std::size_t i = 0; i < 2 * compared; ++i) sum += static_cast<double>(pairs[i]) * pairs[i];
+    return sum;
+}
+
+// So many of the last pairs of one side may be heard once more: all of the past, or only the silence behind a sound that is over.
+std::size_t may_come_back(const float* end, std::size_t side) {
+    const auto at = [&](std::size_t ago) { return std::abs(*(end - 2 * ago + side)); }; // 1 is the last
+    float peak = 0;
+    for (std::size_t ago = 1; ago <= past; ++ago) peak = std::max(peak, at(ago));
+    std::size_t silent = 0;
+    while (silent < past && at(silent + 1) <= peak / 32) ++silent;
+    return silent < shortest_silence ? past : silent;
 }
 
 } // namespace
@@ -146,23 +164,32 @@ void SoundStream::begin(double surplus) {
 // for the game plays its sound more slowly in this way.
 bool SoundStream::once_more() {
     const std::size_t end = queue_.size() / 2, unread = end - std::min(end, first_ + Interpolator::taps); // the filter has not come to these
-    const std::size_t change = std::min(unread, longest_change);
-    if (change < shortest_change || end < past || static_cast<double>(repeated_) >= most_again * input_rate) return false;
+    std::size_t change = std::min(unread, longest_change), farthest = std::min(most_back, static_cast<std::size_t>(most_again * input_rate) - repeated_);
+    if (change < shortest_change || end < past || farthest < least_back) return false;
 
     const float* const tail = &queue_[2 * (end - compared)];
-    std::size_t back = most_back;
+    // A sound that is just over does not come back, not in the fade either: then only the quiet piece behind it is heard once more.
+    if (std::max(loudness(tail - 2 * compared), loudness(tail - 2 * (compared + longest_change))) > 4 * loudness(tail))
+        change = std::min(change, compared - least_back), farthest = std::min(farthest, compared - change);
+    std::size_t back = farthest;
     float best = -1;
-    for (std::size_t i = most_back; i >= least_back; --i)
+    for (std::size_t i = farthest; i >= least_back; --i)
         if (const float now = alike(tail, tail - 2 * i, 2 * compared); now > best) best = now, back = i;
 
+    const float* const after = queue_.data() + 2 * end;
+    const std::array<std::size_t, 2> goes_back{may_come_back(after, 0), may_come_back(after, 1)};
+    const auto again = [&](std::size_t ago, std::size_t side) { // without a step where the silence begins
+        return queue_[2 * (end - ago) + side] * std::clamp((static_cast<float>(goes_back[side]) - static_cast<float>(ago)) / 32, 0.0f, 1.0f);
+    };
     queue_.resize(2 * (end + back));
-    std::copy_n(queue_.begin() + static_cast<std::ptrdiff_t>(2 * (end - back)), 2 * back, queue_.begin() + static_cast<std::ptrdiff_t>(2 * end));
+    for (std::size_t i = 0; i < back; ++i)
+        for (std::size_t side = 0; side < 2; ++side) queue_[2 * (end + i) + side] = again(back - i, side);
     best = std::max(best, 0.0f);
     for (std::size_t i = 0; i < change; ++i) {
         const float in = ramp(i, change), out = 1 - in;
         const float level = 1 / std::sqrt(in * in + out * out + 2 * best * in * out); // equally loud on the way, also if the two are strangers
         float* const to = &queue_[2 * (end - change + i)];
-        for (std::size_t side = 0; side < 2; ++side) to[side] = (to[side] * out + *(to + side - 2 * back) * in) * level;
+        for (std::size_t side = 0; side < 2; ++side) to[side] = (to[side] * out + again(back + change - i, side) * in) * level;
     }
     repeated_ += back, in_time_ = 0, ++again_;
     dry_ = 0, dry_counts_ = true;

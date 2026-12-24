@@ -106,7 +106,9 @@ Behind that comes the way through Windows and the driver, about 20 ms on the lap
 in between would be heard as stutter, many times a second. Instead, the end of what waits is played once more: `once_more()` goes back by 8 to 20 ms, to the
 place that is most like the end (the sum of the products over 10 ms, for every distance), and fades from one into the other. A tone goes on without a seam, and the pitch
 stays. So a game that runs at 80 % has sound that takes longer by a quarter, and one late picture is not heard at all. It costs 0.1 ms each time. While this happens
-nothing is learned about the clocks. After 40 ms without anything new the game stands still, and there is silence.
+nothing is learned about the clocks. When 55 ms have been played once more and still nothing new has come, the game stands still, and there is silence.
+A sound that has just ended does not come back: the silence behind it (2 ms are enough) stays, for each side by itself, because on the other one something else may go
+on. If it was only a pause between two beats, the next one is missing, as it would be in a gap.
 
 **Gaps.** The last 2.7 ms are held back. If nothing new has come and nothing may be played again, they fade out, and when enough waits again it fades in.
 Samples are left out only in silence, or behind a fade: when more than 100 ms too much waits, or 20 ms in the half second after the card had a gap.

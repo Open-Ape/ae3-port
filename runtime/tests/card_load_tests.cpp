@@ -27,16 +27,19 @@ struct Game {
     double a_point, rest = 0;
     ae3::Fineness fineness{};
     unsigned scale = 0, changes = 0;
-    bool scene = true;
+    bool film = false;
     int late_from = 100, one_late_in = 0; // beginning with this scale, one field in so many comes late
+    int loads = 5;                        // every so many seconds: then it draws nothing for ten fields
+    int fields = 0;
     void play(double seconds, unsigned wanted)
     {
-        for (int field = 0; field < static_cast<int>(seconds * 60); field++) {
+        for (int field = 0; field < static_cast<int>(seconds * 60); field++, fields++) {
             const unsigned next = std::min(wanted, fineness.most());
             changes += next != scale;
             scale = next;
             const bool late = one_late_in && static_cast<int>(scale) >= late_from && field % one_late_in == 0;
-            fineness.field({rest + a_point * scale * scale, scale, wanted, scene, late});
+            const unsigned draws = film ? fields % 2 * 4 : loads && fields % (60 * loads) < 10 ? 0 : 200;
+            fineness.field({rest + a_point * scale * scale, scale, wanted, draws, late});
         }
     }
 };
@@ -53,9 +56,9 @@ void choice()
     // The integrated card of a laptop: 11.6 ms at three times the resolution
     Game laptop{.a_point = 0.0116 / 9};
     laptop.fineness.new_card(true);
-    laptop.play(1, 3);
+    laptop.play(19, 3);
     CHECK(laptop.scale == 1);
-    laptop.play(10, 3);
+    laptop.play(8, 3);
     CHECK(laptop.scale == 2); // three times would come too near to the limit
     laptop.play(600, 3);
     CHECK(laptop.scale == 2 && laptop.changes == 2);
@@ -84,31 +87,77 @@ void choice()
 
     Game film{.a_point = 0.0001}; // a film says nothing about the stage after it
     film.fineness.new_card(true);
-    film.scene = false;
+    film.film = true;
     film.play(120, 3);
     CHECK(film.scale == 1 && film.changes == 1);
-    film.scene = true, film.a_point = 0.004;
+    film.film = false, film.a_point = 0.004;
     film.play(120, 3);
     CHECK(film.scale == 1 && film.changes == 1);
     film.a_point = 0.0005;
-    film.play(10, 3);
-    CHECK(film.scale == 3);
+    film.play(12, 3);
+    film.film = true; // another film in between
+    film.play(60, 3);
+    CHECK(film.scale == 1);
+    film.film = false;
+    film.play(15, 3);
+    CHECK(film.scale == 3 && film.changes == 2); // in one step
+
+    Game waits{.a_point = 0.0005, .loads = 0}; // the change comes when the game draws nothing. Every other field of a film is empty, which is not meant
+    waits.fineness.new_card(true);
+    waits.play(300, 3);
+    waits.film = true;
+    waits.play(60, 3);
+    waits.film = false;
+    waits.play(10, 3);
+    CHECK(waits.scale == 1);
+    waits.loads = 5;
+    waits.play(5, 3);
+    CHECK(waits.scale == 3 && waits.changes == 2);
+
+    // The main menu is easy to draw, the first stage is not: the hardest second counts, also when it was the first, and all have to be in a row
+    for (const bool first : {false, true}) {
+        Game menu{.a_point = first ? 0.0008 : 0.0003};
+        menu.fineness.new_card(true);
+        menu.play(12, 4);
+        menu.a_point = first ? 0.0003 : 0.0008;
+        menu.play(15, 4);
+        CHECK(menu.scale == 3 && menu.changes == 2);
+    }
+    Game pause{.a_point = 0.0003}; // two seconds that are too much even now: from the beginning again
+    pause.fineness.new_card(true);
+    pause.play(15, 4);
+    pause.rest = 0.013;
+    pause.play(2, 4);
+    pause.rest = 0;
+    pause.play(15, 4);
+    CHECK(pause.scale == 1);
+    pause.play(15, 4);
+    CHECK(pause.scale == 4);
+    Game hard{.a_point = 0.0003};
+    hard.fineness.new_card(true);
+    for (int stage = 0; stage < 20; stage++) {
+        hard.a_point = 0.0003;
+        hard.play(18, 4);
+        hard.a_point = 0.0030;
+        hard.play(2, 4);
+    }
+    CHECK(hard.scale == 1 && hard.changes == 1);
 
     // The chip would have the time, but the PC as a whole is late as soon as the picture is finer: both share the power of a thin laptop
     Game thin{.a_point = 0.0005};
     thin.fineness.new_card(true);
     thin.late_from = 2, thin.one_late_in = 3;
-    thin.play(3, 3);
-    CHECK(thin.scale == 2);
-    thin.play(4, 3);
-    CHECK(thin.scale == 1 && thin.changes == 3);
-    thin.play(290, 3);
-    CHECK(thin.scale == 1 && thin.changes == 3);
-    thin.play(3 * 3600, 3); // it tries again after 5, 10, 20, 40 and 80 minutes, for some seconds
-    CHECK(thin.scale == 1 && thin.changes == 13);
+    thin.play(27, 3);
+    CHECK(thin.scale == 3);
+    thin.play(8, 3);
+    CHECK(thin.scale == 1 && thin.changes == 4);
+    thin.play(590, 3);
+    CHECK(thin.scale == 1 && thin.changes == 4);
+    thin.play(3 * 3600, 3); // it tries again after 10 and 40 minutes, for some seconds
+    CHECK(thin.scale == 1 && thin.changes == 10);
     Game other{.a_point = 0.0005}; // another program was busy for a while
     other.fineness.new_card(true);
-    other.play(10, 3);
+    other.play(30, 3);
     CHECK(other.scale == 3);
     other.late_from = 1, other.one_late_in = 3;
     other.play(10, 3);
@@ -122,11 +171,12 @@ void choice()
     busy.play(60, 3);
     CHECK(busy.scale == 1 && busy.changes == 1);
     busy.one_late_in = 0; // the stage is over
-    busy.play(10, 3);
+    busy.play(30, 3);
     CHECK(busy.scale == 3);
     Game load{.a_point = 0.0005}; // now and then a late field while a stage is read
     load.fineness.new_card(true);
-    load.play(10, 3);
+    load.play(30, 3);
+    CHECK(load.scale == 3);
     load.late_from = 1, load.one_late_in = 10;
     load.play(600, 3);
     CHECK(load.scale == 3);
@@ -135,6 +185,24 @@ void choice()
     strong_card.late_from = 1, strong_card.one_late_in = 2;
     strong_card.play(60, 6);
     CHECK(strong_card.scale == 6 && strong_card.changes == 1);
+
+    Game unseen{.a_point = 0.0005}; // for a minute no picture is shown, and only then a coarser one can come: it counts as late once and not twenty times
+    unseen.fineness.new_card(true);
+    unseen.play(30, 2);
+    CHECK(unseen.scale == 2);
+    for (int field = 0; field < 3600; field++)
+        unseen.fineness.field({0.002, 2, 2, 200, field % 3 == 0});
+    CHECK(unseen.fineness.most() == 1);
+    unseen.play(330, 2);
+    CHECK(unseen.scale == 2);
+    ae3::Fineness heavy; // nor is what was too much for the card forgotten when the last pictures of that size are easy to draw
+    heavy.new_card(false);
+    for (int field = 0; field < 120; field++)
+        heavy.field({0.030, 4, 4, 200, false});
+    CHECK(heavy.most() == 2);
+    for (int field = 0; field < 600; field++)
+        heavy.field({0.014, 4, 4, 200, false});
+    CHECK(heavy.most() == 2);
 
     Game window{.a_point = 0.0005}; // the window becomes larger
     window.fineness.new_card(true);

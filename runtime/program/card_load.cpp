@@ -148,34 +148,48 @@ void Fineness::new_card(bool is_weak)
 
 void Fineness::field(const Field &field)
 {
-    const auto [seconds, scale, wanted, scene, late] = field;
+    const auto [seconds, scale, wanted, draws, late] = field;
     constexpr double too_long = 0.012, good = 0.009; // seconds
-    constexpr unsigned second = 60, patience = 3, proof = 2;
+    constexpr unsigned second = 60, patience = 3, proof = 20;
     constexpr unsigned often = second / 4, seldom = 1; // late fields in a second
+    constexpr unsigned draws_of_a_scene = 60; // the stages have a hundred and more, a film has a handful in every second field: only a scene shows what the card can do
+    constexpr unsigned still = 5; // empty fields in a row: something is loaded, and the screen is black or stays as it is
     constexpr int after_a_change = 30; // fields in which the pictures of the game go to the card once more
+    if (scale > most_) // the coarser picture comes with the next one that is shown. Until then this one is not judged again
+        return;
     if (scale != std::exchange(scale_, scale)) {
         begin_second();
-        slow_ = quick_ = 0;
+        prove_again();
+        slow_ = 0;
         skip_ = after_a_change;
     }
+    // What the card has to do grows with the number of points at most. So this is too much for a finer picture, and too little for a coarser one.
+    const auto with = [scale](unsigned other, double time) { return time * other * other / (static_cast<double>(scale) * scale); };
+    const auto finest_with = [&](double time) {
+        unsigned finer = std::min(wanted, ceiling_);
+        while (finer > scale && with(finer, time) >= good)
+            finer--;
+        return finer;
+    };
+    empty_ = draws ? 0 : empty_ + 1;
+    if (proofs_ >= proof && empty_ >= still && scale == most_)
+        most_ = std::max(most_, finest_with(hardest_));
     if (seconds < 0 || (skip_ > 0 && skip_-- > 0))
         return;
     sum_ += seconds;
-    scenes_ += scene;
+    scenes_ += draws >= draws_of_a_scene;
     late_ += late;
     if (++fields_ < second)
         return;
     const double mean = sum_ / fields_;
-    const bool too_much = mean > too_long, too_late = weak_ && late_ >= often, proves = scenes_ >= second * 3 / 4 && late_ <= seldom;
+    const bool too_much = mean > too_long, too_late = weak_ && late_ >= often, is_scene = scenes_ >= second * 3 / 4, in_time = late_ <= seldom;
     begin_second();
-    // What the card has to do grows with the number of points at most. So this is too much for a finer picture, and too little for a coarser one.
-    const auto with = [&](unsigned other) { return mean * other * other / (static_cast<double>(scale) * scale); };
     if (too_much || too_late) {
-        quick_ = 0;
+        prove_again();
         if (scale > 1 && (++slow_ >= patience || mean > 2 * too_long)) { // a card that saves energy needs a moment to wake up
             slow_ = 0;
             most_ = scale - 1;
-            while (most_ > 1 && with(most_) > good)
+            while (most_ > 1 && with(most_, mean) > good)
                 most_--;
             if (too_much)
                 ceiling_ = most_;
@@ -185,16 +199,16 @@ void Fineness::field(const Field &field)
         return;
     }
     slow_ = 0;
-    if (pause_ > 0)
+    if (pause_ > 0) {
         pause_--;
-    else if (proves && scale == most_ && scale < std::min(wanted, ceiling_) && with(scale + 1) < good) {
-        if (++quick_ >= proof) {
-            quick_ = 0;
-            most_ = scale + 1;
-        }
-    } else {
-        quick_ = 0;
+        return;
     }
+    if (!is_scene) // says nothing
+        return;
+    hardest_ = std::max(hardest_, mean);
+    if (!in_time || scale != most_ || finest_with(hardest_) <= scale)
+        return prove_again();
+    proofs_++;
 }
 
 } // namespace ae3

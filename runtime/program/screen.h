@@ -48,7 +48,7 @@ private:
     void set_title(const wchar_t *more);
     void show_later(std::function<void()> work);
     void wait_for_all_but(std::size_t pictures);
-    void draw(bool shows, const std::array<std::uint64_t, 15> &registers, bool second_field, renderer::Form form, const std::filesystem::path &file);
+    void draw(bool shows, bool late, const std::array<std::uint64_t, 15> &registers, bool second_field, renderer::Form form, const std::filesystem::path &file);
     void make_device(bool again);
     void fit_scale();
 

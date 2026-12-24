@@ -200,10 +200,22 @@ void Palettes::load(const PaletteLoad& load) {
     const auto width64 = load.straight ? std::max<std::uint8_t>(load.width64, 1) : std::uint8_t{1};
     auto& known = done(load);
     const std::span<const BlockUse> blocks = known.blocks;
-    if (any_from_card_) fill_palette(from_card_, load, [](std::uint32_t, std::uint32_t) { return 0u; });
+    // 256 colours of 32 bits fill the whole memory of the palettes, and most loads are of this kind. Nothing older is left then, also of what only the card has.
+    const bool full = load.format == Format::C32 && !load.four_bit && !load.straight && !load.offset;
+    if (any_from_card_) {
+        if (full) from_card_.fill(0), any_from_card_ = false;
+        else fill_palette(from_card_, load, [](std::uint32_t, std::uint32_t) { return 0u; });
+    }
     // The colours in the order in which fill_palette() asks for them, which is always the same for one load.
     std::size_t next = 0;
+    const auto whole = [&] {
+        for (std::size_t i = 0; i < 256; ++i) {
+            memory_[i] = static_cast<std::uint16_t>(known.colours[i]);
+            memory_[i + 256] = static_cast<std::uint16_t>(known.colours[i] >> 16);
+        }
+    };
     if (known.time && mirror_.unchanged_since(known.time, blocks)) {
+        if (full) return whole();
         fill_palette(memory_, load, [&](std::uint32_t, std::uint32_t) { return known.colours[next++]; });
         return;
     }
@@ -211,6 +223,15 @@ void Palettes::load(const PaletteLoad& load) {
     const auto* picture = load.straight ? nullptr : mirror_.picture(load.block, 1, load.format);
     const std::uint32_t width = load.four_bit ? 8 : 16, height = load.four_bit ? 2 : 16;
     if (picture && load.format != Format::C24 && picture->area.width >= width && picture->area.height >= height) {
+        if (full && picture->area.width == 16) {
+            // In rows of 16, eight at a time, as in fill_palette(): the second and third eight of 32 are exchanged
+            for (unsigned i = 0; i < 256; i += 8) {
+                const auto at = (i & ~0x18u) | (i & 8) << 1 | (i & 16) >> 1;
+                std::memcpy(known.colours.data() + i, picture->data.data() + at * 4, 32);
+            }
+            known.time = mirror_.now();
+            return whole();
+        }
         const std::size_t size = is_16bit(load.format) ? 2 : 4;
         fill_palette(memory_, load, [&](std::uint32_t x, std::uint32_t y) -> std::uint32_t {
             const auto* from = picture->data.data() + (std::size_t{y} * picture->area.width + x) * size;
@@ -238,6 +259,12 @@ void Palettes::load(const PaletteLoad& load) {
         next = 0;
     }
     const auto& memory = aside || here ? mirror_.read_here(blocks) : mirror_.read(blocks);
+    if (full && !here) {
+        for (std::size_t i = 0; i < 256; ++i)
+            known.colours[i] = renderer::load<std::uint32_t>(memory.bytes().data() + known.places[i]);
+        known.time = aside ? 0 : mirror_.now();
+        return whole();
+    }
     fill_palette(memory_, load, [&](std::uint32_t, std::uint32_t) -> std::uint32_t {
         const auto place = known.places[next];
         auto colour = read_pixel(load.format, memory.bytes().data() + place, 0);

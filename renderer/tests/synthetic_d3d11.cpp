@@ -1810,6 +1810,41 @@ void runs_beside_the_picture(ID3D11Device* device) {
     }
 }
 
+// Whole palettes of 32-bit colours, from an upload of just this size, a wider one, a part of one, the memory and a picture of the card, between loads that change only some of the
+// colours. All 512 half words of the console's palette memory are compared after each load.
+void whole_palettes(ID3D11Device* device) {
+    for (const unsigned scale : {1u, 3u}) {
+        Pair p(device, 43, scale);
+        constexpr std::uint16_t place = 8000, drawn = 64;
+        constexpr PaletteLoad whole{place, Format::C32};
+        PaletteMemory expected{};
+        const auto load = [&](const PaletteLoad& l) {
+            p.palette(l);
+            fill_palette(expected, l, [&](std::uint32_t x, std::uint32_t y) { return p.mine.read(l.format, l.block, l.straight ? l.width64 : 1, x, y); });
+            CHECK(p.card->palettes() == expected);
+        };
+        load(whole);
+        for (int i = 0; i < 8; ++i) {
+            p.upload({place, 1, Format::C32, 0, 0, 16, 16}), load(whole);
+            load({place, Format::C32, true, 11}), load(whole);
+            p.upload({place, 1, Format::C32, 0, 0, 8, 2}), load(whole);
+            load({place, Format::C32, false, 3}), load({place, Format::C32, false, 0, true, 1, 0, 1});
+            p.upload({place, 1, Format::C32, 0, 0, 32, 16}), load(whole);
+            load({place, Format::C16, false, 15}), load(whole);
+        }
+        // The colours of a picture that only the card has: a load over them, of all or of sixteen
+        for (const bool some : {false, true}) {
+            p.state.frame = {drawn, 1, Format::C32, 0}, p.state.scissor = {0, 0, 63, 31};
+            p.texture(Format::C32), p.sprite(0, 0, 64, 32, 0, 0);
+            const PaletteLoad from_card{drawn * 32, Format::C32};
+            p.palette(from_card);
+            fill_palette(expected, from_card, [&](std::uint32_t x, std::uint32_t y) { return p.mine.read(Format::C32, drawn * 32, 1, x, y); });
+            load({place, Format::C32, some, static_cast<std::uint8_t>(some ? 4 : 0)});
+        }
+        p.check_equal("whole palettes");
+    }
+}
+
 } // namespace
 
 int main(int count, char** arguments) try {
@@ -1837,7 +1872,7 @@ int main(int count, char** arguments) try {
         {"a piece of a texture", piece_of_a_texture}, {"turned regions", turned_regions}, {"left out", left_out},
         {"sent and copied", sent_and_copied},
         {"nothing of the source", nothing_of_the_source}, {"palettes that stay", palettes_that_stay},
-        {"sent again", sent_again}, {"sprites that fail the alpha test", failing_sprites}, {"uploads that wait", uploads_that_wait}, {"runs beside the picture", runs_beside_the_picture},
+        {"sent again", sent_again}, {"sprites that fail the alpha test", failing_sprites}, {"uploads that wait", uploads_that_wait}, {"runs beside the picture", runs_beside_the_picture}, {"whole palettes", whole_palettes},
         {"starting again with another device", starting_again}};
     if (count > 4) first_life = static_cast<unsigned>(std::stoul(arguments[3])), lives = static_cast<unsigned>(std::stoul(arguments[4]));
     const auto before = references(device.Get());

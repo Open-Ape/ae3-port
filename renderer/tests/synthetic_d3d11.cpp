@@ -1703,10 +1703,12 @@ void left_out(ID3D11Device* device) {
 void sent_again(ID3D11Device* device) {
     Pair p(device, 40);
     constexpr std::uint16_t place = texture_page * 32;
-    constexpr Area whole{place, 2, Format::C32, 0, 0, 128, 64}, top{place, 2, Format::P8H, 3, 1, 90, 60}, corner{place, 2, Format::C32, 0, 0, 8, 8};
+    constexpr Area whole{place, 2, Format::C32, 0, 0, 128, 64}, top{place, 2, Format::P8H, 3, 1, 90, 60}, corner{place, 2, Format::C32, 0, 0, 8, 8},
+                   once{place + 16 * 32, 2, Format::C32, 0, 0, 64, 64};
     auto bytes = p.some(whole);
-    const auto over = p.some(top), little = p.some(corner);
+    const auto over = p.some(top), little = p.some(corner), still = p.some(once);
     std::size_t most = 0;
+    p.upload(once, still);
     for (int field = 0; field < 60; ++field) {
         const auto made = p.card->kept().uploads.made;
         p.upload(whole, bytes), p.upload(top, over);
@@ -1719,6 +1721,8 @@ void sent_again(ID3D11Device* device) {
     }
     CHECK(most > 14 << 20 && p.card->kept().uploads.dropped > 100);
     const auto made = p.card->kept().uploads.made;
+    p.upload(once, still); // nothing lies over it: it has stayed, too
+    CHECK(p.card->kept().uploads.made == made);
     bytes.back() ^= 1;
     p.upload(whole, bytes);
     CHECK(p.card->kept().uploads.made == made + 1);

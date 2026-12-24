@@ -167,13 +167,13 @@ bool Mirror::upload(const Upload& upload) {
     fetch_missing(picture->blocks, true);
     changed(picture->blocks);
     picture->time = time_;
+    const auto pending = picture->blocks.empty() ? pending_.end() : pending_.emplace(pending_.end(), picture, picture->blocks.size());
     for (std::uint32_t i = 0; i < picture->blocks.size(); ++i) {
         const auto block = picture->blocks[i];
         auto& waiting = waiting_[block.number];
-        if (block.whole && waiting.size() == 1 && waiting.front().picture == picture && waiting.front().index == i) continue;
-        if (block.whole) waiting.clear(); // nothing is left of what came before
+        if (block.whole) discard(waiting); // nothing is left of what came before
         else if (waiting.size() >= 32) settle({&block, 1});
-        waiting.push_back({picture, i});
+        waiting.push_back({pending, i});
     }
     known = picture;
     if (!a.x && !a.y && !picture->covers_itself) starting_at_[a.block] = picture;
@@ -218,11 +218,17 @@ void Mirror::fetch_missing(std::span<const BlockUse> blocks, bool replaced) {
     fetch_(pages);
 }
 
+void Mirror::discard(std::vector<Waiting>& waiting) {
+    for (const auto& w : waiting)
+        if (!--w.upload->left) pending_.erase(w.upload);
+    waiting.clear();
+}
+
 void Mirror::settle(std::span<const BlockUse> blocks) {
     for (const auto b : blocks) {
         auto& waiting = waiting_[b.number];
-        for (const auto& w : waiting) put_block(memory_, *w.picture, w.index);
-        waiting.clear();
+        for (const auto& w : waiting) put_block(memory_, *w.upload->picture, w.index);
+        discard(waiting);
     }
 }
 
@@ -263,6 +269,7 @@ void Mirror::write_back() {
 void Mirror::forget() {
     pictures_ = {}, starting_at_.clear();
     for (auto& waiting : waiting_) waiting.clear();
+    pending_.clear();
     ++time_;
     uploaded_.fill(time_), held_.fill(time_), page_uploaded_.fill(time_);
 }

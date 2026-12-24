@@ -13,6 +13,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <list>
 #include <map>
 #include <memory>
 #include <span>
@@ -54,6 +55,9 @@ public:
     // `fetch` has to bring pages that the card has drawn back into the memory and to call stored() for them.
     Mirror(Memory& memory, std::function<void(std::span<const std::uint16_t> pages)> fetch)
         : memory_(memory), fetch_(std::move(fetch)) {}
+
+    Mirror(const Mirror&) = delete;
+    Mirror& operator=(const Mirror&) = delete;
 
     // Every change has a time of its own.
     [[nodiscard]] std::uint64_t now() const { return time_; }
@@ -104,11 +108,18 @@ private:
     std::uint64_t made_ = 0;
     ByUse<Key, std::shared_ptr<Picture>> pictures_;
     std::map<std::uint32_t, std::shared_ptr<Picture>> starting_at_;
+    // An upload for which blocks still wait, and how many. Thousands can wait for one, so they do not hold it each.
+    struct Pending {
+        std::shared_ptr<const Picture> picture;
+        std::size_t left;
+    };
+    std::list<Pending> pending_;
     // Uploads that are not in the memory yet, for each block they touch, oldest first
     struct Waiting {
-        std::shared_ptr<const Picture> picture;
+        std::list<Pending>::iterator upload;
         std::uint32_t index; // of the block in its list
     };
+    void discard(std::vector<Waiting>& waiting);
     std::vector<std::vector<Waiting>> waiting_ = std::vector<std::vector<Waiting>>(block_count);
 };
 

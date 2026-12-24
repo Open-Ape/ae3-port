@@ -1756,6 +1756,31 @@ void failing_sprites(ID3D11Device* device) {
         }
 }
 
+// Many small uploads over each other and over a large one, some of which reach the same block twice. What has been covered goes at once, and the memory is right,
+// read in parts or all together.
+void uploads_that_wait(ID3D11Device* device) {
+    Pair p(device, 41);
+    constexpr Area large{0, 2, Format::C32, 0, 0, 128, 64};
+    for (int i = 0; i < 5; ++i) p.upload(large);
+    CHECK(p.card->kept().uploads.number == 1);
+    for (int i = 0; i < 96; ++i) p.upload({0, 2, Format::P8H, 1, 1, 3, 4}), p.upload({0, 2, Format::C32, 6, 5, 3, 5});
+    p.check_equal("uploads that wait, one place");
+    CHECK(p.card->kept().uploads.number == 3);
+    const auto u16 = [](unsigned value) { return static_cast<std::uint16_t>(value); };
+    for (int round = 0; round < 12; ++round) {
+        p.upload({0, 1, Format::C32, 0, 0, 128, 64}); // twice as wide as the picture: the second half of each row of pages lies over the first of the next one
+        for (int i = 0; i < 50; ++i) {
+            const Area part{u16(p.number(32)), 2, i % 3 ? Format::C32 : Format::P8H, u16(p.number(64)), u16(p.number(32)), u16(1 + p.number(63)), u16(1 + p.number(31))};
+            p.upload(part);
+            if (i % 5 == 3) CHECK(p.card->download(part) == p.software.download(part));
+        }
+        p.check_equal("uploads that wait " + std::to_string(round));
+    }
+    p.upload(large), p.upload(large);
+    p.card->forget();
+    CHECK(p.card->kept().uploads.number == 0);
+}
+
 } // namespace
 
 int main(int count, char** arguments) try {
@@ -1783,7 +1808,7 @@ int main(int count, char** arguments) try {
         {"a piece of a texture", piece_of_a_texture}, {"turned regions", turned_regions}, {"left out", left_out},
         {"sent and copied", sent_and_copied},
         {"nothing of the source", nothing_of_the_source}, {"palettes that stay", palettes_that_stay},
-        {"sent again", sent_again}, {"sprites that fail the alpha test", failing_sprites},
+        {"sent again", sent_again}, {"sprites that fail the alpha test", failing_sprites}, {"uploads that wait", uploads_that_wait},
         {"starting again with another device", starting_again}};
     if (count > 4) first_life = static_cast<unsigned>(std::stoul(arguments[3])), lives = static_cast<unsigned>(std::stoul(arguments[4]));
     const auto before = references(device.Get());

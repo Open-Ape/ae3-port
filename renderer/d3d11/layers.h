@@ -41,11 +41,11 @@ struct Flat { // a triangle on the screen
 
 // For each triangle of a draw the first run after all those it covers. Foliage has thousands of triangles in one draw, dozens of them over
 // each other, so the comparisons decide how long a field takes:
-//  - The picture is cut into cells about as large as the triangles, and only those in the same cell are compared. Large ones are in a list of
-//    their own that everyone looks at.
-//  - A cell keeps its triangles in the order of their runs. The search begins at the highest: the first one that is covered gives the
-//    answer, and it ends where the runs are too low to change it.
-//  - The boxes of eight are compared at once, and only where they meet the triangles themselves.
+//  - The picture is cut into cells, and only triangles in the same cell are compared. Those that touch many cells are in one list more, at
+//    which everyone looks.
+//  - A cell has its triangles in the order of the draw, in groups of eight whose boxes and runs are compared at once. The search begins at
+//    the end, where the high runs mostly are, and tests only what can still raise the run.
+//  - Two that share several cells are tested in the first of them alone, the one at the top left.
 class Layers {
 public:
     struct Box { // in sixteenths of a pixel
@@ -67,20 +67,20 @@ public:
             b.x0 = std::min({corners[0]->x, corners[1]->x, corners[2]->x}), b.x1 = std::max({corners[0]->x, corners[1]->x, corners[2]->x});
             b.y0 = std::min({corners[0]->y, corners[1]->y, corners[2]->y}), b.y1 = std::max({corners[0]->y, corners[1]->y, corners[2]->y});
             if (i >= compared) continue;
-            edges[i] = Edges(*corners[0], *corners[1], *corners[2]);
+            edges[i] = Edges(*corners[0], *corners[1], *corners[2], b);
             x0 = std::min<std::uint32_t>(x0, b.x0), x1 = std::max<std::uint32_t>(x1, b.x1), y0 = std::min<std::uint32_t>(y0, b.y0), y1 = std::max<std::uint32_t>(y1, b.y1);
             width += static_cast<std::uint32_t>(b.x1 - b.x0), height += static_cast<std::uint32_t>(b.y1 - b.y0);
         }
-        // Cells as large as the triangles on average, so that most touch four
+        // Cells about twice as large as the triangles, so that most touch one or two in each direction. A power of two: a shift finds the cell.
         const auto cut = [&](std::uint32_t from, std::uint32_t to, std::uint64_t sizes) {
-            const auto size = std::max({static_cast<std::uint32_t>(sizes / std::max<std::size_t>(compared, 1)), (to - from) / most_columns + 1, 1u});
-            return size;
+            const auto size = std::max({static_cast<std::uint32_t>(sizes * 2 / std::max<std::size_t>(compared, 1)), (to - from) / most_columns + 1, 1u});
+            return std::bit_width(size - 1);
         };
         if (!compared) x0 = y0 = 0;
         const auto across = cut(x0, x1, width), down = cut(y0, y1, height);
-        const auto columns = (x1 - x0) / across + 1, rows = (y1 - y0) / down + 1;
+        const auto columns = ((x1 - x0) >> across) + 1, rows = ((y1 - y0) >> down) + 1;
         const auto cells_of = [&](const Box& b) {
-            return Cells{(b.x0 - x0) / across, (b.y0 - y0) / down, (b.x1 - x0) / across, (b.y1 - y0) / down};
+            return Cells{(b.x0 - x0) >> across, (b.y0 - y0) >> down, (b.x1 - x0) >> across, (b.y1 - y0) >> down};
         };
         // How much room each cell needs. The last one is for the large triangles.
         const std::size_t large = std::size_t{columns} * rows;
@@ -96,9 +96,10 @@ public:
             else for (auto y = p.top; y <= p.bottom; ++y)
                 for (auto x = p.left; x <= p.right; ++x) ++cells_[y * columns + x].size;
         }
-        std::uint32_t room = 8; // so that the search can always take eight
-        for (auto& cell : cells_) cell.first = std::exchange(room, room + cell.size), cell.size = 0;
-        lists_.room(room);
+        std::uint32_t room = 0; // groups of eight
+        for (auto& cell : cells_) cell.first = std::exchange(room, room + (cell.size + 7) / 8), cell.size = 0;
+        lists_.clear();
+        if (room) (void)lists_.room(room), lists_.take(room);
 
         std::uint32_t number = 1;
         for (std::uint32_t i = 0; i < count; ++i) {
@@ -108,10 +109,11 @@ public:
                 const auto& p = places[i];
                 run = search(cells_[large], boxes[i], edges[i], edges, run);
                 for (auto y = p.top; y <= p.bottom; ++y)
-                    for (auto x = p.left; x <= p.right; ++x) run = search(cells_[y * columns + x], boxes[i], edges[i], edges, run);
+                    for (auto x = p.left; x <= p.right; ++x)
+                        run = search(cells_[y * columns + x], boxes[i], edges[i], edges, run, p.earlier(x, y));
                 if (p.number() > most_cells) insert(cells_[large], boxes[i], i, run);
                 else for (auto y = p.top; y <= p.bottom; ++y)
-                    for (auto x = p.left; x <= p.right; ++x) insert(cells_[y * columns + x], boxes[i], i, run);
+                    for (auto x = p.left; x <= p.right; ++x) insert(cells_[y * columns + x], boxes[i], i, run, p.earlier(x, y));
             }
             runs[i] = run;
             number = std::max(number, run + 1);
@@ -123,22 +125,22 @@ public:
 
 private:
     static constexpr std::uint32_t most_columns = 48, most_cells = 36, most_compared = 8192;
+    static_assert(most_compared == 1u << 13); // the two bits above the number of a triangle are for earlier()
 
     // A triangle for overlap() in words of 16 bits. That is enough for two whose boxes meet if none is wider or higher than 1023 pixels.
     struct Edges {
         Edges() = default;
-        Edges(const Vertex& a, const Vertex& b, const Vertex& c) {
+        Edges(const Vertex& a, const Vertex& b, const Vertex& c, const Box& box) {
             const int x[3]{a.x, b.x, c.x}, y[3]{a.y, b.y, c.y};
             const auto turn = std::int64_t{x[1] - x[0]} * (y[2] - y[0]) - std::int64_t{x[2] - x[0]} * (y[1] - y[0]);
             area = turn != 0;
             const int second = turn > 0 ? 1 : 2, third = 3 - second; // the inner side is always the same one
             const int order[4]{0, second, third, 0};
-            short_enough = true;
+            short_enough = box.x1 - box.x0 < 16384 && box.y1 - box.y0 < 16384;
             for (int i = 0; i < 4; ++i) {
                 corner[i * 2] = static_cast<std::int16_t>(x[order[i]]), corner[i * 2 + 1] = static_cast<std::int16_t>(y[order[i]]);
                 if (i == 3) break;
                 const int dx = x[order[i + 1]] - x[order[i]], dy = y[order[i + 1]] - y[order[i]];
-                short_enough &= std::abs(dx) < 16384 && std::abs(dy) < 16384;
                 normal[i * 2] = static_cast<std::int16_t>(-dy), normal[i * 2 + 1] = static_cast<std::int16_t>(dx);
             }
         }
@@ -148,75 +150,77 @@ private:
             return f;
         }
         std::int16_t corner[8]; // x and y of all three, and the first once more
-        std::int16_t normal[6]; // of the edges between them
+        std::int16_t normal[8]{}; // of the edges between them
         bool area, short_enough;
     };
-    // Whether no edge of p has all of q on its outer side
-    [[nodiscard]] static bool reaches_inside(const Edges& p, const Edges& q) {
-        const auto corners = _mm_loadu_si128(reinterpret_cast<const __m128i*>(q.corner));
+    // For each edge of p, in the sign bits of the first three numbers, whether at least one corner of q lies on its inner side
+    [[nodiscard]] static __m128i reaches_inside(const Edges& p, const Edges& q) {
+        const auto from = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p.corner));
+        const auto normals = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p.normal));
         const auto inside = [&](int i) {
-            int from, normal;
-            std::memcpy(&from, p.corner + i * 2, 4), std::memcpy(&normal, p.normal + i * 2, 4);
-            const auto side = _mm_madd_epi16(_mm_sub_epi16(corners, _mm_set1_epi32(from)), _mm_set1_epi32(normal));
-            return _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpgt_epi32(side, _mm_setzero_si128()))) != 0 ? 1 : 0;
+            int corner;
+            std::memcpy(&corner, q.corner + i * 2, 4);
+            return _mm_madd_epi16(_mm_sub_epi16(from, _mm_set1_epi32(corner)), normals);
         };
-        return (inside(0) & inside(1) & inside(2)) != 0; // without jumps: nobody can foresee them
+        return _mm_or_si128(inside(0), _mm_or_si128(inside(1), inside(2)));
     }
     [[nodiscard]] static bool covers(const Edges& p, const Edges& q) {
-        if (p.short_enough && q.short_enough) return reaches_inside(p, q) && reaches_inside(q, p);
-        return overlap(p.flat(), q.flat());
+        if (!p.short_enough || !q.short_enough) return overlap(p.flat(), q.flat());
+        const auto both = _mm_and_si128(reaches_inside(p, q), reaches_inside(q, p));
+        return (_mm_movemask_ps(_mm_castsi128_ps(both)) & 7) == 7;
     }
 
     struct Cells {
         std::uint32_t left, top, right, bottom;
+        // Whether the box also reaches the cell on the left and the one above. If both of two do, they have met there already.
+        [[nodiscard]] unsigned earlier(unsigned x, unsigned y) const { return (x != left ? 1u << 13 : 0u) | (y != top ? 1u << 14 : 0u); }
         [[nodiscard]] std::uint32_t number() const { return (right - left + 1) * (bottom - top + 1); }
     };
-    // The triangles of a cell, in the order of their runs and then of the draw
+    // `run` is the one after that of the triangle, so that a place without a triangle (0) never counts. The coordinates have the highest bit
+    // turned, because SSE2 compares numbers with a sign.
     struct Cell {
-        std::uint32_t first = 0, size = 0;
+        std::uint32_t first = 0, size = 0, highest = 0;
     };
-    struct Lists { // the same place in each belongs to one triangle. With the highest bit turned, because SSE2 compares numbers with a sign
-        Buffer<std::uint16_t> x0, y0, x1, y1, run, triangle;
-        void room(std::size_t count) {
-            for (auto* list : {&x0, &y0, &x1, &y1, &run, &triangle}) list->clear(), (void)list->room(count), list->take(count);
-        }
+    struct Group {
+        std::uint16_t x0[8], y0[8], x1[8], y1[8], run[8], triangle[8];
     };
     static constexpr std::uint16_t top_bit = 0x8000;
 
     // The run after the highest one in the cell that the triangle covers, if that is higher than `run`
-    [[nodiscard]] std::uint32_t search(const Cell& cell, const Box& box, const Edges& triangle, const Edges* all, std::uint32_t run) {
+    [[nodiscard]] std::uint32_t search(const Cell& cell, const Box& box, const Edges& triangle, const Edges* all,
+                                       std::uint32_t run, unsigned earlier = 0) const {
+        if (run >= cell.highest) return run;
         const auto load = [](const std::uint16_t* from) { return _mm_loadu_si128(reinterpret_cast<const __m128i*>(from)); };
         const auto each = [](unsigned value) { return _mm_set1_epi16(static_cast<short>(value ^ top_bit)); };
         const auto x0 = each(box.x0), y0 = each(box.y0), x1 = each(box.x1), y1 = each(box.y1);
-        const auto* const runs = lists_.run.data();
-        for (auto end = cell.first + cell.size; end > cell.first; end -= std::min(8u, end - cell.first)) {
-            if (runs[end - 1] < run) return run;
-            const auto at = end - 8;
-            const auto meets = _mm_and_si128(_mm_and_si128(_mm_cmpgt_epi16(x1, load(lists_.x0.data() + at)), _mm_cmpgt_epi16(load(lists_.x1.data() + at), x0)),
-                                             _mm_and_si128(_mm_cmpgt_epi16(y1, load(lists_.y0.data() + at)), _mm_cmpgt_epi16(load(lists_.y1.data() + at), y0)));
-            auto left = static_cast<unsigned>(_mm_movemask_epi8(_mm_packs_epi16(meets, _mm_setzero_si128())));
-            if (end - cell.first < 8) left &= 0xFFu << (8 - (end - cell.first)); // the others are of the cell before
+        for (auto end = cell.first + (cell.size + 7) / 8; end > cell.first;) {
+            const auto& g = lists_.data()[--end];
+            const auto first = _mm_cmpeq_epi16(_mm_and_si128(load(g.triangle), _mm_set1_epi16(static_cast<short>(earlier))), _mm_setzero_si128());
+            const auto meets = _mm_and_si128(_mm_and_si128(_mm_cmpgt_epi16(x1, load(g.x0)), _mm_cmpgt_epi16(load(g.x1), x0)),
+                                             _mm_and_si128(_mm_cmpgt_epi16(y1, load(g.y0)), _mm_cmpgt_epi16(load(g.y1), y0)));
+            const auto higher = _mm_cmpgt_epi16(load(g.run), _mm_set1_epi16(static_cast<short>(run)));
+            const auto candidates = _mm_and_si128(_mm_and_si128(first, meets), higher);
+            auto left = static_cast<unsigned>(_mm_movemask_epi8(_mm_packs_epi16(candidates, _mm_setzero_si128())));
             while (left) {
                 const auto k = static_cast<unsigned>(std::bit_width(left)) - 1;
-                if (runs[at + k] < run) return run;
-                if (covers(triangle, all[lists_.triangle.data()[at + k]])) return runs[at + k] + 1u;
+                if (g.run[k] > run && covers(triangle, all[g.triangle[k] & (most_compared - 1)])) {
+                    run = g.run[k];
+                    if (run == cell.highest) return run;
+                }
                 left ^= 1u << k;
             }
         }
         return run;
     }
-    void insert(Cell& cell, const Box& box, std::uint32_t triangle, std::uint32_t run) {
-        const auto* const runs = lists_.run.data();
-        auto at = cell.first + cell.size++;
-        const auto end = at;
-        while (at > cell.first && runs[at - 1] > run) --at;
-        const auto put = [&](Buffer<std::uint16_t>& list, std::uint32_t value) {
-            auto* const to = list.data();
-            for (auto i = end; i > at; --i) to[i] = to[i - 1];
-            to[at] = static_cast<std::uint16_t>(value);
-        };
-        put(lists_.x0, box.x0 ^ top_bit), put(lists_.y0, box.y0 ^ top_bit), put(lists_.x1, box.x1 ^ top_bit), put(lists_.y1, box.y1 ^ top_bit);
-        put(lists_.run, run), put(lists_.triangle, triangle);
+    void insert(Cell& cell, const Box& box, std::uint32_t triangle, std::uint32_t run, unsigned earlier = 0) {
+        auto& g = lists_.data()[cell.first + cell.size / 8];
+        const auto at = cell.size++ % 8;
+        if (!at) g = {};
+        cell.highest = std::max(cell.highest, run + 1);
+        g.x0[at] = box.x0 ^ top_bit, g.y0[at] = box.y0 ^ top_bit;
+        g.x1[at] = box.x1 ^ top_bit, g.y1[at] = box.y1 ^ top_bit;
+        g.run[at] = static_cast<std::uint16_t>(run + 1);
+        g.triangle[at] = static_cast<std::uint16_t>(triangle | earlier);
     }
 
     Buffer<Box> boxes_;
@@ -224,7 +228,7 @@ private:
     Buffer<Edges> edges_;
     Buffer<Cells> places_;
     std::vector<Cell> cells_;
-    Lists lists_;
+    Buffer<Group> lists_;
 };
 
 // Splits triangles into runs that do not cover each other, for draws that read what was there before. Each triangle goes into

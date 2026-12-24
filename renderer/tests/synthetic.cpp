@@ -580,8 +580,12 @@ void layers() {
     const auto number = [&](unsigned below) { return static_cast<unsigned>(random() % below); };
     d3d11::Layers layers;
     for (unsigned draw = 0; draw < 600; ++draw) {
-        // From tiny to as large as positions can be, all in one place or all over the picture, with common corners or without
-        const unsigned count = draw % 100 == 99 ? 2500 : 1 + number(250), size = 2u << number(16), spread = 1u << (8 + number(9)), grid = 1u << number(8);
+        // From tiny to as large as positions can be, all in one place or all over the picture, with common corners or without. Some are just as large as what
+        // still fits into numbers of 16 bits.
+        const bool limit = draw % 10 == 4;
+        const unsigned count = draw % 100 == 99 ? 2500 : 1 + number(250), size = limit ? 16382 + number(5) : 2u << number(16), spread = 1u << (8 + number(9)),
+                       grid = limit ? 1 : 1u << number(8);
+        const auto reach = [&] { return limit ? number(3) * size / 2 : number(size); };
         std::vector<Vertex> vertices;
         std::vector<std::uint32_t> indices;
         for (unsigned i = 0; i < count; ++i) {
@@ -589,8 +593,8 @@ void layers() {
             const bool goes_on = i && number(3) == 0; // shares an edge with the last one
             for (unsigned k = goes_on ? 2 : 0; k < 3; ++k) {
                 Vertex v;
-                v.x = static_cast<std::uint16_t>(std::min(x + number(size), 0xFFFFu) / grid * grid);
-                v.y = static_cast<std::uint16_t>(std::min(y + number(size), 0xFFFFu) / grid * grid);
+                v.x = static_cast<std::uint16_t>(std::min(x + reach(), 0xFFFFu) / grid * grid);
+                v.y = static_cast<std::uint16_t>(std::min(y + reach(), 0xFFFFu) / grid * grid);
                 vertices.push_back(v);
             }
             const auto last = static_cast<std::uint32_t>(vertices.size() - 1);

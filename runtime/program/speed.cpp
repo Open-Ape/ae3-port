@@ -78,6 +78,7 @@ void Speed::field_starts()
     if (last) {
         const double work = milliseconds(ended_ - last), whole = work + show_;
         recent_ = recent_ == 0 ? whole : recent_ + (whole - recent_) / 40;
+        last_ = whole;
         for (Part *p : {&part_, &all_}) {
             p->fields++;
             p->work += work;

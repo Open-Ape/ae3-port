@@ -141,14 +141,17 @@ void CardLoad::forget()
 void Fineness::new_card(bool is_weak)
 {
     *this = {};
+    weak_ = is_weak;
     if (is_weak)
         most_ = 1;
 }
 
-void Fineness::field(double seconds, unsigned scale, unsigned wanted)
+void Fineness::field(const Field &field)
 {
+    const auto [seconds, scale, wanted, scene, late] = field;
     constexpr double too_long = 0.012, good = 0.009; // seconds
     constexpr unsigned second = 60, patience = 3, proof = 2;
+    constexpr unsigned often = second / 4, seldom = 1; // late fields in a second
     constexpr int after_a_change = 30; // fields in which the pictures of the game go to the card once more
     if (scale != std::exchange(scale_, scale)) {
         begin_second();
@@ -158,25 +161,33 @@ void Fineness::field(double seconds, unsigned scale, unsigned wanted)
     if (seconds < 0 || (skip_ > 0 && skip_-- > 0))
         return;
     sum_ += seconds;
+    scenes_ += scene;
+    late_ += late;
     if (++fields_ < second)
         return;
     const double mean = sum_ / fields_;
+    const bool too_much = mean > too_long, too_late = weak_ && late_ >= often, proves = scenes_ >= second * 3 / 4 && late_ <= seldom;
     begin_second();
     // What the card has to do grows with the number of points at most. So this is too much for a finer picture, and too little for a coarser one.
     const auto with = [&](unsigned other) { return mean * other * other / (static_cast<double>(scale) * scale); };
-    if (mean > too_long) {
+    if (too_much || too_late) {
         quick_ = 0;
         if (scale > 1 && (++slow_ >= patience || mean > 2 * too_long)) { // a card that saves energy needs a moment to wake up
             slow_ = 0;
-            ceiling_ = scale - 1;
-            while (ceiling_ > 1 && with(ceiling_) > good)
-                ceiling_--;
-            most_ = ceiling_;
+            most_ = scale - 1;
+            while (most_ > 1 && with(most_) > good)
+                most_--;
+            if (too_much)
+                ceiling_ = most_;
+            else
+                pause_ = std::exchange(next_pause_, 2 * next_pause_);
         }
         return;
     }
     slow_ = 0;
-    if (scale == most_ && scale < std::min(wanted, ceiling_) && with(scale + 1) < good) {
+    if (pause_ > 0)
+        pause_--;
+    else if (proves && scale == most_ && scale < std::min(wanted, ceiling_) && with(scale + 1) < good) {
         if (++quick_ >= proof) {
             quick_ = 0;
             most_ = scale + 1;

@@ -27,13 +27,16 @@ struct Game {
     double a_point, rest = 0;
     ae3::Fineness fineness{};
     unsigned scale = 0, changes = 0;
+    bool scene = true;
+    int late_from = 100, one_late_in = 0; // beginning with this scale, one field in so many comes late
     void play(double seconds, unsigned wanted)
     {
         for (int field = 0; field < static_cast<int>(seconds * 60); field++) {
             const unsigned next = std::min(wanted, fineness.most());
             changes += next != scale;
             scale = next;
-            fineness.field(rest + a_point * scale * scale, scale, wanted);
+            const bool late = one_late_in && static_cast<int>(scale) >= late_from && field % one_late_in == 0;
+            fineness.field({rest + a_point * scale * scale, scale, wanted, scene, late});
         }
     }
 };
@@ -79,6 +82,60 @@ void choice()
     sleepy.play(60, 3);
     CHECK(sleepy.scale == 3 && sleepy.changes == 1);
 
+    Game film{.a_point = 0.0001}; // a film says nothing about the stage after it
+    film.fineness.new_card(true);
+    film.scene = false;
+    film.play(120, 3);
+    CHECK(film.scale == 1 && film.changes == 1);
+    film.scene = true, film.a_point = 0.004;
+    film.play(120, 3);
+    CHECK(film.scale == 1 && film.changes == 1);
+    film.a_point = 0.0005;
+    film.play(10, 3);
+    CHECK(film.scale == 3);
+
+    // The chip would have the time, but the PC as a whole is late as soon as the picture is finer: both share the power of a thin laptop
+    Game thin{.a_point = 0.0005};
+    thin.fineness.new_card(true);
+    thin.late_from = 2, thin.one_late_in = 3;
+    thin.play(3, 3);
+    CHECK(thin.scale == 2);
+    thin.play(4, 3);
+    CHECK(thin.scale == 1 && thin.changes == 3);
+    thin.play(290, 3);
+    CHECK(thin.scale == 1 && thin.changes == 3);
+    thin.play(3 * 3600, 3); // it tries again after 5, 10, 20, 40 and 80 minutes, for some seconds
+    CHECK(thin.scale == 1 && thin.changes == 13);
+    Game other{.a_point = 0.0005}; // another program was busy for a while
+    other.fineness.new_card(true);
+    other.play(10, 3);
+    CHECK(other.scale == 3);
+    other.late_from = 1, other.one_late_in = 3;
+    other.play(10, 3);
+    CHECK(other.scale < 3);
+    other.one_late_in = 0;
+    other.play(20 * 60, 3);
+    CHECK(other.scale == 3);
+    Game busy{.a_point = 0.0005}; // late from the beginning: no finer picture on top of it
+    busy.fineness.new_card(true);
+    busy.late_from = 1, busy.one_late_in = 20;
+    busy.play(60, 3);
+    CHECK(busy.scale == 1 && busy.changes == 1);
+    busy.one_late_in = 0; // the stage is over
+    busy.play(10, 3);
+    CHECK(busy.scale == 3);
+    Game load{.a_point = 0.0005}; // now and then a late field while a stage is read
+    load.fineness.new_card(true);
+    load.play(10, 3);
+    load.late_from = 1, load.one_late_in = 10;
+    load.play(600, 3);
+    CHECK(load.scale == 3);
+    Game strong_card{.a_point = 0.0002}; // a slow processor beside a card of its own: a coarser picture would not help
+    strong_card.fineness.new_card(false);
+    strong_card.late_from = 1, strong_card.one_late_in = 2;
+    strong_card.play(60, 6);
+    CHECK(strong_card.scale == 6 && strong_card.changes == 1);
+
     Game window{.a_point = 0.0005}; // the window becomes larger
     window.fineness.new_card(true);
     window.play(30, 2);
@@ -88,7 +145,7 @@ void choice()
     ae3::Fineness silent; // a card that says nothing about its time gets what the window needs
     silent.new_card(false);
     for (int i = 0; i < 10000; i++)
-        silent.field(-1, 4, 4);
+        silent.field({-1, 4, 4});
     CHECK(silent.most() >= 4);
 }
 

@@ -29,22 +29,34 @@ private:
 };
 
 // How fine the picture may be, in times the resolution of the game, so that the card needs less than 12 ms for it: 16.7 are there, and other programs want some as
-// well. It is told how long each field took. Knows neither card nor clock.
+// well. It is told about each field. Knows neither card nor clock.
 class Fineness {
 public:
     static constexpr unsigned finest = 8;
 
-    // An integrated card begins with the resolution of the game, and gets a finer picture as soon as it has shown that it can do that.
+    struct Field {
+        double seconds = -1; // that the card has worked for it; less than 0 if it does not say
+        unsigned scale = 1;  // with which it was drawn
+        unsigned wanted = 1; // what the window needs
+        bool scene = true;   // more than a film or an almost empty picture: only this shows what the card can do
+        bool late = false;   // the PC has needed too long for a field, for whatever reason
+    };
+
+    // An integrated card begins with the resolution of the game, and gets a finer picture as soon as it has shown that it can do that. It shares its memory, and in
+    // a laptop its power, with the processor. So there it also counts whether the whole PC is in time. If it is not, another program can be the reason: after some
+    // minutes it may try again.
     void new_card(bool is_weak);
-    // `scale`: with which the field was drawn. `wanted`: what the window needs.
-    void field(double seconds, unsigned scale, unsigned wanted);
+    void field(const Field &field);
     unsigned most() const { return most_; }
 
 private:
-    void begin_second() { sum_ = 0, fields_ = 0; }
+    void begin_second() { sum_ = 0, fields_ = scenes_ = late_ = 0; }
 
     unsigned most_ = finest, ceiling_ = finest; // ceiling: more was too much for this card once
-    unsigned scale_ = 0, fields_ = 0, slow_ = 0, quick_ = 0; // the last two: seconds in a row
+    bool weak_ = false;
+    unsigned scale_ = 0, fields_ = 0, scenes_ = 0, late_ = 0; // the last three: in this second
+    unsigned slow_ = 0, quick_ = 0; // seconds in a row
+    unsigned pause_ = 0, next_pause_ = 300; // seconds until it may be finer again, after the PC was late
     int skip_ = 0;
     double sum_ = 0;
 };

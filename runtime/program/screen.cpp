@@ -35,6 +35,7 @@ using Microsoft::WRL::ComPtr;
 
 constexpr const wchar_t *title = L"Ape Escape 3";
 constexpr std::uint32_t columns = 512, lines = 448; // of the game's picture
+constexpr unsigned draws_of_a_scene = 60; // in a field. The stages have a hundred and more, a film has a handful in every second one
 // The game's variable behind "Screen size" in its options: 1 for "Widescreen". Then it shows more at the sides, in as many columns, and counts on a
 // television that makes the picture 16:9.
 constexpr Address screen_size = 0x00649DC8;
@@ -249,6 +250,7 @@ struct Screen::Parts { // they go in the opposite order
     }
     std::atomic<bool> new_device{false}, looks_for_card{false}, waits_for_player{false}, loses{false}; // loses: for a test
     std::atomic<std::uint64_t> read_backs{0}; // how often the processor has waited for the card
+    std::atomic<bool> late{false};            // the last field took longer than the screen and the television give it
 
     renderer::Pacer pacer;
     unsigned due = 1; // fields that the game may still run before it has to wait
@@ -407,15 +409,16 @@ void Screen::draw(bool shows, const std::array<std::uint64_t, 15> &r, bool secon
         }
         if (p.loses.exchange(false))
             throw renderer::DeviceLost("as the test wants it");
-        p.read_backs += p.backend->take_counts().read_backs;
-        const auto end_of_field = [&p] { // the card gets no further behind, also where nothing is shown
+        const auto done = p.backend->take_counts();
+        p.read_backs += done.read_backs;
+        const auto end_of_field = [&p, &done] { // the card gets no further behind, also where nothing is shown
             const double seconds = p.load.field_ends(p.presenter->device());
             if (seconds < 0)
                 return;
             p.card_time += seconds, p.card_fields++;
             p.card_longest = std::max(p.card_longest, seconds);
             if (!p.options.scale)
-                p.fineness.field(seconds, p.scale, p.wanted);
+                p.fineness.field({seconds, p.scale, p.wanted, done.draws >= draws_of_a_scene, p.late});
         };
         if (!shows || (p.window.window().minimized() && !saves)) {
             p.backend->not_shown();
@@ -562,6 +565,7 @@ void Screen::field()
             presenter->screens_changed();
         refresh = presenter->refresh();
     }
+    p.late = speed.last() > 1000 * std::max(refresh, renderer::Pacer::field);
     if (p.new_device.exchange(false))
         p.pacer.restart();
     // On a screen much faster than the television every field gets its picture, also while the game catches up. On others, showing one can mean

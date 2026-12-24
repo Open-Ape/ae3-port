@@ -192,8 +192,11 @@ until Windows started its driver anew. A card that is lost is noticed at the end
 
 **How fine the picture is** follows from the window (`scale = auto`), as long as the card draws it in time. The card's own clock says how long it draws for each field, without the last step from the finished picture to the window,
 because there it may have to wait for the screen. With more than 12 ms for three seconds the picture gets coarser,
-and it never becomes as fine again in this start. A card without a memory of its own begins with the resolution of the game and gets a finer picture when it has shown that it can do that within 9 ms.
-The log has the mean at its end. A number behind `scale =` is not changed.
+and it never becomes as fine again in this start. The log has the mean at its end. A number behind `scale =` is not changed.
+
+A card without a memory of its own begins with the resolution of the game and gets a finer picture when it has shown that it can do that within 9 ms. Only stages and cutscenes show that: a
+film asks almost nothing of the card. Such a card shares the memory, and in a laptop the power, with the processor. So its picture also gets coarser when a quarter of the fields are late for
+three seconds, whatever the reason is. That can be another program, so it may try again after five minutes, then after ten, and so on.
 
 ## Trying the window
 

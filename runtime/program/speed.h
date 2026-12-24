@@ -16,6 +16,7 @@ public:
     void field_starts();
 
     double recent() const { return recent_; } // milliseconds for a field, a mean over about a second
+    double last() const { return last_; }     // for the last one
     void into_log(bool on) { into_log_ = on; } // otherwise to the standard output: the log of a test has to be the same each time
     void tell_all(); // the table for the whole run, at its end
 
@@ -31,7 +32,7 @@ private:
 
     Part part_, all_;
     std::int64_t began_ = 0, ended_ = 0;
-    double recent_ = 0, show_ = 0;
+    double recent_ = 0, last_ = 0, show_ = 0;
     std::uint64_t accesses_ = 0, cycles_ = 0, cycles_at_end_ = 0;
     std::int64_t lists_ = 0, beside_ = 0, beside_now_ = 0, drawing_ = 0, drawing_now_ = 0;
     std::uint64_t read_backs_ = 0, read_backs_now_ = 0;

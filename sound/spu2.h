@@ -125,6 +125,8 @@ private:
 
     struct Core {
         std::array<Voice, voice_count> voices{};
+        std::uint32_t playing = 0;  // one bit for each voice that is active
+        std::uint32_t sweeping = 0; // and for each with a volume that moves by itself
         std::uint32_t ended = 0; // ENDX
         Volume left;
         Volume right;

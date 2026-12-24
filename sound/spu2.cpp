@@ -1,6 +1,7 @@
 #include "spu2.h"
 
 #include <algorithm>
+#include <bit>
 #include <stdexcept>
 #include <string>
 
@@ -319,8 +320,14 @@ void Spu2::write_voice(unsigned core, std::uint32_t offset, std::uint16_t value)
     registers_[(core * core_stride + offset) / 2] = value;
     Voice& voice = cores_[core].voices[offset / voice_stride];
     switch (offset % voice_stride) {
-    case voice_left: set_volume(voice.left, value); break;
-    case voice_right: set_volume(voice.right, value); break;
+    case voice_left:
+    case voice_right: {
+        set_volume(offset % voice_stride == voice_left ? voice.left : voice.right, value);
+        const std::uint32_t bit = 1u << (offset / voice_stride);
+        const bool moves = (voice.left.control | voice.right.control) & 0x8000;
+        cores_[core].sweeping = moves ? cores_[core].sweeping | bit : cores_[core].sweeping & ~bit;
+        break;
+    }
     case voice_pitch: voice.pitch = value; break;
     case voice_adsr1: voice.adsr1 = value; break;
     case voice_adsr2: voice.adsr2 = value; break;
@@ -365,6 +372,7 @@ void Spu2::key_on(unsigned core, std::uint32_t voices) {
         if ((voices >> number & 1) == 0) continue;
         Voice& voice = cores_[core].voices[number];
         voice.active = true;
+        cores_[core].playing |= 1u << number;
         voice.current = voice.start;
         voice.position = 0;
         voice.must_decode = true;
@@ -519,18 +527,24 @@ Spu2::Stereo Spu2::mix(unsigned number, Stereo external) {
     const std::uint32_t to_wet_left = voice_bits(number, wet_left);
     const std::uint32_t to_wet_right = voice_bits(number, wet_right);
 
-    Stereo dry, wet;
-    std::int32_t previous = 0;
-    for (unsigned i = 0; i < voice_count; ++i) {
-        Voice& voice = core.voices[i];
+    // The volumes of a silent voice still move if they have a sweep.
+    for (std::uint32_t bits = core.sweeping; bits; bits &= bits - 1) {
+        Voice& voice = core.voices[std::countr_zero(bits)];
         move_volume(voice.left);
         move_volume(voice.right);
-        if (!voice.active) {
-            previous = 0;
-            continue;
-        }
+    }
+
+    Stereo dry, wet;
+    std::int32_t previous = 0;
+    unsigned next = 0;
+    for (std::uint32_t bits = core.playing; bits; bits &= bits - 1) {
+        const unsigned i = static_cast<unsigned>(std::countr_zero(bits));
         const std::uint32_t bit = 1u << i;
+        Voice& voice = core.voices[i];
+        if (i != next) previous = 0; // the voice before it is silent
         previous = run_voice(number, i, (modulated & bit) ? previous + 0x8000 : -1, (noise & bit) != 0);
+        next = i + 1;
+        if (!voice.active) core.playing &= ~bit;
         const std::int32_t left = scale(previous, voice.left.level);
         const std::int32_t right = scale(previous, voice.right.level);
         if (to_dry_left & bit) dry.left += left;

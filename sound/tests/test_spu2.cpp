@@ -103,6 +103,21 @@ void volumes_show_their_level() {
     CHECK(chip.read(0x00C) == 0x7FFF);
 }
 
+void silent_voices_go_on_sweeping() {
+    Spu2 chip;
+    chip.write(0x010, 0x8000 | 0x20); // voice 1, slowly
+    chip.write(0x012, 0x1000);        // its right side stands still
+    run_samples(chip, 200);
+    const auto first = chip.read(0x01C);
+    CHECK(first > 0 && chip.read(0x01E) == 0x2000);
+    chip.write(0x010, 0x0800);
+    run_samples(chip, 200);
+    CHECK(chip.read(0x01C) == 0x1000);
+    chip.write(0x012, 0xA000 | 0x20); // now the right one goes down
+    run_samples(chip, 200);
+    CHECK(chip.read(0x01C) == 0x1000 && chip.read(0x01E) < 0x2000);
+}
+
 void status_bits_stay_until_written() {
     Spu2 chip;
     chip.set_status(1, 0x80);
@@ -245,6 +260,10 @@ void end_without_loop_stops_the_voice() {
     CHECK(chip.read(core1 + 0x340) == 1);
     CHECK(envelope(chip) == 0);
     CHECK(read_address(chip, core1 + 0x1C8) == sound_at); // at the loop address, although it stopped
+    chip.write(core1 + 0xA, 0x7FFF); // a new envelope does not start it again
+    (void)chip.take_output();
+    run_samples(chip, 10);
+    CHECK(silent(chip.take_output()));
     key_on(chip);
     CHECK(chip.read(core1 + 0x340) == 0);
 }
@@ -278,6 +297,25 @@ void pitch_sets_the_speed() {
     chip.write(core1 + 0x4, 0xFFFF); // no faster than four samples in one
     run_samples(chip, 28);
     CHECK(read_address(chip, core1 + 0x1C8) == sound_at + 16 + 32);
+}
+
+// A voice can follow the one before it, and only that one: a voice further ahead does not count when the one between them is silent.
+void pitch_follows_the_voice_before() {
+    for (const unsigned follower : {1u, 2u}) {
+        Spu2 chip;
+        put_blocks(chip, std::vector(20, flat_block(0)));
+        open_voice(chip);
+        const std::uint32_t voice = core1 + 0x10 * follower, play_address = core1 + 0x1C8 + 0xC * follower;
+        chip.write(voice + 0x4, 0x1000);
+        chip.write(voice + 0x6, 0x00FF);
+        chip.write(voice + 0x8, 0x1FC0);
+        write_address(chip, core1 + 0x1C0 + 0xC * follower, sound_at);
+        chip.write(core1 + 0x180, 1 << follower);
+        chip.write(core1 + 0x1A0, static_cast<std::uint16_t>(1 | 1 << follower));
+        run_samples(chip, 100);
+        CHECK(read_address(chip, core1 + 0x1C8) == sound_at + 3 * 8);
+        CHECK(read_address(chip, play_address) == sound_at + (follower == 1 ? 5 : 3) * 8);
+    }
 }
 
 void noise_replaces_the_sound() {
@@ -462,6 +500,7 @@ struct Test {
 constexpr Test tests[] = {
     {"registers keep what is written", registers_keep_what_is_written},
     {"volumes show their level", volumes_show_their_level},
+    {"silent voices go on sweeping", silent_voices_go_on_sweeping},
     {"status bits stay until written", status_bits_stay_until_written},
     {"unknown features stop", unknown_features_stop},
     {"time makes samples", time_makes_samples},
@@ -473,6 +512,7 @@ constexpr Test tests[] = {
     {"end without loop stops the voice", end_without_loop_stops_the_voice},
     {"loop and play address", loop_and_play_address},
     {"pitch sets the speed", pitch_sets_the_speed},
+    {"pitch follows the voice before", pitch_follows_the_voice_before},
     {"noise replaces the sound", noise_replaces_the_sound},
     {"reverb without input is silent", reverb_without_input_is_silent},
     {"reverb answers later", reverb_answers_later},

@@ -1252,12 +1252,12 @@ void behind_a_texture(ID3D11Device* device) {
             auto& t = p.state.texture;
             t.palette = {Format::C32, 0, false}, t.linear = true, t.width64 = 2, t.log2_width = t.log2_height = bits ? 5 : 6;
             if (bits) t.v = WrapAxis{Wrap::region_repeat, 628, 1};
-            else t.u = t.v = WrapAxis{Wrap::region_clamp, 0, 128};
+            else t.u = t.v = WrapAxis{Wrap::region_clamp, 0, static_cast<std::uint16_t>(shown ? 64 : 128)};
             const int size = 1 << t.log2_width;
             auto a = Pair::vertex(0, 0), b = Pair::vertex(2 * size - 4, 2 * size - 4); // twice as large
             a.u = a.v = 16, b.u = b.v = static_cast<std::uint16_t>((size - 1) * 16);
             if (touched) b.x += 2 * 16, b.y += 2 * 16, b.u = b.v = static_cast<std::uint16_t>(size * 16);
-            if (shown) b.y += 4 * 16, b.v += 2 * 16;
+            if (shown) b.v += 20 * 16; // all of these are the line behind the texture
             (void)p.card->take_counts();
             p.draw(Kind::sprites, {a, b});
             const bool fetched = p.card->take_counts().read_backs != 0, exactly = exact && scale == 1;

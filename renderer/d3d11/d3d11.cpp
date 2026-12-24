@@ -353,10 +353,10 @@ Direct3D11::Work::Source Direct3D11::Work::find_texture(const Texture& t, std::s
         const auto one_more = [](const WrapAxis& axis, int size, int end) { return axis.mode == Wrap::region_clamp && axis.min < size && end == size + 1; };
         if (one_more(t.u, across_all, end_u) || one_more(t.v, down_all, end_v)) {
             const auto shown = reach(t, vertices, sprites, false).texels; // by the pixels themselves, without the filter
-            if (one_more(t.u, across_all, end_u) && shown.x1 <= across_all && only_on_the_card(across_all, read.y0, end_u, end_v))
-                keep_inside(wrap_u, wrap_u.min, end_u = across_all);
             if (one_more(t.v, down_all, end_v) && shown.y1 <= down_all && only_on_the_card(read.x0, down_all, end_u, end_v))
                 keep_inside(wrap_v, wrap_v.min, end_v = down_all);
+            if (one_more(t.u, across_all, end_u) && shown.x1 <= across_all && only_on_the_card(across_all, read.y0, end_u, end_v))
+                keep_inside(wrap_u, wrap_u.min, end_u = across_all);
         }
     }
     c.wrap_mode[0] = std::uint32_t(wrap_u.mode), c.wrap_mode[1] = std::uint32_t(wrap_v.mode);

@@ -155,7 +155,7 @@ The port builds this library with clang, together with everything else (`runtime
 
 ## What was tried with real devices
 
-A person has played with a DualSense and with the keyboard, for about four hours in all. No other controller was connected so far, and nobody has felt the rumble of any controller yet. The
+Two people have played with a DualSense, for about ten hours in all, and one of them also with the keyboard. No other controller was connected so far, and nobody has told us yet whether they felt the rumble. The
 reports are built from public descriptions, and the tests are made from the same descriptions, so a mistake in them would not show. To try with
 `try_pads 60 rumble`: DualSense and DualShock 4 by cable and by Bluetooth, an Xbox controller by cable (it must appear once), unplugging in the middle of a rumble,
 and the feeling of the sticks' corners. On the sound side: a card with another rate than 48,000, a real change of the default device, and headphones by Bluetooth.

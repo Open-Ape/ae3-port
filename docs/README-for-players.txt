@@ -10,9 +10,9 @@ WHAT YOU NEED
   2,174,091,264 bytes long. No file of the game is part of this download. The European and the Japanese
   version do not run yet.
 - Windows 11, or Windows 10 from version 1909 on, with 64 bits. A graphics card with Direct3D 11.
-  Two people have played 0.1.0: one with Windows 11 and a GeForce RTX 4090, the other on a PC that we do
-  not know yet. A script has tried an earlier build on a third PC. When this version was made, nobody had
-  played it yet. On other PCs it may not work.
+  Two people have played the versions up to 0.1.1, on Windows 11 with a GeForce RTX 5070 Ti and a GeForce
+  RTX 4090, and one of them has finished the game. A script has tried an earlier build on a third PC. We do
+  not know yet how it runs on others.
 - Nothing has to be installed.
 
 

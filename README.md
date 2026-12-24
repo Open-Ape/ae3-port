@@ -21,11 +21,12 @@ The port runs the game's own code: the C and C++ source recovered by the matchin
 imitate the console's processor, and it needs no BIOS. Two projects have shown that this way works:
 [OpenGOAL](https://github.com/open-goal/jak-project) and [OpenRAC](https://github.com/OpenRAC/OpenRAC).
 
-It is an early test version. One person has played 19 of the 21 stages and five of the eight boss fights so far, in almost
-three hours with 0.1.0 and 0.1.1, and the game never stopped. A second player has written to us from another PC. What has been
-tried and what has not is [written down openly](#tried-and-not-tried-yet). It needs Windows 11, or Windows 10 from version 1909
-on, a graphics card with Direct3D 11, and the image of your own disc, an `.iso` file of the American version (SCUS-97501). No
-game file is part of this repository or of a download, and none may be added.
+It is an early test version. A player has finished it on a PC of their own: from a new game through both ends, with every
+monkey of the stages, in a good six hours, and the game never stopped. Another one has played 19 of the 21 stages and five of
+the eight boss fights, also without a stop. What has been tried and what has not is
+[written down openly](#tried-and-not-tried-yet). It needs Windows 11, or Windows 10 from version 1909 on, a graphics card with
+Direct3D 11, and the image of your own disc, an `.iso` file of the American version (SCUS-97501). No game file is part of this
+repository or of a download, and none may be added.
 
 ## State
 
@@ -36,41 +37,46 @@ The port is in stage 4 of 6 (23 December 2026).
 | 1. Test board | The recovered functions give the same result on the PC as the original code, function by function | Done. Of 10,417 recorded calls 9,400 give the same result and 942 could be compared only in part; 53 differ, 22 cannot run alone. The original code ran in [reape3](https://github.com/Open-Ape/reape3) for this, not on a console, so both sides used the arithmetic of a PC. The port itself uses that of the console |
 | 2. Title screen | The game starts from your disc image and reaches its main menu | Done |
 | 3. Walking around | Tutorial and hub, playable, with sound | Done |
-| **4. The whole game** | Every stage, boss, vehicle and mini-game, with movies and saves | **Now** |
+| **4. The whole game** | Every stage, boss, vehicle and mini-game, with movies and saves | **Now.** All stages and bosses are played to their end; most of the mini games are not |
 | 5. Finished for one version | The American version, played to its end by several people on several PCs, started from the launcher | |
 | 6. The other versions | European and Japanese | |
 
 ### Tried, and not tried yet
 
-The newest version, 0.1.1, is 0.1.0 with one function of the game changed, the one behind the sky of Toytown. One person has played it for an hour: Kung-Fu Alley, the fight
-against Monkey Red, Midnight Bay, and then the hub. A script has repeated this hour and the two-hour session of 0.1.0 with it, button by button, and both ended with the same saves.
-The rest of what follows was tried with 0.1.0 and earlier builds.
+We know of two people who have played the port, both with the American version of the game, on Windows 11 and with a DualSense:
 
-All of it was tried with the American version of the game on one PC (Windows 11, GeForce RTX 4090). A second player got the first download running on a PC of their own and
-played as Yumi, in Toytown among other places. We do not know yet what PC it is and how far they got. On a laptop with a GeForce RTX 3050 Ti and Intel UHD
-Graphics, a script has repeated a recorded session of 18 minutes with an earlier build: the port starts there, and at the end the game's memory was the same, byte for byte.
+- **As Yumi, the whole game.** From a new game through both ends, with every monkey of the stages, those of the second round and the eight secret ones: 6 hours and
+  15 minutes in nine starts, on a PC with a Ryzen 7 9800X3D and a GeForce RTX 5070 Ti. The first round was played with 0.1.0; the end of the second round, the last
+  fight and the second end with 0.1.1. This is from the player's own report, made from the logs of the port.
+- **As Kei, up to the end of Midnight Bay.** 19 of the 21 stages and five of the eight boss fights: almost two hours with 0.1.0 and one hour with 0.1.1, on a PC with
+  a GeForce RTX 4090. A script has repeated both sessions button by button, and both ended with the same saves.
+
+The game did not stop in any of these sessions, and it kept the speed of the console. The newest version, 0.1.1, is 0.1.0 with one function of the game changed, the one
+behind the sky of Toytown.
+
+On a laptop with a GeForce RTX 3050 Ti and Intel UHD Graphics, a script has repeated a recorded session of 18 minutes with an earlier build: the port starts there, and at the end the game's memory was the same, byte for byte.
 On the laptop's Intel graphics that earlier build was too slow, and in a run without a window so much work piled up that Windows restarted the graphics driver. The port has a limit against
 that now and draws a coarser picture on a slow card. This was tried with a fast card and with no card at all, but not on a slow one again.
 This is the short form. [docs/TESTED.md](docs/TESTED.md) has the whole list.
 
-- *By a person* means played with a controller, about four hours in all so far, almost two of them with 0.1.0 and one with 0.1.1. It does not mean that every corner of a level
-  was seen.
+- *By a person* means played with a controller, about ten hours in all so far. It does not mean that every corner of a level was seen.
 - *Only by a script* means that a program pressed random buttons and helped itself where a person needs skill. That shows
   that a level starts, keeps running and leads on to the next one, and nothing more.
 
 | | |
 |---|---|
-| **By a person** | The story as Kei, from a new game to the end of Midnight Bay: 19 stages and the fights against Monkey White, Monkey Blue, Monkey Yellow, Monkey Pink and Monkey Red, each to its end, with all gadgets and with the car, the robot, the boat and the tank. Toytown as Yumi. The hub with Monkey Mart, the gallery, the Monkepedia, the fortune teller, the mini game Super Monkey Throw Stadium and one training room; story movies; saving and loading; a DualSense controller |
-| **Only by a script** | The end of the story: Tomoki City, the fight against Dr. Tomoki, the Space-TV Fortress, both ends and what opens after them; the whole story as Yumi; going on after a game over; the other shops and training rooms, the film studio, the other mini games, two controllers, a memory card that goes away during the game |
+| **By a person** | The whole story as Yumi, through both ends, with the second round of the stages and all their monkeys. The story as Kei up to the end of Midnight Bay. All gadgets, all seven costumes, the car, the robot, the boat and the tank. The hub with Monkey Mart, the gallery, the Monkepedia, the fortune teller, the mini game Super Monkey Throw Stadium and one training room; story movies; saving and loading; full screen and widescreen; a DualSense controller |
+| **Only by a script** | The end of the story as Kei; going on after a game over; the other shops and training rooms, the film studio, the other mini games, time attack and survival, two controllers, a memory card that goes away during the game |
 | **Known not to work** | Small things in the picture: some flat pictures lie up to one point of the game's own picture too far to the left or too high, the rain in one part of Bootown has hard edges, and the picture behind some menus is less sharp than the rest |
 | **Not tried yet** | Two people at one PC, a mini game won on purpose, the vibration of the controller, any controller but a DualSense, AMD cards, weak graphics cards with the present version, other versions of Windows |
 
-In the first two sessions the game stopped, once at the fortune teller and once at an extra life. Both causes are repaired, and both
-sessions were repeated to their end afterwards. In the three and a half hours that were played since then it has not stopped. In
-both long sessions it kept the speed of the console from start to end.
+In the first two sessions with earlier builds the game stopped, once at the fortune teller and once at an extra life. Both causes are
+repaired, and both sessions were repeated to their end afterwards. In the more than nine hours that were played since then it has not
+stopped.
 
-Both players of 0.1.0 saw the sky of Toytown turn into blocks of color when they looked up from the purple steps. The cause is a
-[mistake in the data of the original game](docs/original-mistakes.md). 0.1.1 has it repaired.
+Both players saw the sky of Toytown turn into blocks of color in 0.1.0 when they looked up from the purple steps. The cause is a
+[mistake in the data of the original game](docs/original-mistakes.md). 0.1.1 has it repaired, and the player who had reported it has
+looked again: the sky is right now.
 
 There are no dates. When something in this list changes, the list changes.
 

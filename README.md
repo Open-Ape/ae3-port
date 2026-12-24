@@ -21,9 +21,11 @@ The port runs the game's own code: the C and C++ source recovered by the matchin
 imitate the console's processor, and it needs no BIOS. Two projects have shown that this way works:
 [OpenGOAL](https://github.com/open-goal/jak-project) and [OpenRAC](https://github.com/OpenRAC/OpenRAC).
 
-It is an early test version. One person has played 19 of the 21 stages and five of the eight boss fights so far, in almost three hours with 0.1.0 and 0.1.1, and the game never stopped.
-A second player has written to us from another PC. What has been tried and what has not is [written down openly](#tried-and-not-tried-yet). It needs Windows 11, or Windows 10
-from version 1909 on, a graphics card with Direct3D 11, and the image of your own disc, an `.iso` file of the American version (SCUS-97501). No game file is part of this repository or of a download, and none may be added.
+It is an early test version. One person has played 19 of the 21 stages and five of the eight boss fights so far, in almost
+three hours with 0.1.0 and 0.1.1, and the game never stopped. A second player has written to us from another PC. What has been
+tried and what has not is [written down openly](#tried-and-not-tried-yet). It needs Windows 11, or Windows 10 from version 1909
+on, a graphics card with Direct3D 11, and the image of your own disc, an `.iso` file of the American version (SCUS-97501). No
+game file is part of this repository or of a download, and none may be added.
 
 ## State
 
@@ -41,7 +43,7 @@ The port is in stage 4 of 6 (23 December 2026).
 ### Tried, and not tried yet
 
 The newest version, 0.1.1, is 0.1.0 with one function of the game changed, the one behind the sky of Toytown. One person has played it for an hour: Kung-Fu Alley, the fight
-against Monkey Red, Midnight Bay, and then the hub. A script has repeated the two-hour session of 0.1.0 with it, button by button, and it ended with the same saves.
+against Monkey Red, Midnight Bay, and then the hub. A script has repeated this hour and the two-hour session of 0.1.0 with it, button by button, and both ended with the same saves.
 The rest of what follows was tried with 0.1.0 and earlier builds.
 
 All of it was tried with the American version of the game on one PC (Windows 11, GeForce RTX 4090). A second player got the first download running on a PC of their own and
@@ -58,7 +60,7 @@ This is the short form. [docs/TESTED.md](docs/TESTED.md) has the whole list.
 
 | | |
 |---|---|
-| **By a person** | The story as Kei, from a new game to the end of Midnight Bay: 19 stages and the fights against Monkey White, Monkey Blue, Monkey Yellow, Monkey Pink and Monkey Red, each to its end, with all gadgets and with the car, the robot, the boat and the tank. Toytown as Yumi. The hub with a shop, the gallery, the Monkepedia, the fortune teller, the mini game Super Monkey Throw Stadium and one training room; story movies; saving and loading; a DualSense controller |
+| **By a person** | The story as Kei, from a new game to the end of Midnight Bay: 19 stages and the fights against Monkey White, Monkey Blue, Monkey Yellow, Monkey Pink and Monkey Red, each to its end, with all gadgets and with the car, the robot, the boat and the tank. Toytown as Yumi. The hub with Monkey Mart, the gallery, the Monkepedia, the fortune teller, the mini game Super Monkey Throw Stadium and one training room; story movies; saving and loading; a DualSense controller |
 | **Only by a script** | The end of the story: Tomoki City, the fight against Dr. Tomoki, the Space-TV Fortress, both ends and what opens after them; the whole story as Yumi; going on after a game over; the other shops and training rooms, the film studio, the other mini games, two controllers, a memory card that goes away during the game |
 | **Known not to work** | Small things in the picture: some flat pictures lie up to one point of the game's own picture too far to the left or too high, the rain in one part of Bootown has hard edges, and the picture behind some menus is less sharp than the rest |
 | **Not tried yet** | Two people at one PC, a mini game won on purpose, the vibration of the controller, any controller but a DualSense, AMD cards, weak graphics cards with the present version, other versions of Windows |

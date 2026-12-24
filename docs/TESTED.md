@@ -2,9 +2,9 @@
 
 State of 23 December 2026, American version of the game.
 
-**One person has played version 0.1.1 for an hour,** without a stop. The launcher had brought it from 0.1.0 to 0.1.1, and they went on from the save of 0.1.0: Kung-Fu Alley, the
-fight against Monkey Red and Midnight Bay, each to its end, and then the hub with a shop, the fortune teller and Super Monkey Throw Stadium. Nobody has looked at the repaired sky
-of Toytown by hand in 0.1.1 yet.
+**One person has played version 0.1.1 for an hour,** without a stop; for 17 minutes of it the game stood in its pause menu. The launcher had brought it from 0.1.0 to 0.1.1, and
+they went on from the save of 0.1.0: Kung-Fu Alley, the fight against Monkey Red and Midnight Bay, each to its end, and then the hub with Monkey Mart, the fortune teller and
+Super Monkey Throw Stadium. Nobody has looked at the repaired sky of Toytown by hand in 0.1.1 yet.
 
 0.1.1 is 0.1.0 with one function of the game changed, the one that repairs that sky. Nothing else in the game is different, and in the program around it only the number.
 This is what a script did with the changed game:
@@ -12,6 +12,8 @@ This is what a script did with the changed game:
 - It repeated the two-hour session that is described below, button by button, once with the old and once with the changed game. All 4,780 steps in the log came
   in the same order, three of them a millionth of a second later and one about a ten-thousandth of a second earlier. All saves at the end were the same, byte for byte,
   and so were the pictures, 457 of them, one for every 15 seconds.
+- It repeated the hour that the person has played with 0.1.1, button by button, with the same program. The game opened the same files in the same order, all saves at the
+  end were the same, byte for byte, and nothing was wrong in the pictures, one for every 15 seconds.
 - It repeated a session in which the sky broke. The sky was right in every picture.
 - It went through parts of 20 stages and the hub, once with the old and once with the changed game: 1,472 pictures, all the same.
 - It went from 0.1.0 to a trial build of 0.1.1 in the launcher. The new version was offered and started, and no save and no setting changed.
@@ -95,12 +97,12 @@ If something on this page is wrong or something is missing, please tell us: that
 | Warp pad, Data Desk, and the talks in the hub | yes | yes | |
 | Rooms where a new gadget or costume is tried | those of the stages above | yes, each at its first time | |
 | Pause menu, choice of gadgets, options | yes, some of it | yes, at random | Not every option was changed on purpose |
-| Monkey Mart, Hobby shop, Book shop, Music shop | one of them, which one is not noted | yes, all four: goods bought, turned down and sold out | |
+| Monkey Mart, Hobby shop, Book shop, Music shop | Monkey Mart: goods bought | yes, all four: goods bought, turned down and sold out | |
 | Monkepedia, photos, Home theater | Monkepedia | yes, at random | Not every page was opened |
-| Fortune Zone: today's fortune, Apeology, love-life Apeology | yes, with 0.1.1; which of the three is not noted | yes, all three | |
+| Fortune Zone: today's fortune, Apeology, love-life Apeology | today's fortune and Apeology, with 0.1.1 | yes, all three | |
 | Simian Cinema: watching the monkeys' films, Monkey Movie Studio | no | films watched; in the studio a film opened, changed, played back and saved, at random | The studio was opened by hand (its film comes later in the story). The screens for cameras, actors, sounds and spoken words were hardly reached |
 | Mesal Gear Solid | no | nine of its ten parts with the last duel, each entered directly, at random; game over | Never played from its start to its end |
-| Super Monkey Throw Stadium | yes, with 0.1.1 | 12,000 fields at random, with two controllers | No match was won on purpose |
+| Super Monkey Throw Stadium | yes, one player, with 0.1.1 | 12,000 fields at random, with two controllers | No match was won on purpose |
 | The fighting game with the monkeys | no | 12,000 fields at random, with two controllers | |
 | Time attack | no | one stage to its end: new record, gold | |
 | Free play | no | one stage | |
@@ -152,7 +154,7 @@ If something on this page is wrong or something is missing, please tell us: that
   its way, and the picture gets coarser if the chip needs too long. That was tried with a fast card and without any, not on a slow chip.
 - **Small things in the picture.** Flat pictures can lie up to one point of the game's own resolution too far to the left or too high. The rain in
   one part of Bootown has hard edges. The picture behind some menus is less sharp than the rest.
-- Nothing else is known. In all runs of the script that drew a picture, and in the three hours that a person played 0.1.0 and 0.1.1, the program did not stop by itself.
+- Nothing else is known. In all runs of the script that drew a picture, and in the almost three hours that a person played 0.1.0 and 0.1.1, the program did not stop by itself.
   Apart from the sky of Toytown (see below), no other picture that was looked at was wrong. That says little about what is marked "no" above.
 
 ## What was wrong, and is repaired
@@ -169,14 +171,14 @@ All runs of the script and the recorded sessions of a person together:
 
 | Area | have run | never | share |
 |---|---|---|---|
-| enemies | 2112 | 2112 | 50.0 % |
-| objects | 1575 | 880 | 64.2 % |
-| bosses | 1183 | 594 | 66.6 % |
+| enemies | 2128 | 2096 | 50.4 % |
+| objects | 1593 | 862 | 64.9 % |
+| bosses | 1191 | 586 | 67.0 % |
 | tables | 518 | 441 | 54.0 % |
-| player | 1340 | 410 | 76.6 % |
-| text | 540 | 312 | 63.4 % |
-| monkeys | 992 | 308 | 76.3 % |
+| player | 1350 | 400 | 77.1 % |
+| text | 541 | 311 | 63.5 % |
 | models | 921 | 307 | 75.0 % |
+| monkeys | 998 | 302 | 76.8 % |
 | film studio | 326 | 290 | 52.9 % |
 | mini game Mesal Gear Solid | 543 | 281 | 65.9 % |
 | debug | 127 | 259 | 32.9 % |
@@ -184,32 +186,32 @@ All runs of the script and the recorded sessions of a person together:
 | effects | 364 | 205 | 64.0 % |
 | sound | 384 | 204 | 65.3 % |
 | game | 465 | 160 | 74.4 % |
-| screen | 393 | 160 | 71.1 % |
-| system | 290 | 149 | 66.1 % |
+| screen | 394 | 159 | 71.2 % |
+| system | 291 | 148 | 66.3 % |
 | collision | 208 | 134 | 60.8 % |
 | scripts | 431 | 132 | 76.6 % |
 | files | 269 | 126 | 68.1 % |
-| the other mini games | 148 | 106 | 58.3 % |
+| the other mini games | 169 | 85 | 66.5 % |
 | camera | 137 | 83 | 62.3 % |
 | demos | 156 | 79 | 66.4 % |
 | gadgets | 379 | 69 | 84.6 % |
 | vehicles | 193 | 60 | 76.3 % |
 | movies | 99 | 49 | 66.9 % |
-| fortune | 99 | 33 | 75.0 % |
-| libraries of the console | 1440 | 2325 | 38.2 % |
-| **the game without the libraries** | 15053 | 8198 | 64.7 % |
+| fortune | 104 | 28 | 78.8 % |
+| libraries of the console | 1441 | 2324 | 38.3 % |
+| **the game without the libraries** | 15140 | 8111 | 65.1 % |
 
 What never ran, the most important of it:
 
 | What | Functions that never ran |
 |---|---|
-| Enemies: the one with the drill, the elephant, the flying ones and others have done only a part of what they can do. Many of these functions are tiny | 2,112 of 4,224 |
+| Enemies: the one with the drill, the elephant, the flying ones and others have done only a part of what they can do. Many of these functions are tiny | 2,096 of 4,224 |
 | Film studio: the screens for the cameras, the actors, the sound effects, the spoken words and the audition | 290 of 616 |
 | Mesal Gear Solid: the end of the last duel, aiming and leaning on walls, its own screen for saving | 281 of 824 |
-| The other mini games: winning, records, a good part of their title and option screens | 106 of 254 |
-| Bosses: some of their attacks, and what they do when they are hit in a certain way | 594 of 1,777 |
-| Monkeys: stealing a gadget and using it, some weapons, some ways of hiding | 308 of 1,300 |
-| The player: finishing moves of the costumes, some ways of falling, pushing and swimming | 410 of 1,750 |
+| The other mini games: winning, records, a good part of their title and option screens | 85 of 254 |
+| Bosses: some of their attacks, and what they do when they are hit in a certain way | 586 of 1,777 |
+| Monkeys: stealing a gadget and using it, some weapons, some ways of hiding | 302 of 1,300 |
+| The player: finishing moves of the costumes, some ways of falling, pushing and swimming | 400 of 1,750 |
 | Monkepedia and gallery: some pages | 62 of 153 |
 | Moving cars in the stages | 37 of 39 |
 

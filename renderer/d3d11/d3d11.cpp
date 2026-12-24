@@ -633,11 +633,17 @@ void Direct3D11::Work::draw(const Draw& d) {
     }
 
     // Bring the targets up to date, unless nothing of them is left
-    const bool replaces = d.kind == Kind::sprites && d.indices.size() == 2 && s.alpha_test.compare == Compare::always &&
-                          target_test == TargetAlphaTest::off && s.depth.test == DepthTest::always;
-    const bool replaces_frame = replaces && !s.frame.keep && !no_alpha && plan.target == TargetFactor::zero && !reads_colour &&
-                                !reads_alpha && !own_texture;
-    if (writes_colour || writes_alpha || reads_alpha) targets.need(frame, rect, replaces_frame);
+    const bool sprite = d.kind == Kind::sprites && d.indices.size() == 2 && target_test == TargetAlphaTest::off && s.depth.test == DepthTest::always;
+    const bool replaces = sprite && s.alpha_test.compare == Compare::always;
+    const bool solid_frame = !s.frame.keep && !no_alpha && plan.target == TargetFactor::zero && !reads_colour && !reads_alpha && !own_texture;
+    const bool replaces_frame = replaces && solid_frame;
+    // Some cutscenes copy their picture with a sprite that fails the alpha test everywhere and writes all four channels all the same. Nothing is left of the old pages
+    // there either. They are still loaded if their alpha could raise the highest one of the picture, by which later draws choose how to blend: those choose as before.
+    const bool overwrites = sprite && solid_frame && !depth && s.frame.format == Format::C32 &&
+                            steps.size() == 1 && steps.front().pixels == Pixels::all && writes_colour && writes_alpha &&
+                            (frame.highest_alpha == 255 || alpha == 255 || s.set_alpha) &&
+                            vertices.back().x != 0xFFFF && vertices.back().y != 0xFFFF;
+    if (writes_colour || writes_alpha || reads_alpha) targets.need(frame, rect, replaces_frame || overwrites);
     if (depth) targets.need(*depth, rect, replaces && steps.front().depth);
 
     c.offset[0] = static_cast<float>(s.offset_x >> 4), c.offset[1] = static_cast<float>(s.offset_y >> 4);

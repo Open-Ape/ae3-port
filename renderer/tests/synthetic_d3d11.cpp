@@ -1725,6 +1725,37 @@ void sent_again(ID3D11Device* device) {
     p.check_equal("sent again, with another last byte");
 }
 
+// A sprite of which no pixel passes the alpha test can still replace all colours of a page. Then nobody needs what was there before, unless the sprite leaves something of it: beside its
+// edges, in the alpha, in single bits, where the alpha of the target forbids it, or in what the card knows about the highest alpha of the picture.
+void failing_sprites(ID3D11Device* device) {
+    for (const unsigned scale : {1u, 3u})
+        for (const int i : {6, 0, 1, 2, 3, 4, 5, 7}) { // number 6 first, while the card knows nothing about the picture's alpha
+            Pair p(device, 42, scale);
+            constexpr Area page{0, 1, Format::C32, 0, 0, 64, 32};
+            p.upload(page);
+            auto& s = p.state;
+            s.frame = {0, 1, Format::C32, 0}, s.scissor = {0, 0, 63, 31};
+            s.depth.write = true;
+            s.alpha_test = {Compare::never, 0, AlphaFail::colour_only};
+            s.blend = {true, BlendColour::zero, BlendColour::zero, BlendColour::source, BlendFactor::fixed, 128};
+            auto a = Pair::vertex(0, 0), b = Pair::vertex(64, 32);
+            b.r = 0x40, b.g = 0x31, b.b = 0x82, b.a = 255;
+            switch (i) {
+            case 1: s.scissor.x1 = 62; break;
+            case 2: s.scissor.y0 = 1; break;
+            case 3: s.alpha_test.fail = AlphaFail::rgb_only; break;
+            case 4: s.frame.keep = 0xFF000000; break;
+            case 5: s.target_alpha_test = TargetAlphaTest::set; break;
+            case 6: b.a = 128; break;
+            case 7: s.frame.keep = 0x0F000F00; break;
+            }
+            (void)p.card->take_counts();
+            p.draw(Kind::sprites, {a, b});
+            CHECK(p.card->take_counts().targets_loaded == (i ? 1u : 0u));
+            p.check_equal("sprite that fails the alpha test " + std::to_string(i));
+        }
+}
+
 } // namespace
 
 int main(int count, char** arguments) try {
@@ -1752,7 +1783,7 @@ int main(int count, char** arguments) try {
         {"a piece of a texture", piece_of_a_texture}, {"turned regions", turned_regions}, {"left out", left_out},
         {"sent and copied", sent_and_copied},
         {"nothing of the source", nothing_of_the_source}, {"palettes that stay", palettes_that_stay},
-        {"sent again", sent_again},
+        {"sent again", sent_again}, {"sprites that fail the alpha test", failing_sprites},
         {"starting again with another device", starting_again}};
     if (count > 4) first_life = static_cast<unsigned>(std::stoul(arguments[3])), lives = static_cast<unsigned>(std::stoul(arguments[4]));
     const auto before = references(device.Get());

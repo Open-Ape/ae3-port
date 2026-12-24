@@ -288,9 +288,9 @@ every size, so a new window size only needs new buffers for the swap chain. The 
 - **What is kept** has limits: textures 128 MB or 8192 of them, finished ones as much again, uploads in main memory 16
   MB, 1024 palettes. A new texture beyond that takes the place of the one that nobody has used for the longest time, and of the same shape also its
   texture on the card: a film brings a megabyte with every second field, and a driver that gives 64 MB back at once stands still for 40 ms.
-  Uploads that newer ones have replaced go a few at a time for the same reason (all at once: 8 to 18 ms on a fast PC, every other minute); up to 64 MB
-  can come together if single blocks still wait for a part of them. From 24 targets on, those that nobody has used for 1000 uses go into the memory; at 64, or
-  above 2 GB, the oldest go, down to 32 and 1 GB. `kept()` gives the numbers.
+  Uploads that newer ones have replaced go a few at a time for the same reason (all at once: 8 to 18 ms on a fast PC, every other minute), those first
+  that the game has not sent for the longest time; up to 64 MB can come together if single blocks still wait for a part of them. From 24 targets on,
+  those that nobody has used for 1000 uses go into the memory; at 64, or above 2 GB, the oldest go, down to 32 and 1 GB. `kept()` gives the numbers.
 - **Palettes** from a target are copied aside, and the processor waits for them only if a draw uses the palette. Some are sent without an alpha
   and loaded with one, which only the card has: for that it waits only if the draw uses the alpha, and this game does not.
 - **Blending** (`plan.h`): the card multiplies the target by a number from the shader, up to 1.0. For factors above that,

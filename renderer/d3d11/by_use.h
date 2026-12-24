@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstddef>
+#include <iterator>
 #include <list>
 #include <map>
 #include <utility>
@@ -28,6 +29,7 @@ public:
     // The one that nobody has used for the longest time. There has to be one.
     [[nodiscard]] Thing& oldest() { return things_.back().second; }
     void drop_oldest() { places_.erase(things_.back().first), things_.pop_back(); }
+    void use_oldest() { things_.splice(things_.begin(), things_, std::prev(things_.end())); }
 
 private:
     std::list<std::pair<Key, Thing>> things_; // the one used last comes first

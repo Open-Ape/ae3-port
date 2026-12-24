@@ -172,32 +172,24 @@ bool Mirror::upload(const Upload& upload) {
     }
     known = picture;
     if (!a.x && !a.y && !picture->covers_itself) starting_at_[a.block] = picture;
-    tidy_a_little();
+    for (int i = 0; i < 8 && (*bytes_ > (16u << 20) || pictures_.size() > 4096); ++i) look_at_oldest();
     return true;
 }
 
-// Uploads that something has replaced are of no use but for the blocks that wait for a part of them. When many have come together, some of the
-// others are looked at with each new one, in turn: to look at thousands of them at once took as long as a whole picture.
-void Mirror::tidy_a_little() {
-    auto at = pictures_.upper_bound(looked_at_);
-    for (int i = 0; i < 8 && !pictures_.empty() && (*bytes_ > (16u << 20) || pictures_.size() > 4096); ++i) {
-        if (at == pictures_.end()) at = pictures_.begin();
-        looked_at_ = at->first;
-        const auto& picture = at->second;
-        if (unchanged_since(picture->time, picture->blocks)) {
-            ++at;
-            continue;
-        }
-        if (const auto same = starting_at_.find(picture->area.block); same != starting_at_.end() && same->second == picture) starting_at_.erase(same);
-        at = pictures_.erase(at);
-    }
+// Uploads that something has replaced are of no use but for the blocks that wait for a part of them. When many have come together, some of those that the
+// game has not sent for the longest time are looked at with each new one: to look at thousands of them at once took as long as a whole picture.
+void Mirror::look_at_oldest() {
+    const auto& oldest = pictures_.oldest();
+    if (oldest && unchanged_since(oldest->time, oldest->blocks)) return pictures_.use_oldest();
+    if (oldest)
+        if (const auto same = starting_at_.find(oldest->area.block); same != starting_at_.end() && same->second == oldest) starting_at_.erase(same);
+    pictures_.drop_oldest();
 }
 
 // Only if blocks still wait for a part of so many uploads that they are too much together. Those that nothing has replaced do not cover each
 // other: together they have at most the 4 MB of the memory, and as many blocks.
 void Mirror::make_room() {
-    const auto changed_since = [&](const auto& entry) { return !entry.second || !unchanged_since(entry.second->time, entry.second->blocks); };
-    std::erase_if(pictures_, changed_since), std::erase_if(starting_at_, changed_since);
+    for (auto left = pictures_.size(); left; --left) look_at_oldest();
     if (*bytes_ <= (32u << 20)) return;
     std::vector<BlockUse> all(block_count);
     for (std::uint32_t i = 0; i < block_count; ++i) all[i] = {static_cast<std::uint16_t>(i), true};
@@ -264,7 +256,7 @@ void Mirror::write_back() {
 }
 
 void Mirror::forget() {
-    pictures_.clear(), starting_at_.clear();
+    pictures_ = {}, starting_at_.clear();
     for (auto& waiting : waiting_) waiting.clear();
     ++time_;
     uploaded_.fill(time_), held_.fill(time_), page_uploaded_.fill(time_);

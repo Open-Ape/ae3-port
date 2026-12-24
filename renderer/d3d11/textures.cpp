@@ -168,8 +168,8 @@ const Finished* Textures::finished(Loaded& t, std::span<Loaded* const> smaller, 
         };
         add(t);
         for (const auto* s : smaller) add(*s);
-        for (std::size_t i = 0; i < 256; ++i)
-            if (used[i]) f.lowest_alpha = std::min(f.lowest_alpha, table[i] >> 24), f.highest_alpha = std::max(f.highest_alpha, table[i] >> 24);
+        for (std::size_t c = 0; c < 256; ++c)
+            if (used[c]) f.lowest_alpha = std::min(f.lowest_alpha, table[c] >> 24), f.highest_alpha = std::max(f.highest_alpha, table[c] >> 24);
     } else {
         std::size_t i = 0;
         const auto add = [&](const Loaded& from) {

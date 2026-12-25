@@ -1,6 +1,7 @@
 #include "polled_controllers.h"
 
 #include "sony_controllers.h"
+#include "switch2.h"
 
 #include <xinput.h>
 
@@ -60,6 +61,7 @@ bool served_already(const std::vector<std::wstring>& paths, unsigned vendor, uns
     bool ordinary = false;
     for (const auto& path : paths) {
         if (number_in_path(path, L"vid") != vendor || number_in_path(path, L"pid") != product) continue;
+        if (switch2::pro(vendor, product) && path.find(L"&mi_00") != path.npos) return true;
         if (path.find(L"ig_") != path.npos) return true;
         ordinary = true;
     }

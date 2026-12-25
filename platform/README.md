@@ -6,6 +6,7 @@ Everything between Windows and the port that is neither picture nor file. Only W
 |---|---|
 | `pads.*` | `Pads`: what the program uses. The two pads of the console, from whatever is plugged in, and the keyboard |
 | `pad_state.*` | A pad's state in 8 bytes; the form of the sticks, the triggers, and the way into `ae3::Pad` |
+| `switch2.*`, `switch2_controllers.*` | Nintendo Switch 2 Pro Controller over USB. WinUSB starts reports, HID carries buttons, sticks and rumble |
 | `sony.*` | The reports of DualSense and DualShock 4 as bytes, both ways, by USB and Bluetooth |
 | `sony_controllers.*` | Finds and opens these two; a thread for each one waits for its reports |
 | `polled_controllers.*`, `gaming_input.cpp` | Xbox controllers (XInput), and all others that `Windows.Gaming.Input` has a layout for |
@@ -44,6 +45,16 @@ speaker.push(second_processor->take_sound());
 It keeps its port until it is gone. The keyboard always belongs to port 1 as well, so port 1 is always connected. A Sony controller
 that is charged by cable while it plays by radio is there twice; its radio address shows that it is the same one, and it gets one port.
 
+**Nintendo Switch 2 Pro Controller.** Connect it by USB and press a button. The driver matches only 057e:2069.
+B, A, Y and X follow the positions of cross, circle, square and triangle. Minus and plus are Select and Start.
+L and R are L1 and R1, ZL and ZR are digital L2 and R2, and the stick clicks are L3 and R3.
+Home, Capture, C, GL and GR are unused. Bluetooth, Joy-Con 2 and the original Switch Pro Controller are outside this driver.
+
+Windows must expose the gamepad on interface 0 and WinUSB on interface 1. The two paths are matched by their USB parent.
+Setup reads the centre and travel of each stick, preferring user calibration over factory values. Without either,
+the midpoint and travel are both 2048. Only 64-byte reports with ID 5 are accepted. The small motor drives the high
+frequency and the large motor the low frequency on both sides. While active, the wave is refreshed about every 12 ms.
+
 **Sticks.** The controllers of today move in a circle, so in a corner both axes stay short. A DualShock 2 comes (nearly) to
 the end of both. Here a tilt is made longer without changing its direction, until the longer axis shows how far the stick is tilted:
 a circle becomes a square. Straight directions keep all their steps. The same rule serves all controllers, because it
@@ -69,8 +80,8 @@ button gives 255. The game loads the driver without pressures (see `services/REA
 **Rumble.** The large motor gets the game's 0 to 255, the small one is on or off. It stops with the game's order, without the
 focus, one second after the last order, and when the program ends in an orderly way. The order to stop is sent twice, because by radio one can get lost.
 
-**Threads.** One looks for new Sony controllers (when Windows announces a device, and every 5 seconds). One owns XInput and
-`Windows.Gaming.Input`: it asks connected ones every 2 ms and looks into empty places every 3 seconds. Each Sony controller has its own. If one
+**Threads.** One looks for new Sony and Switch 2 controllers (when Windows announces a device, and every 5 seconds). One owns XInput and
+`Windows.Gaming.Input`: it asks connected ones every 2 ms and looks into empty places every 3 seconds. Each Sony and Switch 2 controller has its own thread. If one
 sends nothing for half a second (out of reach), it is at rest instead of running on.
 
 **`Windows.Gaming.Input`** costs 40 ms at the start on the search's thread, 1.4 MB and 4 threads. It must not bring a controller a second time that XInput serves. By cable, Xbox controllers have other numbers there than in the path of their device, so everything
@@ -165,7 +176,9 @@ The port builds this library with clang, together with everything else (`runtime
 
 ## What was tried with real devices
 
-Two people have played with a DualSense, for about ten hours in all, and one of them also with the keyboard. No other controller was connected so far, and nobody has told us yet whether they felt the rumble. The
+Two people have played with a DualSense, for about ten hours in all, and one of them also with the keyboard. A Switch 2 Pro Controller on Windows 11 returned calibration and USB reports. Its motion sensor registered both
+low and high frequency pulses in a diagnostic build. To check the mapping, run `try_pads 60 rumble` and press B and ZR separately.
+Check both sticks, unplug and reconnect, then try a second controller. Those steps still need a physical test. The
 reports are built from public descriptions, and the tests are made from the same descriptions, so a mistake in them would not show. To try with
 `try_pads 60 rumble`: DualSense and DualShock 4 by cable and by Bluetooth, an Xbox controller by cable (it must appear once), unplugging in the middle of a rumble,
 and the feeling of the sticks' corners. On the sound side: a card with another rate than 48,000, a real change of the default device, and headphones by Bluetooth.
@@ -174,5 +187,6 @@ and the feeling of the sticks' corners. On the sound side: a card with another r
 
 - reape3 (GPL-3.0), `ps2_pad.cpp`: the idea that the controller somebody uses is the right one, not the first in the list, because an empty virtual one often comes first.
   Its sound buffer (`ps2_spu2_playback.h`) was read; it stretches time by overlapping pieces, this one changes the speed. No code was taken.
+- SDL's Switch 2 driver describes the USB commands, calibration, input layout and rumble encoding. See `CREDITS.md`.
 - The Linux driver `hid-playstation.c` and SDL describe the reports of Sony's controllers. No code was taken.
 - PCSX2 and DuckStation: that a DualShock 2 reaches the corners.

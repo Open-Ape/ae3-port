@@ -48,33 +48,36 @@ We know of four people who have played the port. The first two, on Windows 11 an
 - **As Yumi, the whole game.** From a new game through both ends, with every monkey of the stages, those of the second round and the eight secret ones: 6 hours and
   15 minutes in nine starts, on a PC with a Ryzen 7 9800X3D and a GeForce RTX 5070 Ti. The first round was played with 0.1.0; the end of the second round, the last
   fight and the second end with 0.1.1. This is from the player's own report, made from the logs of the port.
-- **As Kei, up to the end of Midnight Bay.** 19 of the 21 stages and five of the eight boss fights: almost two hours with 0.1.0 and one hour with 0.1.1, on a PC with
-  a GeForce RTX 4090. A script has repeated both sessions button by button, and both ended with the same saves.
+- **As Kei, the story to its end.** From a new game through the first end: almost two hours with 0.1.0, one hour with 0.1.1 and 81 minutes with 0.1.2, on a PC with a
+  GeForce RTX 4090. A script has repeated all three sessions button by button, and each ended with the same saves.
 
 The game did not stop in any of these sessions, and it kept the speed of the console. The other two have PCs without a separate graphics card:
 
 - **On the graphics of a Core i5 of the 10th generation** 0.1.1 could be played, with a PS4 controller over Bluetooth, but sound and picture stuttered in cutscenes and menus.
 - **On Intel HD Graphics 620** 0.1.1 was far too slow.
 
-0.1.2 was made for PCs like these. Its compiled game is the one of 0.1.1, byte for byte; the program around it waits and works less. A script has repeated both sessions as Kei with it, three
+0.1.2 was made for PCs like these. Its compiled game is the one of 0.1.1, byte for byte; the program around it waits and works less. A script has repeated the first two sessions as Kei with it, three
 hours in all, and they ended with the same saves. It has also played parts of them on two more PCs with Intel's built-in graphics, a Core i7 of the 11th generation and a Core Ultra 5, at the
 resolution of the console. Both kept the speed of the console, without a gap in the sound; in the first eight minutes 49 and 92 of about 28,600 pictures never reached the screen.
 How it runs on the two PCs above we have not heard yet.
 This is the short form. [docs/TESTED.md](docs/TESTED.md) has the whole list.
 
-- *By a person* means played with a controller, about ten hours in all so far. It does not mean that every corner of a level was seen.
+- *By a person* means played with a controller, more than eleven hours in all so far. It does not mean that every corner of a level was seen.
 - *Only by a script* means that a program pressed random buttons and helped itself where a person needs skill. That shows
   that a level starts, keeps running and leads on to the next one, and nothing more.
 
 | | |
 |---|---|
-| **By a person** | The whole story as Yumi, through both ends, with the second round of the stages and all their monkeys. The story as Kei up to the end of Midnight Bay. All gadgets, all seven costumes, the car, the robot, the boat and the tank. The hub with Monkey Mart, the gallery, the Monkepedia, the fortune teller, the mini game Super Monkey Throw Stadium and one training room; story movies; saving and loading; full screen and widescreen; a DualSense controller, and a PS4 controller over Bluetooth |
-| **Only by a script** | The end of the story as Kei; going on after a game over; the other shops and training rooms, the film studio, the other mini games, time attack and survival, two controllers, a memory card that goes away during the game |
+| **By a person** | The whole story as Yumi, through both ends, with the second round of the stages and all their monkeys. The story as Kei through the first end. Going on after a game over. All gadgets, all seven costumes, the car, the robot, the boat and the tank. The hub with Monkey Mart, the gallery, the Monkepedia, the fortune teller, the mini game Super Monkey Throw Stadium and one training room; story movies; saving and loading; full screen and widescreen; a DualSense controller, and a PS4 controller over Bluetooth |
+| **Only by a script** | The last fight as Kei; the other shops and training rooms, the film studio, the other mini games, time attack and survival, two controllers, a memory card that goes away during the game |
 | **Known not to work** | Small things in the picture: some flat pictures lie up to one point of the game's own picture too far to the left or too high, the rain in one part of Bootown has hard edges, and the picture behind some menus is less sharp than the rest |
 | **Not tried yet** | Two people at one PC, a mini game won on purpose, the vibration of the controller, other controllers than those two, AMD cards, Windows 10, and 0.1.2 on a PC as weak as the one with HD Graphics 620 |
 
+The source is a step ahead of the download: it knows the Nintendo Switch 2 Pro Controller, by USB. [getchuman](https://github.com/getchuman) has added it and tried it with a real one on
+Windows 11. It comes with the next version.
+
 In the first two sessions with earlier builds the game stopped, once at the fortune teller and once at an extra life. Both causes are
-repaired, and both sessions were repeated to their end afterwards. In the more than nine hours that were played since then it has not
+repaired, and both sessions were repeated to their end afterwards. In the more than ten hours that were played since then it has not
 stopped.
 
 Both players saw the sky of Toytown turn into blocks of color in 0.1.0 when they looked up from the purple steps. The cause is a

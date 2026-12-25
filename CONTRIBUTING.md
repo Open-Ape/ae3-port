@@ -5,7 +5,7 @@ something large, so that nobody does the same thing twice. Read [LEGAL.md](LEGAL
 
 ## What helps most
 
-1. **Reports.** The port was played on two PCs so far, and we know only one of them. That it works on yours is worth a line, too: processor, graphics card, version of Windows, controller, how far you came. If it stopped,
+1. **Reports.** We know of four PCs on which the port was played so far. That it works on yours is worth a line, too: processor, graphics card, version of Windows, controller, how far you came. If it stopped,
    attach the folder that the message names; with it the same moment can be played again.
 2. **The decompilation.** Readable names and types in [ae3-decomp](https://github.com/Open-Ape/ae3-decomp) end up here with the next commit in `decomp.lock`.
 3. **What the list says.** [Known not to work, and not tried yet](README.md#tried-and-not-tried-yet).

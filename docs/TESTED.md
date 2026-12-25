@@ -1,6 +1,6 @@
 # What was tried in the game, and what was not
 
-State of 24 December 2026, American version of the game.
+State of 25 December 2026, American version of the game.
 
 **A player has finished the game as Yumi, on a PC of their own, and it never stopped.** They went from a new game through both ends and caught every monkey of the stages and
 bosses, with those of the second round and the eight secret ones: 449 of the 449 in the game's own list. (Its save screen shows 442 for them.) That was on 23 December, 6 hours
@@ -8,21 +8,26 @@ and 15 minutes in nine starts from the launcher. The first round and most of the
 the second end and the secret monkeys. What this page says about it comes from the player's own report, made from the logs of the port. The PC: Ryzen 7 9800X3D, GeForce
 RTX 5070 Ti, Windows 11, a DualSense; the game in full screen and 16:9.
 
-**Another person has played as Kei: 19 of the 21 stages and five of the eight boss fights,** also without a stop, on a PC with Windows 11, a GeForce RTX 4090 and a DualSense. That
-was almost two hours with 0.1.0 in one go, from a new game to the end of Airplane Squadron, and an hour with 0.1.1, for 17 minutes of which the game stood in its pause menu:
-Kung-Fu Alley, the fight against Monkey Red and Midnight Bay, each to its end, and then the hub with Monkey Mart, the fortune teller and Super Monkey Throw Stadium. Before that
-they had played earlier builds for a good hour.
+**Another person has finished the story as Kei,** also without a stop, on a PC with Windows 11, a GeForce RTX 4090 and a DualSense. Before that they had played earlier builds for a
+good hour. The story took them three sessions:
+
+- Almost two hours with 0.1.0 in one go, from a new game to the end of Airplane Squadron.
+- An hour with 0.1.1, for 17 minutes of which the game stood in its pause menu: Kung-Fu Alley, the fight against Monkey Red and Midnight Bay, each to its end, and then the hub
+  with Monkey Mart, the fortune teller and Super Monkey Throw Stadium.
+- 81 minutes with 0.1.2, on 25 December: Tomoki City, the fight against Dr. Tomoki, Space-TV Fortress and the fight against Specter, each to its end, the credits, and the hub again.
+  In the fortress they lost their last life, went on after the game over and played the stage again from its start. By the log every picture of this session reached the screen. The
+  sound had no gap; five times a short piece was played again because the game was a little late.
 
 **Two more people have played 0.1.1 on PCs without a separate graphics card.** On the graphics of a Core i5 of the 10th generation, with 16 GB of memory, at the resolution of the
 console and with a PS4 controller over Bluetooth, it ran right away and could be played, but sound and picture stuttered in cutscenes and menus. On Intel HD Graphics 620 with 8 GB of
 memory it was far too slow; the movies were fine.
 
-0.1.2 was made for PCs like these. Its compiled game is the one of 0.1.1, byte for byte; only the program around it is different. Nobody has played it by hand yet. This is what a script
-did with it:
+0.1.2 was made for PCs like these. Its compiled game is the one of 0.1.1, byte for byte; only the program around it is different. By hand it was played on the PC with the RTX 4090, see
+above, but as far as we know not yet on one without a separate graphics card. This is what a script did with it:
 
-- It repeated both sessions as Kei, button by button, at the resolution of the console. The game opened the same files in the same order, and all saves at the end were the
+- It repeated all three sessions as Kei, button by button, at the resolution of the console. The game opened the same files in the same order, and all saves at the end were the
   same, byte for byte.
-- It compared 457 pictures of the two-hour session with those of 0.1.1, one for every 15 seconds, at three times the resolution. 418 are the same, point for point, and 15 differ by too little to see. In the other 24, from cutscenes, a boss fight and the pause menu, the edges are finer than before, because the picture no longer goes through the memory at the console's resolution. All 24 were looked at and nothing was wrong.
+- It compared 457 pictures of the first session with those of 0.1.1, one for every 15 seconds, at three times the resolution. 418 are the same, point for point, and 15 differ by too little to see. In the other 24, from cutscenes, a boss fight and the pause menu, the edges are finer than before, because the picture no longer goes through the memory at the console's resolution. All 24 were looked at and nothing was wrong.
 - It played the first eight minutes at the game's own speed on the built-in graphics of two PCs, a Core i7 of the 11th generation and a Core Ultra 5, at the resolution of the
   console and on a 60 Hz screen, with 0.1.1 and with 0.1.2. With 0.1.1, 1,420 of 27,740 pictures never reached the screen on the Core Ultra 5 and 430 of 27,797 on the Core i7, most of them in the first long cutscene, which ran at 62 and 66 % of its speed; the sound had 101 and 98 gaps. With 0.1.2 it was 92 of 28,552 and 49 of 28,626, none of them in that cutscene, which ran at full speed, and the sound had no gap.
 - It played the 25 heaviest seconds of 16 stages and of the hub on the Core i7, which had to do with 4 of its 16 processors and half of their time, as a stand-in for a much older PC.
@@ -84,26 +89,26 @@ If something on this page is wrong or something is missing, please tell us: that
 | Kung-Fu Alley (`hong`) | to its end, as Kei and as Yumi | 3 times to its end | 2 times to its end | - |
 | Monkey Red Battle! (`boss5`) | to its end, as Kei and as Yumi | 3 times to its end | 3 times to its end | - |
 | Midnight Bay (`bay`) | to its end, as Kei and as Yumi | 3 times to its end | 3 times to its end | - |
-| Tomoki City (`tomo`) | to its end, as Yumi | 3 times to its end | 4 times to its end | - |
-| Dr. Tomoki Battle! (`boss6`) | to its end, as Yumi | 3 times to its end | 2 times to its end | - |
-| Space-TV Fortress (`space`) | to its end, as Yumi | 3 times to its end | 3 times to its end | c |
-| Specter Battle! (robot in three parts, credits) (`specter1`) | to its end, as Yumi | 3 times to its end | 3 times to its end | - |
+| Tomoki City (`tomo`) | to its end, as Kei and as Yumi | 3 times to its end | 4 times to its end | - |
+| Dr. Tomoki Battle! (`boss6`) | to its end, as Kei and as Yumi | 3 times to its end | 2 times to its end | - |
+| Space-TV Fortress (`space`) | to its end, as Kei and as Yumi | 3 times to its end | 3 times to its end | c |
+| Specter Battle! (robot in three parts, credits) (`specter1`) | to its end, as Kei and as Yumi | 3 times to its end | 3 times to its end | - |
 | The last fight, when all monkeys are caught (`specter2`) | to its end, as Yumi | 2 times to its end | 3 times to its end | - |
 
 ## Characters, gadgets, costumes, vehicles
 
 | | Person | Script | Notes |
 |---|---|---|---|
-| Kei | yes, 22 and 23 December: up to the end of Midnight Bay | yes, 23 December: from power-on through both ends in one go, films skipped | |
+| Kei | yes, 22 to 25 December: from a new game through the first end | yes, 23 December: from power-on through both ends in one go, films skipped | |
 | Yumi | yes, 23 December: from a new game through both ends | yes, 23 December: from power-on through both ends in one go, with all films | |
 | Stun Club, Monkey Net | yes | yes | |
 | Monkey Radar, Super Hoop, Slingback Shooter, Water Net, RC Car, Sky Flyer | yes, all of them | yes | The script takes each of them into the hand and uses it on purpose in five stages |
 | The seven costumes: Fantasy Knight, Wild West Kid, Miracle Ninja, Genie Dancer, Dragon Kung Fu Fighter, Cyber Ace, Super Monkey | yes, all seven; the last two by the logs of the player | yes: each worn and used, Cyber Ace once, the others in three stages or more | Most of the finishing moves were not reached |
 | Car, robot, boat, tank | yes, all four | yes: gets in, drives, shoots, gets out | |
-| Losing a life, energy at zero | not noted | yes | |
+| Losing a life, energy at zero | yes, with 0.1.2 | yes | |
 | Extra life (a cookie or a jacket at full count) | yes, with the first download too; an earlier build stopped here, which is repaired | yes | |
 | All other things that lie in the stages: chips, cookies, ammunition, energy for the costumes | yes, not each noted | yes: every kind taken many times by both characters, with everything full and with everything empty | |
-| Game over, and going on afterwards | no | yes | |
+| Game over, and going on afterwards | yes, with 0.1.2 | yes | |
 
 ## Hub, menus, shops, beside the story
 
@@ -138,8 +143,8 @@ If something on this page is wrong or something is missing, please tell us: that
 
 | | Person | Script |
 |---|---|---|
-| Saving and loading at the desk in the hub | yes; the saves of 0.1.0 went on in 0.1.1, on both PCs | yes: saved at each visit of the hub, more than twenty times in one run; loaded at every start of a script |
-| The question about saving before the last stages and after the end | after both ends, as Yumi | yes |
+| Saving and loading at the desk in the hub | yes; the saves of 0.1.0 went on in 0.1.1, on both PCs, and in 0.1.2, on one of them | yes: saved at each visit of the hub, more than twenty times in one run; loaded at every start of a script |
+| The question about saving before the last stages and after the end | after both ends as Yumi, after the first as Kei | yes |
 | Old saves of the console (.psu, .max, .cbs) | no | reading them is checked by the parts' own tests, not in the game |
 | A full card | no | yes: the game says that there is not enough free space |
 | Damaged saves | no | yes: the game shows them as empty places |
@@ -158,8 +163,9 @@ If something on this page is wrong or something is missing, please tell us: that
 | DualSense, keyboard | yes | no |
 | PS4 controller | yes, over Bluetooth, with 0.1.1 | no |
 | Xbox controllers | no | no; only the parts' own tests |
+| Nintendo Switch 2 Pro Controller, by USB | not in a download yet. The person who has added it has tried it with a real one on Windows 11, in the game too | only the parts' own tests |
 | Other controllers | no | no |
-| Vibration | nobody has said yet that it was felt | the game's side of it runs |
+| Vibration | with the download nobody has said yet that it was felt. With the Switch 2 Pro Controller it was checked by the person who has added that one | the game's side of it runs |
 | Pulling the controller out during the game | no | yes, without a real one: the game goes on, the player stands still, and moves again when the controller is back |
 | Full screen, widescreen (16:9) | yes, the whole game as Yumi | only the parts' own tests |
 | GeForce cards | RTX 5070 Ti and RTX 4090: played; RTX 3050 Ti in a laptop: started, a recorded session gave the same result | RTX 4090 |
@@ -173,7 +179,7 @@ If something on this page is wrong or something is missing, please tell us: that
   below the resolution of the console. With 4 of its 16 processors and a third of their time the Core i7 above still kept 99.6 % of the game's speed in the first eight minutes, without a gap in the sound; 487 of 28,391 pictures never reached the screen.
 - **Small things in the picture.** Flat pictures can lie up to one point of the game's own resolution too far to the left or too high. The rain in
   one part of Bootown has hard edges. The picture behind some menus is less sharp than the rest.
-- Nothing else is known. In all runs of the script that drew a picture, and in the nine hours that the first two people played 0.1.0 and 0.1.1, the program did not stop by itself.
+- Nothing else is known. In all runs of the script that drew a picture, and in the more than ten hours that the first two people have played since 0.1.0, the program did not stop by itself.
   Apart from the sky of Toytown (see below), no other picture that was looked at was wrong. That says little about what is marked "no" above.
 
 ## What was wrong, and is repaired
@@ -188,7 +194,7 @@ If something on this page is wrong or something is missing, please tell us: that
 ## How much of the game has run
 
 Every function of the game is watched until it is called for the first time (`--coverage`, see `runtime/README.md`).
-All runs of the script and the sessions as Kei together. The game that a person has finished as Yumi is not counted in:
+All runs of the script and the first two sessions as Kei together. The third one, and the game that a person has finished as Yumi, are not counted in:
 
 | Area | have run | never | share |
 |---|---|---|---|

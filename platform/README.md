@@ -176,7 +176,7 @@ The port builds this library with clang, together with everything else (`runtime
 
 ## What was tried with real devices
 
-Two people have played with a DualSense, for about ten hours in all, and one of them also with the keyboard. A Switch 2 Pro Controller on Windows 11 returned calibration and USB reports. Its motion sensor registered both
+Two people have played with a DualSense, for more than eleven hours in all, and one of them also with the keyboard. A Switch 2 Pro Controller on Windows 11 returned calibration and USB reports. Its motion sensor registered both
 low and high frequency pulses in a diagnostic build. To check the mapping, run `try_pads 60 rumble` and press B and ZR separately.
 Check both sticks, unplug and reconnect, then try a second controller. Those steps still need a physical test. The
 reports are built from public descriptions, and the tests are made from the same descriptions, so a mistake in them would not show. To try with

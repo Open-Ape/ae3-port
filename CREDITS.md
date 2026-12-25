@@ -49,7 +49,7 @@ No code was taken for any of this.
   [reape3](https://github.com/Open-Ape/reape3), built on [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j
   (GPL-3.0). Neither the modules nor that processor are included.
 - `runtime/`: what kernel calls return is described in the PS2SDK. The files for recorded buttons have the format of reape3.
-- `platform/switch2*`: the USB protocol, stick calibration and HD rumble format and limits were learned from
+- `platform/switch2*`, written by [getchuman](https://github.com/getchuman): the USB protocol, stick calibration and HD rumble format and limits were learned from
   [SDL 3.4.22's Switch 2 driver](https://github.com/libsdl-org/SDL/blob/release-3.4.22/src/joystick/hidapi/SDL_hidapi_switch2.c)
   (Sam Lantinga and contributors, [zlib license](https://github.com/libsdl-org/SDL/blob/release-3.4.22/LICENSE.txt)).
   The port implements the protocol directly with Windows APIs.

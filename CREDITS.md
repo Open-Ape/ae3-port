@@ -49,6 +49,10 @@ No code was taken for any of this.
   [reape3](https://github.com/Open-Ape/reape3), built on [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j
   (GPL-3.0). Neither the modules nor that processor are included.
 - `runtime/`: what kernel calls return is described in the PS2SDK. The files for recorded buttons have the format of reape3.
+- `platform/switch2*`: the USB protocol, stick calibration and HD rumble format and limits were learned from
+  [SDL 3.4.22's Switch 2 driver](https://github.com/libsdl-org/SDL/blob/release-3.4.22/src/joystick/hidapi/SDL_hidapi_switch2.c)
+  (Sam Lantinga and contributors, [zlib license](https://github.com/libsdl-org/SDL/blob/release-3.4.22/LICENSE.txt)).
+  The port implements the protocol directly with Windows APIs.
 - `platform/`: the reports of Sony's controllers are described in the Linux driver `hid-playstation.c` and in
   [SDL](https://www.libsdl.org/). That the controller somebody uses is the right one, and not the first in the list, is an idea from reape3. That the sticks of a
   DualShock 2 reach the corners is known from the settings of PCSX2 and [DuckStation](https://github.com/stenzek/duckstation).

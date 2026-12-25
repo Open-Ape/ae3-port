@@ -34,6 +34,7 @@ private:
 using Focused = std::function<bool()>;
 [[nodiscard]] bool program_has_focus(); // the window in front belongs to this program
 
+[[nodiscard]] std::vector<std::wstring> interface_paths(GUID kind);
 [[nodiscard]] std::vector<std::wstring> hid_paths(); // all devices of this kind that are plugged in now, in small letters
 
 } // namespace platform

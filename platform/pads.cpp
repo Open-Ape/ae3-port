@@ -2,6 +2,7 @@
 
 #include "polled_controllers.h"
 #include "sony_controllers.h"
+#include "switch2_controllers.h"
 
 #include <initguid.h>
 
@@ -20,7 +21,10 @@ bool program_has_focus() {
 }
 
 std::vector<std::wstring> hid_paths() {
-    GUID kind = GUID_DEVINTERFACE_HID;
+    return interface_paths(GUID_DEVINTERFACE_HID);
+}
+
+std::vector<std::wstring> interface_paths(GUID kind) {
     std::wstring all;
     for (int tries = 0; tries < 3; ++tries) { // the list can grow between the two questions
         ULONG size = 0;
@@ -43,7 +47,8 @@ std::vector<std::wstring> hid_paths() {
 // Looks for controllers on threads of its own: when Windows says that something was plugged in, and every few seconds.
 class Pads::Search {
 public:
-    explicit Search(Pads& pads) : pads_(pads), sony_(pads.options_.focused), polled_(pads.options_.focused, [&pads](auto c) { pads.add(std::move(c)); }) {
+    explicit Search(Pads& pads) : pads_(pads), sony_(pads.options_.focused), switch2_(pads.options_.focused),
+        polled_(pads.options_.focused, [&pads](auto c) { pads.add(std::move(c)); }) {
         CM_NOTIFY_FILTER filter{};
         filter.cbSize = sizeof filter;
         filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE;
@@ -73,7 +78,9 @@ private:
         const HANDLE events[]{stop_.get(), look_.get()};
         for (int soon = 0;;) {
             pads_.sweep();
-            for (auto& found : sony_.look(hid_paths())) pads_.add(std::move(found));
+            const auto paths = hid_paths();
+            for (auto& found : sony_.look(paths)) pads_.add(std::move(found));
+            for (auto& found : switch2_.look(paths)) pads_.add(std::move(found));
             const auto woken = WaitForMultipleObjects(2, events, FALSE, soon ? 700 : 5000);
             if (woken == WAIT_OBJECT_0) return;
             soon = woken == WAIT_OBJECT_0 + 1 ? 3 : std::max(0, soon - 1); // a device may not be ready when it is announced
@@ -82,6 +89,7 @@ private:
 
     Pads& pads_;
     SonyControllers sony_;
+    Switch2Controllers switch2_;
     PolledControllers polled_;
     Handle stop_ = make_event(true), look_ = make_event(false);
     HCMNOTIFICATION notice_ = nullptr;

@@ -44,7 +44,7 @@ PROGRAM_ON_DISC = '475f5225b1be4890e114063ece0578baa3dce89d'  # SHA-1 of SCUS_97
 # Parts of every Windows 10 from version 1909 on, and what is used of them. A name that is not here stops the release: look it up at learn.microsoft.com first.
 WINDOWS = {
     'avrt.dll', 'bcrypt.dll', 'cfgmgr32.dll', 'comdlg32.dll', 'd3d11.dll', 'dbghelp.dll', 'dxgi.dll', 'gdi32.dll', 'hid.dll', 'kernel32.dll', 'ole32.dll', 'oleaut32.dll', 'shell32.dll', 'user32.dll',
-    'xinput1_4.dll', 'api-ms-win-core-winrt-error-l1-1-1.dll', 'api-ms-win-core-winrt-l1-1-0.dll',
+    'winusb.dll', 'xinput1_4.dll', 'api-ms-win-core-winrt-error-l1-1-1.dll', 'api-ms-win-core-winrt-l1-1-0.dll',
 }
 
 # Licences and notices of what is compiled into the image or the program: (name, the file with the text, in the port or in ae3-decomp, or the text)

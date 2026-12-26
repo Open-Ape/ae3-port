@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/open-ape-logo.png" alt="Open-Ape" width="160"></p>
 
-<h1 align="center">ae3-port</h1>
+<h1 align="center">Ape Escape 3 PC Port (ae3-port)</h1>
 
 <p align="center">
 <a href="https://github.com/Open-Ape/open-ape/releases"><img src="https://img.shields.io/github/v/release/Open-Ape/open-ape?include_prereleases&label=Download%20the%20launcher&color=2ea44f" alt="Download the launcher"></a>

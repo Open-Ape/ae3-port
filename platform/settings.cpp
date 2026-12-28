@@ -234,7 +234,7 @@ std::string Settings::text() const {
                       "; The opening, the films and cutscenes of the story, and the videos that come when the title waits: us or jp.\n"
                       "; The subtitles stay American.\n"
                       "films = " + films + "\n"
-                      "; The logo of the title and of these videos, and the song: us or jp.\n"
+                      "; The logo of the title and of these videos, how it moves, and the song: us or jp.\n"
                       "; The menu stays American.\n"
                       "title = " + title + "\n"
                       "; Folder with the memory cards. Each card is a folder in it, card1 and card2, with one file for each file of a save.\n"

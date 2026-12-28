@@ -425,7 +425,7 @@ RegionalDisc::RegionalDisc(DiscImage &base, const platform::Settings &s, const s
     }
     if (s.title != "us") {
         // The logo stands with English words in one container, both in the title and over the videos that it shows when nobody presses anything. So only this
-        // picture changes: it has the same size, kind and place on both discs.
+        // picture changes: it has the same size, kind and place on both discs. How the logo of the title moves is in the program (move_logo in main.cpp).
         const auto logo = [&](const std::string &container, unsigned at) {
             constexpr unsigned file_header = 16, format = 40; // format: the first bytes with kind, size and number of colours
             auto ours = unpack(load(base, us.file(std::string(us_root) + container)));

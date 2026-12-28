@@ -178,8 +178,8 @@ int wmain(int argc, wchar_t **argv)
         unsigned changed = 0;
         for (const auto &[path, at] : original.entries) {
             if (number(table, at + 4) == number(original.table, at + 4)) continue;
-            CHECK(path.starts_with("debug/us/sound/se/") && (path.ends_with(".bd") || path.ends_with(".hd")));
             const auto leaf = path.substr(us_root.size());
+            CHECK(leaf == "etc/publogo/publogo.pck.sz" || (path.starts_with("debug/us/sound/se/") && (path.ends_with(".bd") || path.ends_with(".hd"))));
             auto file = mapped(leaf);
             Bytes actual(blocks(file.size) * sector_size);
             CHECK(voices.read(file.sector, blocks(file.size), actual.data()));
@@ -187,7 +187,7 @@ int wmain(int argc, wchar_t **argv)
             CHECK(actual == load(source.disc, source.file("debug/" + lang + "/" + leaf)));
             ++changed;
         }
-        CHECK(changed == 62);
+        CHECK(changed == 63);
     }
     std::puts("US defaults, a missing or another disc, mixed content, slot boundaries and six voice selections passed.");
     // A game from the European or the Japanese disc gets that disc as it is, whatever the settings say about second ones.

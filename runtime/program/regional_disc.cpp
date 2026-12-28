@@ -314,6 +314,7 @@ RegionalDisc::RegionalDisc(DiscImage &base, const platform::Settings &s, const s
                     replace("sound/se/" + bank + suffix, s.voices);
             }
         }
+        replace("etc/publogo/publogo.pck.sz", s.voices); // the name of the publisher, which a voice reads out at the start (sce_call)
         notes_.push_back("Character voice banks: " + s.voices);
     }
     if (s.dialogue != "us") {

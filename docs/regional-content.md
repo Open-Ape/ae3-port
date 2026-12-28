@@ -38,7 +38,7 @@ second image. The [launcher](https://github.com/Open-Ape/open-ape), from its ver
 | Setting | Values | What it does |
 |---|---|---|
 | `pal_disc`, `jp_disc` | the image files | Your European and your Japanese disc. Only the one that a choice below needs. A path without a drive counts from the folder of the file |
-| `voices` | us, uk, fr, de, es, it, jp | The voices of the two characters, their costumes and the bosses |
+| `voices` | us, uk, fr, de, es, it, jp | The voices of the two characters, their costumes and the bosses, and the name of the publisher at the start, which a voice reads out |
 | `dialogue` | us, uk, fr, de, es, it, jp | What is said on the phone and in conversations. What the other disc does not have stays American |
 | `monkey_text` | us, uk, fr, de, es, it | Names and notes of the monkeys, in the stages and in the Monkepedia |
 | `jp_costumes` | no, yes | The monkeys 16, 37, 43 and 307 look as in the Japanese version, in their stages and in the Monkepedia |

@@ -326,6 +326,12 @@ RegionalDisc::RegionalDisc(DiscImage &base, const platform::Settings &s, const s
                 add(&shown.disc, ours.sector + piece.at, piece.count);
         }
     };
+    // The opening leads to the title, so it ends with the logo that fits. Its music is the same on both discs. Only the voices are not, up to the one that
+    // calls out at the logo, at the same time on both.
+    if (const std::string opening = "movie/new_advertise.str"; s.title != s.films)
+        dub(opening, s.title, s.films);
+    else if (s.title != "us")
+        replace(opening, s.title);
     if (s.films != "us") {
         // These two have Japanese writing in the middle of the story, a notice of Specter TV and the words above an example, and no subtitles for it.
         const std::string mixed[] = {"movie/new_scene03.str", "movie/new_scene06.str"};
@@ -336,7 +342,7 @@ RegionalDisc::RegionalDisc(DiscImage &base, const platform::Settings &s, const s
             // In s014a_c some seconds of the motions are others, in all others the sound is the only difference, and film 12 has none.
             // demo/*.str has the voices and the motions of the cutscenes that the game draws itself. The American subtitles are separate files with times
             // in seconds, and they fit.
-            const bool film = path == "debug/us/movie/new_advertise.str" || path.starts_with("debug/us/movie/new_play0") ||
+            const bool film = path.starts_with("debug/us/movie/new_play0") ||
                               (path.starts_with("debug/us/movie/new_scene") && !path.ends_with("scene12.str"));
             const bool cutscene = path.starts_with("debug/us/demo/s");
             if (!(film || cutscene) || !path.ends_with(".str")) continue;

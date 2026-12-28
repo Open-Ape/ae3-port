@@ -43,8 +43,8 @@ second image. The [launcher](https://github.com/Open-Ape/open-ape), from its ver
 | `monkey_text` | us, uk, fr, de, es, it | Names and notes of the monkeys, in the stages and in the Monkepedia |
 | `jp_costumes` | no, yes | The monkeys 16, 37, 43 and 307 look as in the Japanese version, in their stages and in the Monkepedia |
 | `ratchet` | us, uk, jp | The monkey in the secret room of Space-TV Fortress: SAL-3000, or the Ape Ratchet of the European or the Japanese version |
-| `films` | us, jp | The opening, the films and cutscenes of the story, and the videos of stages that come when the title waits. The subtitles stay American, and so do the pictures of the two films that show Japanese writing |
-| `title` | us, jp | The logo of the title, how it moves, and the song, which another menu plays too. Also the logo in the corner of the videos that come when the title waits. The words of the menu stay American |
+| `films` | us, jp | The films and cutscenes of the story, the videos of stages that come when the title waits, and the voices of the opening. The subtitles stay American, and so do the pictures of the two films that show Japanese writing |
+| `title` | us, jp | The logo of the title, how it moves, and the song, which another menu plays too. Also the logo in the corner of the videos that come when the title waits, and the pictures of the opening, which has another end on each disc. The words of the menu stay American |
 | `tape30` | us, jp | The trailer on tape 30 of the Home theater |
 
 `us` is the American original, `uk` English from the European disc, and `jp` comes from the Japanese one. For everything in one language set `voices` and `dialogue` to the same, and for Japanese `films` as well. Some sound

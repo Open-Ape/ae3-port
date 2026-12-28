@@ -13,8 +13,8 @@ disc image, or one that is not there any more, the program asks for it and write
 | Option | Meaning |
 |---|---|
 | `--disc <file>` | The image of the player's disc |
-| `--image <folder>` | `game.elf` and `game.json`. Beside the program by default |
-| `--patches <folder>` | Corrected copies of functions that are wrong or missing in the image |
+| `--image <folder>` | The compiled games: a folder for each version of the game, with the name of the program on its disc (`SCUS_975.01`, `SCES_536.42`, `SCPS_150.96`), and `game.elf` and `game.json` in it. The disc decides which one runs. A folder with these two files directly in it works as well, for the disc that they belong to. By default `image` beside the program |
+| `--patches <folder>` | Corrected copies of functions that are wrong or missing in the image. They belong to one version of the game: `release.txt` in the folder says which, as `SCES_536.42`, and without that file it is the American one. With another disc nothing of them is used, and the log says so. By default `patches` beside the program, if it is there |
 | `--cards <folder>` | Folder for memory cards. `card1` is always in its slot, `card2` if its folder is there. Without the option, and when `--disc` and `--image` are given, there is none |
 | `--date "2026-12-22 19:30:00"` | What the console's clock shows at the start: Japanese time, from which the game counts to its time zone. By default so that the game shows the time of this PC |
 | `--card <text>` | Which graphics card draws: a part of its name. The fastest by default. `processor` is no card at all |
@@ -22,8 +22,20 @@ disc image, or one that is not there any more, the program asks for it and write
 
 `--version` prints the version, the number of the build and the page with the source; `--help` these options; `--write-settings <file>` writes the usual settings with their explanations.
 
-**The disc image** is checked at every start: its size, and the program on it by its SHA-1, which takes a few hundredths of a second (`program/which_disc.h`). Another version of the game, a demo, another
-game, a packed file or half an image end the start with a sentence that says what the file is. A program that starts the port with `--disc` gets the exit code 1 then.
+Some settings in `ae3-port.ini` change how the game goes. All of them are off at first. For a manual replay, use the same ones as in the recording.
+
+- Under `[game]`, `quick_station = yes` removes the simulated DVD wait for the space station's room sound banks (B through J). The log says "Space station room sounds load without the DVD wait" when enabled.
+- `quick_transitions = yes` shortens virtual disc waits for the TV Station return cue, the first player pack, the stage selection UI and seaside sound banks. It is experimental.
+- `steady_intro = yes` prevents a burst of double-speed updates at the start of a stage. If the first two display calls after stage setup are at least two fields apart, the game uses its own one-shot timing reset on the second call. Later delays follow the usual rules.
+- These three can change when the game accepts buttons. The log of each start names them, and going on after a stop uses them as they were then.
+- With the American disc, `voices`, `dialogue`, `monkey_text`, `jp_costumes`, `ratchet` and `tape30` take something from the European or the Japanese one. [regional-content.md](../docs/regional-content.md) has the list. With another disc in the game they do nothing.
+- Under `[picture]`, `kei_jacket = yes` lets the front of Kei's normal jacket lift over his knees in the window and hidden renderer. This is experimental. It does not change the software reference renderer or the game's animation. Small intersections can still occur in a flip.
+
+In the log of a player's start, `Slow field` reports host work above one field budget (16.7 ms, or 20 with the European disc), capped at twelve reports per half minute. `Room load` reports gaps of more than two fields between game
+display calls in the five seconds after an area sequence is opened. A loading screen can cause such gaps too.
+
+**The disc image** is checked at every start: its size, and the program on it by its SHA-1, which takes a few hundredths of a second (`program/which_disc.h`). The American, the European and the
+Japanese version run. Another version of the game, a demo, another game, a packed file or half an image end the start with a sentence that says what the file is. A program that starts the port with `--disc` gets the exit code 1 then.
 
 | Exit code | |
 |---|---|
@@ -38,7 +50,8 @@ a run is repeated to the cycle:
     ae3-port --disc <file> --image <folder> --patches <folder> --cards <copy of cards> --date "<from the log>" --input buttons.txt --draw hidden --fields <n>
 
 **After a stop, or when the program was ended from outside** (no last line in the log), the next start asks whether to go on. It goes through the last start once more, without a picture and as
-fast as it can, and the player takes over five seconds before its end (`program/again.h`). This also works when the player has saved in between: the way back uses a copy of the memory cards as
+fast as it can, and the player takes over five seconds before its end (`program/again.h`). The disc has to be the same version as then: starts with another one are passed over.
+If the settings that change the game are different now, the question says so, and the way back uses the old ones. This also works when the player has saved in between: the way back uses a copy of the memory cards as
 they were, `cards.txt` in the folder of a start holds for each save the field and a sum of the card's contents, and the player's own folder takes over from the copy, without the game noticing,
 if both hold the same then. If somebody has saved in another start since, the question is not asked. If the way back is closed before its end, the next start asks for the same start again.
 
@@ -82,7 +95,7 @@ The image and the way in and out:
 | File | What |
 |---|---|
 | `memory.h` | The fixed ranges. `claim_address_space()` takes them, first thing in `main()` |
-| `image.h` | Reads `game.elf`, `game.json` and the player's program file, writes the jumps, closes the pages |
+| `image.h` | Finds the image for the player's disc, reads `game.elf`, `game.json` and the player's program file, writes the jumps, closes the pages. `Places`: where something lies in this version of the game |
 | `call.h`, `call.S` | `call_game()` leads into the game, an entry point leads out of it. Everything that crosses goes through `call.S`, also the change from one thread of the game to another |
 | `faults.h` | Faults with a report, the three kinds of wrong accesses that go on in a player's game, and ending a call into the game from outside |
 | `instruction.h` | Carries out one instruction with a value that somebody else supplies |
@@ -93,15 +106,27 @@ The console:
 
 | File | What |
 |---|---|
-| `clock.h` | The console's time, and the picture's 59.94 fields a second |
+| `clock.h` | The console's time, and the picture's: 59.94 fields a second, 50 on a European console |
 | `kernel.h`, `kernel_calls.cpp` | Threads, semaphores, interrupt handlers; the table of kernel calls by PS2 address |
 | `hardware.h` | The registers of timers, interrupt and DMA controller, VIF, GIF, picture chip and GS |
 | `timers.h`, `dma.h` | The four timers; the ten channels |
 | `graphics.h` | Where drawing lists go: copied, and on a thread of their own into the [renderer](../renderer/README.md#a-thread-of-its-own) |
 | `sif.h`, `second_processor.h` | The connection to the second processor, and the contract for [services/](../services/README.md) |
 | `log.h` | The log |
-| `program/` | `ae3-port.exe`: start-up (`main.cpp`), settings and command line (`options.h`), disc image, date, pads and their recording (`world.h`), window and pace (`screen.h`), the thread that hands draws to the graphics card (`drawing_thread.h`), how far that card is behind and how fine a picture it can draw in time (`card_load.h`), the version (`version.h`), the first start and the check of the disc image (`first_start.h`, `which_disc.h`), message window and watchdog (`player.h`), what it waits for (`waiting.h`), speed table and profile, pictures, sound file, patches |
+| `program/` | `ae3-port.exe`: start-up (`main.cpp`), settings and command line (`options.h`), disc image, date, pads and their recording (`world.h`), window and pace (`screen.h`), the thread that hands draws to the graphics card (`drawing_thread.h`), how far that card is behind and how fine a picture it can draw in time (`card_load.h`), the version (`version.h`), the first start and the check of the disc image (`first_start.h`, `which_disc.h`), files from a second disc (`regional_disc.h`), shorter waits and steady starts of stages (`stage_entry.h`), going on after a stop (`again.h`), message window and watchdog (`player.h`), what it waits for (`waiting.h`), speed table and profile, pictures, sound file, patches |
 | `tests/` | Two tiny games (`game.c`, `console_game.c`), built as the real image is, and tests with them |
+
+## Three versions of the game
+
+The American, the European and the Japanese version are three programs, and [ARCHITECTURE.md](../docs/ARCHITECTURE.md), section 11, says how each gets its image. Here it matters in three places:
+
+- **Which one.** `which_disc.h` reads the name of the program from the disc. `find_image()` takes the image with that name, from its folder in `--image`. If there is none, the program says so before the
+  start gets a folder.
+- **Addresses.** All addresses in this folder are the American ones, as in the names of the decompilation. `Places::here()` says where the same thing lies in the version that runs. The table for that stands in
+  `game.json`, under `places`: from which American address on everything has moved, and by how much, for code and for data, and single functions that went another way. The answer 0 means that this version has nothing like it.
+  Addresses in the log, and those for `--watch` and in recorded lines of `--input`, are those of the version that runs.
+- **The picture.** `PictureClock::set()` chooses the console before the game starts. A European one makes 50 fields a second with 312.5 lines, and the game shows 512 lines instead of 448. The timers that count lines, the
+  vertical blank, the sound for each field, the pace of the window, the size of the pictures, the time that the graphics card may take and all limits of time here follow from that.
 
 ## How the game meets the console
 
@@ -150,7 +175,7 @@ some point, so a player's game may read on until then, and only ends if it still
 ae3::claim_address_space();                        // before anything else can take the addresses
 ae3::GameMap map = ae3::read_map(folder / "game.json");
 ae3::load_image(folder / "game.elf", map);
-ae3::load_program(program);                        // the player's SCUS_975.01: only its data is used
+ae3::load_program(program);                        // from the player's disc, for example SCUS_975.01: only its data is used
 ae3::clear_code(map);
 ae3::write_jumps(map);                             // or write_watch() where calls are to be seen
 ae3::close_jumps(map);
@@ -167,6 +192,8 @@ ae3::call_game(map.find(0x00100000)->at, registers, stack); // the result is in 
 
 - **Addresses.** If Windows has put something into one of the ranges, the program starts itself once more: the new process is
   stopped before its first instruction, the ranges are reserved in it, then it runs. `start_reserved()` does the same for other processes.
+  Under Wine and Proton (Linux) that is not always enough, because their own blocks are there before the first instruction. Then the same is tried once more with `ae3-port-wine.exe`, and what
+  has to stay empty, like the addresses of the hardware registers, is reserved too. To try a test there, make the second file for it: `python tools/for_wine.py runtime_tests.exe runtime_tests-wine.exe`.
 - **Memory.** The three views of main memory are one piece of memory. The pages with the jumps can be executed and read, through
   no view written. Everything else can never be executed.
 - **Stacks.** Windows checks the limits of the current stack. `call.S` sets them at every crossing. Functions behind an entry point
@@ -197,7 +224,8 @@ until Windows started its driver anew. A card that is lost is noticed at the end
 
 **How fine the picture is** follows from the window (`scale = auto`), as long as the card draws it in time. The card's own clock says how long it draws for each field, without the last step from the finished picture to the window,
 because there it may have to wait for the screen. When the drawing thread has nothing left to do, and before it waits for the screen, the card gets all that is recorded. Its driver may keep the last commands back until more come, and then
-a time without work would count as well: in the TV studio, where the game reads a picture back in every field, 5.5 ms instead of 1.6 on a Core Ultra 5. With more than 12 ms for three seconds the picture gets coarser,
+a time without work would count as well: in the TV studio, where the game reads a picture back in every field, 5.5 ms instead of 1.6 on a Core Ultra 5. The times that follow are for 59.94 fields a second. The European game has 20 ms for a field
+instead of 16.7, and there they are longer by as much. With more than 12 ms for three seconds the picture gets coarser,
 and it never becomes as fine again in this start. The log has the mean at its end. A number behind `scale =` is not changed.
 
 A card without a memory of its own begins with the resolution of the game. It gets a finer picture after 20 seconds in which it could have drawn that within 9 ms and no picture was late, and the
@@ -231,7 +259,7 @@ ctest --test-dir build/runtime --output-on-failure
 
 The program is built with `services/`, `platform/`, `renderer/` and the picture chip that decodes the movies (`-DAE3_IPU=<its folder>`, `ipu/` by default).
 
-The tests need no file of the game. Sixteen are those of [ps2autotests](https://github.com/unknownbrackets/ps2autotests) (`tests/ps2autotests/`): threads,
+The tests need no file of the game. `regional_tests <American image> <European image> <Japanese image>` tries the files from a second disc with the real ones, on a PC that has them. Sixteen are those of [ps2autotests](https://github.com/unknownbrackets/ps2autotests) (`tests/ps2autotests/`): threads,
 interrupt handlers, transfers with the scratchpad, tags with an interrupt, messages of the GS. They have to print exactly what a real PlayStation 2 has
 printed. There are no recorded results for semaphores, priorities, rotation and alarms; the tests `order` and `no_signal` follow the documentation.
 
@@ -249,7 +277,7 @@ What a call returns that nothing has shown yet is the way it is described in the
 - Where in a list a command stands that asks for an interrupt is not known here: they come at equal distances. VIF1 waits at such a command, but goes on
   behind MARK, as recorded on a console.
 - The chip's version in `GS_CSR` is that of one model of the console. The library only stores it.
-- The settings of the console are fixed: English, 4:3, month first in a date, twelve hours, no time zone (`kernel_calls.cpp`).
+- The settings of the console are fixed for all three versions: English, 4:3, month first in a date, twelve hours, no time zone (`kernel_calls.cpp`).
 - Stopped with their name: alarms of the kernel. Also in a test only, and without an effect in a player's game: channels that wait for each other, a channel that is changed while it
-  runs, transfers that never end on the console, holding VIF1 or the transfers to the GS back, picture modes other than NTSC, programs of the first vector unit from a list.
+  runs, transfers that never end on the console, holding VIF1 or the transfers to the GS back, a picture mode other than that of the disc (NTSC for the American and the Japanese one, PAL for the European one), programs of the first vector unit from a list.
 - A picture that is read back from the graphics card is not the same bit by bit on every card. The game only shows such pictures.

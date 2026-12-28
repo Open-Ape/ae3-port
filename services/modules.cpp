@@ -8,6 +8,7 @@ namespace services {
 namespace {
 
 constexpr KnownModule known[] = {
+    {"file", 0xee3bacadd1acfd56, 19989, 2},    // on the Japanese disc, instead of file3
     {"dbcman", 0x1fe49e03122198fb, 15653, 0},  {"ds1o", 0x114920a77e1582a1, 9509, 0},
     {"ds2o", 0xaed3daf02415fcf5, 10973, 0},    {"file3", 0x0fae7ace4a6c7289, 21333, 2},
     {"libsd", 0x5c984764da994f25, 30085, 0},   {"mcman", 0xfcfe4f52af36f511, 96181, 2},
@@ -69,9 +70,10 @@ std::string module_name(View image) {
     return {};
 }
 
-const KnownModule* find_module(View image) {
-    const std::uint64_t sum = module_sum(image);
-    const auto module = std::ranges::find_if(known, [&](const KnownModule& m) { return m.size == image.size() && m.sum == sum; });
+const KnownModule* find_module(View image) { return find_module(module_sum(image), image.size()); }
+
+const KnownModule* find_module(std::uint64_t sum, std::size_t size) {
+    const auto module = std::ranges::find_if(known, [&](const KnownModule& m) { return m.size == size && m.sum == sum; });
     return module == std::end(known) ? nullptr : &*module;
 }
 

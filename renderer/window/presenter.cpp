@@ -171,8 +171,12 @@ Presenter::Presenter(Window& window, ComPtr<ID3D11Device> device) : window_(wind
     check(chain.As(&chain_), "IDXGISwapChain2");
     // Alt+Enter is the window's own, and it changes no resolution.
     check(factory->MakeWindowAssociation(window.handle(), DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER), "MakeWindowAssociation");
-    check(chain_->SetMaximumFrameLatency(1), "SetMaximumFrameLatency");
-    room_ = chain_->GetFrameLatencyWaitableObject();
+    if (const auto set = chain_->SetMaximumFrameLatency(1); set != E_NOTIMPL) {
+        check(set, "SetMaximumFrameLatency");
+        room_ = chain_->GetFrameLatencyWaitableObject();
+    } else { // Wine's own Direct3D has no such signal, only DXVK has (Proton brings it). There the waiting is left to Present()
+        room_ = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+    }
     timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     if (!timer_) timer_ = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS); // before Windows 10 1803
 }

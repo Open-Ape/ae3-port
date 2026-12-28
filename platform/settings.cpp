@@ -8,6 +8,7 @@
 #include <map>
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace platform {
 namespace {
@@ -57,6 +58,22 @@ std::string part_in(std::string_view line) {
 
 constexpr std::string_view test_options[] = {"input", "draw", "pictures", "every", "sound", "memory", "watch", "fields", "seconds"};
 
+// What the American game can take from another disc: us is its own, jp comes from the Japanese disc and all others from the European one. On that disc tape 30
+// is another film, with 25 pictures a second, so uk is not offered there.
+struct FromAnotherDisc {
+    std::string_view name;
+    std::string Settings::*to;
+    std::vector<std::string_view> codes;
+    const char* wanted;
+};
+const FromAnotherDisc from_other_discs[] = {
+    {"ratchet", &Settings::ratchet, {"us", "uk", "jp"}, "us, uk or jp"},
+    {"tape30", &Settings::tape30, {"us", "jp"}, "us or jp"},
+    {"monkey_text", &Settings::monkey_text, {"us", "uk", "fr", "de", "es", "it"}, "us, uk, fr, de, es or it"},
+    {"voices", &Settings::voices, {"us", "uk", "fr", "de", "es", "it", "jp"}, "us, uk, fr, de, es, it or jp"},
+    {"dialogue", &Settings::dialogue, {"us", "uk", "fr", "de", "es", "it", "jp"}, "us, uk, fr, de, es, it or jp"},
+};
+
 class Reader {
 public:
     explicit Reader(Settings& to) : to_(to) {}
@@ -86,6 +103,18 @@ public:
         }
         if (section_ == "keys") return keys(name, value);
         if (section_ == "game" && name == "disc") return take_text(to_.disc, value);
+        if (section_ == "game" && name == "pal_disc") return take_text(to_.pal_disc, value);
+        if (section_ == "game" && name == "jp_disc") return take_text(to_.jp_disc, value);
+        if (section_ == "game")
+            for (const auto& [known, to] : {std::pair{"jp_costumes", &to_.jp_costumes}, {"quick_station", &to_.quick_station},
+                                            {"quick_transitions", &to_.quick_transitions}, {"steady_intro", &to_.steady_intro}})
+                if (name == known) return take(*to, yes_or_no(trim(without_note(value))), name, value, "yes or no");
+        if (section_ == "game")
+            for (const auto& [known, to, codes, wanted] : from_other_discs)
+                if (name == known) {
+                    const auto code = lower(trim(without_note(value)));
+                    return take(to_.*to, std::ranges::count(codes, code) ? std::optional(code) : std::nullopt, name, value, wanted);
+                }
         if (section_ == "game" && name == "image") return take_text(to_.image, value);
         if (section_ == "game" && name == "patches") return take_text(to_.patches, value);
         if (section_ == "game" && name == "cards") return take_text(to_.cards, value);
@@ -93,6 +122,7 @@ public:
         if (section_ == "log" && name == "folder") return take_text(to_.logs, value);
         if (section_ == "log" && name == "keep") return take(to_.keep, number(trim(without_note(value)), 1, 100000), name, value, "a number from 1 to 100000");
         if (section_ == "tests" && std::ranges::count(test_options, name)) return take_text(to_.tests[name], value);
+        if (section_ == "picture" && name == "kei_jacket") return take(to_.kei_jacket, yes_or_no(value), name, value, "yes or no");
         if (section_ == "picture" && name == "scale")
             return take(to_.scale, lower(value) == "auto" ? std::optional(0u) : number(value, 1, 8), name, value, "auto or a number from 1 to 8");
         if (section_ == "picture" && name == "card") return take_text(to_.card, value);
@@ -180,13 +210,36 @@ std::string Settings::text() const {
     std::string out = "; Settings of ae3-port. It reads this file when it starts. The only line that it ever changes is \"disc\": when it has asked for the image.\n"
                       "; Delete the file to get the usual settings back.\n\n"
                       "[game]\n"
-                      "; The image of your own disc of the game, an ISO file. A path without a drive counts from the folder of this file.\n"
+                      "; The image of your own disc of the game, an ISO file: the American, the European or the Japanese version. One is enough.\n"
+                      "; A path without a drive counts from the folder of this file.\n"
                       "disc = " + disc + "\n"
+                      "; The next lines are only for the American disc, for players who own one of the others as well: a few things can come from there. As they\n"
+                      "; are here, nothing does, and no second image is needed. With the European or the Japanese disc above they do nothing.\n"
+                      "; Where the images are: pal_disc is the European one, jp_disc the Japanese one.\n"
+                      "pal_disc = " + pal_disc + "\n"
+                      "jp_disc = " + jp_disc + "\n"
+                      "; The monkey in the secret room of Space-TV Fortress: us (SAL-3000), or the Ape Ratchet of the European (uk) or the Japanese disc (jp).\n"
+                      "ratchet = " + ratchet + "\n"
+                      "; yes: the monkeys 16, 37, 43 and 307 look as in the Japanese version.\n"
+                      "jp_costumes = " + word(jp_costumes) + "\n"
+                      "; The trailer on tape 30: us or jp.\n"
+                      "tape30 = " + tape30 + "\n"
+                      "; Names and notes of the monkeys: us, or from the European disc uk (English), fr, de, es or it.\n"
+                      "monkey_text = " + monkey_text + "\n"
+                      "; What is said in conversations and on the phone, and the voices of the characters: the same, or jp.\n"
+                      "dialogue = " + dialogue + "\n"
+                      "voices = " + voices + "\n"
                       "; Folder with the memory cards. Each card is a folder in it, card1 and card2, with one file for each file of a save.\n"
                       "cards = " + cards + "\n"
                       "; What the clock of the console shows at the start, like 2026-12-22 19:30:00. Empty: now.\n"
                       "date = " + date + "\n"
-                      "; Folders with the compiled game (game.elf, game.json) and with corrections for it. Empty: beside the program.\n"
+                      "; yes: the space station does not wait for the sounds of the next room as long as the console did.\n"
+                      "quick_station = " + word(quick_station) + "\n"
+                      "; yes: the same in the TV Station, before the choice of a stage and at the seaside. Still on trial.\n"
+                      "quick_transitions = " + word(quick_transitions) + "\n"
+                      "; yes: the camera does not hurry at the start of a stage.\n"
+                      "steady_intro = " + word(steady_intro) + "\n"
+                      "; Folders with the compiled games, one for each version of the disc, and with corrections for them. Empty: beside the program.\n"
                       "image = " + image + "\n"
                       "patches = " + patches + "\n\n"
                       "[log]\n"
@@ -204,6 +257,8 @@ std::string Settings::text() const {
                       "; How fine the picture is drawn: 1 (as on the console) to 8 times, or auto: as fine as the window needs and as\n"
                       "; the graphics card can draw in time.\n"
                       "scale = " + (scale ? std::to_string(scale) : "auto") + "\n"
+                      "; yes: the front of Kei's jacket goes up with his knees, so that they do not come through it. Still on trial.\n"
+                      "kei_jacket = " + word(kei_jacket) + "\n"
                       "; Which graphics card draws, where a PC has more than one: a part of its name, like Intel. Empty: the fastest.\n"
                       "; The log names all that are there. processor: no card at all, which is very slow.\n"
                       "card = " + card + "\n"

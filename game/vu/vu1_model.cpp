@@ -1,5 +1,6 @@
 // The main renderer of VU1: works through a list of commands in data memory. README.md describes the data.
 #include "vu1_common.h"
+#include "jacket.h"
 
 namespace vu {
 namespace {
@@ -65,6 +66,13 @@ struct Model {
     void add_light(int vertex, v4 light) { const int a = first() + LIGHT + vertex; data.set(a, add(data[a], light)); }
     v4 position(int vertex) const { return data[first() + POSITIONS + vertex]; }
     v4 normal(int vertex) const { return data[first() + NORMALS + vertex]; }
+
+    Jacket *panel = nullptr;
+    v4 dressed(v4 p, v4 uv, int index) const {
+        if (!panel) return p;
+        const v4 world = transform(matrix(OBJECT_TO_WORLD), data[POSITIONS + (index & 0x7fff)]);
+        return add(p, turn(matrix(WORLD_TO_CLIP), panel->shift(uv, world)));
+    }
 
     void transform_vertices();
     void clear_light();
@@ -434,6 +442,9 @@ enum { FOG_WORD, TEXTURE_WORD, COLOR_WORD, PLACE_WORD, VERTEX_WORDS };
 
 void Model::draw(bool generated)
 {
+    auto *jacket = output.jacket;
+    panel = jacket && !generated && jacket->panel(data, data.integer(PART, W), data.integer(BATCH, W),
+        base + data.integer(BATCH, Z), POSITIONS, matrix(OBJECT_TO_WORLD)) ? jacket : nullptr;
     const int tag_y = (int)bits_of(data[at++], Y);
     if (data.integer(PART, Y) < 0) draw_clipped(generated, tag_y);
     else draw_whole(generated, tag_y);
@@ -458,8 +469,8 @@ void Model::draw_whole(bool generated, int tag_y)
     const bool usual = ordinary(screen.scale, screen.offset, color_scale, ambient, zzzz(fog), wwww(fog));
     for (int i = 0; i < n; i++) {
         const int index = data.integer(indices + i, X), out = packet + 1 + VERTEX_WORDS * i;
-        const v4 clip = data[CLIP + index], sum = data[LIGHT + index], color = data[colors + i];
         const v4 texture = xyz_of(generated ? data[GENERATED + index] : data[coordinates + i]);
+        const v4 clip = dressed(data[CLIP + index], texture, index), sum = data[LIGHT + index], color = data[colors + i];
         const auto write = [&](auto with, v4 p) {
             using With = decltype(with);
             const v4 q = With::one_by_w(p), light = With::madd(With::mul(sum, color_scale), ambient, color_scale);
@@ -510,8 +521,8 @@ void Model::draw_clipped(bool generated, int tag_y)
     int flags[3] = {0, 0, 0};
     for (int i = 0; i < n; i++) {
         const int raw = data.integer(indices + i, X), index = raw & 0x7FFF, out = packet + 1 + VERTEX_WORDS * i;
-        const v4 p = data[CLIP + index], sum = data[LIGHT + index], own = data[colors + i];
         const v4 st = generated ? data[GENERATED + index] : data[coordinates + i];
+        const v4 p = dressed(data[CLIP + index], st, index), sum = data[LIGHT + index], own = data[colors + i];
         flags[2] = outside(p);
         const auto write = [&](auto with, v4 s) {
             using With = decltype(with);

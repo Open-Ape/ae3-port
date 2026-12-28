@@ -11,8 +11,7 @@
 namespace platform {
 namespace {
 
-constexpr double half_lump = 0.5 * 1001 / 60000; // seconds; right after a push so much more waits than on average
-constexpr double too_much = 0.100;               // over the target: only after a stop of this program, or while the game runs too fast
+constexpr double too_much = 0.100; // over the target: only after a stop of this program, or while the game runs too fast
 
 // For once_more(), in pairs at 48,000 a second. Going back by 8 to 20 ms: every tone above 50 Hz has a whole number of waves in there,
 // and the ear does not hear two beats yet.
@@ -94,9 +93,9 @@ void Interpolator::read(const float* pairs, double part, float* to) const {
     _mm_storel_pi(reinterpret_cast<__m64*>(to), _mm_add_ps(sum, _mm_movehl_ps(sum, sum)));
 }
 
-SoundStream::SoundStream(double output_rate, double piece)
-    : output_rate_(output_rate), base_(reserve + piece), fade_(static_cast<std::size_t>(std::lround(fade_time * output_rate))), filter_(output_rate),
-      target_(base_), mean_(base_) {
+SoundStream::SoundStream(double output_rate, double piece, double lump)
+    : output_rate_(output_rate), half_lump_(lump / 2), base_(reserve + piece), fade_(static_cast<std::size_t>(std::lround(fade_time * output_rate))),
+      filter_(output_rate), target_(base_), mean_(base_) {
     queue_.reserve(2 * static_cast<std::size_t>(input_rate)); // so that the audio thread does not ask for memory
     forget();
 }
@@ -139,7 +138,7 @@ void SoundStream::produce(std::span<float> out) {
     }
 }
 
-// The level goes up and down by 17 ms with each lump. On a screen with 60 Hz there is also a slow saw tooth of the same size,
+// The level goes up and down by 17 ms with each lump, by 20 with the European version. On a screen with 60 Hz there is also a slow saw tooth of the same size,
 // because once in 17 seconds a refresh gets no picture. Following it would mean to change the pitch for nothing, so within 7 ms
 // hardly anything happens. Beyond that the speed follows clearly. What is needed for longer is learned: the clocks' difference.
 void SoundStream::steer(double level, double time) {
@@ -203,7 +202,7 @@ void SoundStream::render(std::span<float> out) {
     if (!playing_) {
         dry_ += time;
         // The last push lies half a piece back on average, at most half a picture, and nothing was taken since.
-        const double surplus = level - (target_ + half_lump - std::min(time / 2, half_lump));
+        const double surplus = level - (target_ + half_lump_ - std::min(time / 2, half_lump_));
         if (surplus < 0 || obtainable() < frames + fade_) {
             std::ranges::fill(out, 0.0f);
             return;
@@ -213,7 +212,7 @@ void SoundStream::render(std::span<float> out) {
         steer(level, time);
     }
     hurry_ = std::max(0.0, hurry_ - time);
-    const bool leap = level > target_ + half_lump + (hurry_ > 0 ? 0.020 : too_much) && faded_in_ == fade_;
+    const bool leap = level > target_ + half_lump_ + (hurry_ > 0 ? 0.020 : too_much) && faded_in_ == fade_;
     while (!leap && obtainable() < frames + fade_ && once_more()) {}
     const std::size_t there = obtainable();
     const bool last = leap || there < frames + fade_; // it would run out in the next piece, or already in this one

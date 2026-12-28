@@ -92,7 +92,10 @@ struct JsonReader {
 Json Json::read(std::string_view text)
 {
     JsonReader reader{text};
-    return reader.value(0);
+    Json all = reader.value(0);
+    if (text.find_first_not_of(" \r\n\t", reader.place) != text.npos)
+        reader.fail("the text goes on behind its end");
+    return all;
 }
 
 const Json *Json::find(std::string_view name) const
@@ -110,14 +113,18 @@ const Json &Json::operator[](std::string_view name) const
     return found ? *found : nothing;
 }
 
-std::uint64_t Json::number() const
+template<class Number>
+static Number decimal(std::string_view text)
 {
-    std::uint64_t result = 0;
-    auto [end, problem] = std::from_chars(text_.data(), text_.data() + text_.size(), result);
-    if (problem != std::errc{} || end != text_.data() + text_.size())
-        throw std::runtime_error("JSON: a number was expected, not \"" + std::string(text_.substr(0, 40)) + "\"");
+    Number result = 0;
+    auto [end, problem] = std::from_chars(text.data(), text.data() + text.size(), result);
+    if (problem != std::errc{} || end != text.data() + text.size())
+        throw std::runtime_error("JSON: a number was expected, not \"" + std::string(text.substr(0, 40)) + "\"");
     return result;
 }
+
+std::uint64_t Json::number() const { return decimal<std::uint64_t>(text_); }
+std::int64_t Json::signed_number() const { return decimal<std::int64_t>(text_); }
 
 std::uint64_t Json::hex() const { return parse_hex(text_); }
 

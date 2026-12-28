@@ -6,7 +6,7 @@ Everything between Windows and the port that is neither picture nor file. Only W
 |---|---|
 | `pads.*` | `Pads`: what the program uses. The two pads of the console, from whatever is plugged in, and the keyboard |
 | `pad_state.*` | A pad's state in 8 bytes; the form of the sticks, the triggers, and the way into `ae3::Pad` |
-| `switch2.*`, `switch2_controllers.*` | Nintendo Switch 2 Pro Controller over USB. WinUSB starts reports, HID carries buttons, sticks and rumble |
+| `switch2.*`, `switch2_setup.h`, `switch2_controllers.*` | Nintendo Switch 2 Pro Controller over USB. WinUSB starts reports, HID carries buttons, sticks and rumble |
 | `sony.*` | The reports of DualSense and DualShock 4 as bytes, both ways, by USB and Bluetooth |
 | `sony_controllers.*` | Finds and opens these two; a thread for each one waits for its reports |
 | `polled_controllers.*`, `gaming_input.cpp` | Xbox controllers (XInput), and all others that `Windows.Gaming.Input` has a layout for |
@@ -21,7 +21,7 @@ Everything between Windows and the port that is neither picture nor file. Only W
 
 ```cpp
 auto settings = platform::Settings::load(folder / "ae3-port.ini"); // show settings.complaints to the player
-platform::Speaker speaker(settings.volume / 100.0, settings.mute);
+platform::Speaker speaker(settings.volume / 100.0, settings.mute, platform::make_windows_sound, 1001.0 / 60000); // seconds of a picture; 1.0 / 50 with the European version
 platform::Pads pads({.keys = settings.keys, .in_background = settings.controllers_in_background});
 
 // ae3::Outside
@@ -51,8 +51,10 @@ L and R are L1 and R1, ZL and ZR are digital L2 and R2, and the stick clicks are
 Home, Capture, C, GL and GR are unused. Bluetooth, Joy-Con 2 and the original Switch Pro Controller are outside this driver.
 
 Windows must expose the gamepad on interface 0 and WinUSB on interface 1. The two paths are matched by their USB parent.
-Setup reads the centre and travel of each stick, preferring user calibration over factory values. Without either,
-the midpoint and travel are both 2048. Only 64-byte reports with ID 5 are accepted. The small motor drives the high
+Setup waits until no old answer is on its way any more, and gives up after 16 of them. Then it asks one question after another. If an answer about the calibration is missing, it
+gives up as well, because the late answer would be taken for the one to the next question. The next search, 0.7 to 5 seconds later, tries again. If an answer is missing then too, the
+controller is used without the rest of its calibration: a stick that has told nothing gets the middle values. SDL does the same, but at once.
+From the calibration come the centre and the travel of each stick, those of the user before those of the factory. The middle values are 2048 for both. Only 64-byte reports with ID 5 are accepted. The small motor drives the high
 frequency and the large motor the low frequency on both sides. While active, the wave is refreshed about every 12 ms.
 
 **Sticks.** The controllers of today move in a circle, so in a corner both axes stay short. A DualShock 2 comes (nearly) to
@@ -102,18 +104,22 @@ While Alt is held no key counts, and a key that went down with Alt does not coun
 
 ## Sound
 
-The game delivers 801 pairs of samples for each picture, the card takes 480 every 10 ms. Between them lies a buffer. It is held near
+The game delivers 801 pairs of samples for each picture, or 960 with the 50 pictures a second of the European version. The card takes 480 every 10 ms. Between them lies a buffer. It is held near
 a target by playing up to 0.5 % faster or slower through a filter (48 steps of sin(x)/x in a Kaiser window), which also makes the rate
 of the card. Within 7 ms of the target the speed hardly moves; beyond that it does, and the difference of the clocks is learned.
 
 **Why 40 ms.** So much waits on average when the card asks. A lump of 16.7 ms swings the level by 8.3 ms up and down. A screen with 60 Hz shows
 59.94 pictures, so once in 17 seconds a refresh gets none, and that is another 8.3 ms. The card wants 10 ms at once, and
-3 ms are held back for a fade. The rest is for pictures that come late. A card that takes smaller pieces gets a smaller target (30 ms and one piece).
+3 ms are held back for a fade. The rest is for pictures that come late. A lump of the European version is 20 ms long and swings the level by 10, and the 40 ms are enough for that too:
+`Speaker` gets the length of a picture, so that it begins at the target with it. A card that takes smaller pieces gets a smaller target (30 ms and one piece).
 If a picture comes too late for that, the target grows by 5 ms, by at most 30; it comes back by 5 ms in five minutes.
 
 Behind that comes the way through Windows and the driver, about 20 ms on the laptop that was measured. The driver there offers no period but 10 ms.
+In the device's own buffer one period waits. If the card runs dry once, because Windows has woken the thread too late, two periods wait there from then on. In five recorded sessions on one PC,
+from one minute to two hours, that happened once in three of them and never in the other two. Two periods from the start would spare those one gap of some milliseconds, and all sound would come 10 to 15 ms later for everybody
+(93.8 instead of 78.9 ms from the game to the ear, with a Sound Blaster Play! 3), so it is not done.
 
-**When the game is late.** Each picture brings its own sixtieth of a second of sound, so a PC that needs 20 ms for a picture has a sixth too little of it. Silence
+**When the game is late.** Each picture brings only its own sound, a sixtieth of a second, so a PC that needs 20 ms for a picture has a sixth too little of it. Silence
 in between would be heard as stutter, many times a second. Instead, the end of what waits is played once more: `once_more()` goes back by 8 to 20 ms, to the
 place that is most like the end (the sum of the products over 10 ms, for every distance), and fades from one into the other. A tone goes on without a seam, and the pitch
 stays. So a game that runs at 80 % has sound that takes longer by a quarter, and one late picture is not heard at all. It costs 0.1 ms each time. While this happens
@@ -136,7 +142,10 @@ new one is taken when Windows announces it, or at the latest after two seconds. 
 command line that are for tests. It is written with explanations if it is not there. After that only one line is ever changed: `disc`, when the program has asked for the image
 (`Settings::remember_disc`). A line that is not understood is ignored and named:
 `line 4: volume has to be a number from 0 to 100, not "loud"`. A key that stands at two buttons presses both, and is named as well.
-Notes begin with `;` or `#`. Behind a path or another text there can be none, because folders may have such names; a text in quotes ends with the second one.
+Notes begin with `;` or `#`. They can stand in a line of their own and behind a value that is a number, a yes or no, or one of a few words. Behind a path or another text there can be none,
+because folders may have such names; a text in quotes ends with the second one.
+
+`disc` can be the American, the European or the Japanese version. `pal_disc`, `jp_disc` and what stands below them in the file are for the American one only, see `docs/regional-content.md`.
 
 ## Tests
 
@@ -146,7 +155,8 @@ cmake --build build/platform
 ctest --test-dir build/platform --output-on-failure -j 3
 ```
 
-None of them needs a device or makes a sound; together they take about 15 seconds. `test_sound` also runs in parts: `filter`, `stop`, `slow`, `faster`, `slower`, `screens`, `speaker`.
+None of them needs a device or makes a sound; together they take about half a minute. `test_sound` also runs in parts: `filter`, `stop`, `slow`, `faster`, `slower`, `screens`, `speaker`,
+and for the European version `european`, `european_slow` and `european_hours`.
 
 Two programs try the real devices and are not part of the tests:
 `try_speaker [seconds] [stall]` plays zeros on the default device and ends at once if a sample is not zero; with `stall` it holds the sound thread for 60 ms and later
@@ -163,6 +173,7 @@ Laptop with Windows 11, Core i7-11800H, Realtek sound (48,000 Hz, float, two spe
 | One simulated hour, clocks 0.1 % apart, both directions | no gap; the average moves at most 11.2 ms from 40 while the difference is learned, and ends at 40.0; speed at most 0.12 % |
 | Ten simulated minutes: screens with 60 and 144 Hz, 3 ms late, one picture in 100 together with the next | no gap |
 | The same with 6 ms late and one in 50 | a little is played again 3 times, then the buffer has grown |
+| The European version: one hour as above; ten minutes on screens with 50, 59.94, 60 and 144 Hz, 3 ms late | no gap, nothing played again; the average moves at most 13.2 ms from 40 in the hour and ends within 2 of it, and stays between 24.4 and 55.6 where the clock of a 50 Hz screen slides past |
 | Twenty seconds at 97, 90, 80, 65 and 50 % of the speed, 440 Hz, cards with 48,000 and 44,100 Hz | no gap; the tone stays within 0.6 % of its pitch and 0.02 dB of its level, everything else at least 40 dB below it. A chord at 80 % is within 0.02 dB of its level at full speed, noise within 0.03 |
 | One picture late by 20, 40 and 60 ms, 40 times each | no gap, and no step larger than in the tone itself; at 80 ms 31 of 40 have a short one |
 | The game stops for 100 ms | silent for 50 ms, no step larger than in the tone itself (0.028; a cut would be up to 0.49) |

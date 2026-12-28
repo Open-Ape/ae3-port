@@ -19,7 +19,7 @@ and slow, and `Direct3D11` for the graphics card. There is no global state apart
 | `display.h` | which part of the memory the television shows |
 | `window/window.h` | the game's window: sizes, density of the screen, full screen, keys (Windows only) |
 | `window/presenter.h` | device and swap chain of a window, and the clock of its screen |
-| `window/pacer.h` | when the next of the 59.94 fields a second is due, on a screen of any rate |
+| `window/pacer.h` | when the next field of the television is due, on a screen of any rate: 59.94 a second, or 50 with the European version |
 
 ```cpp
 Memory memory;
@@ -44,7 +44,7 @@ The processor needs SSE4.1.
     cmake --build build
     ctest --test-dir build --output-on-failure
 
-- `synthetic` needs no data of the game.
+- `synthetic` needs no data of the game. `jacket_test` neither: it tests the option for Kei's jacket (`game/vu/jacket.h`).
 - `worker_test [seconds=4] [first game=1]` needs none either: a made-up game that changes its memory as soon as a list has started. It is meant
   to be built with `-fsanitize=thread` as well.
 - `film_speed <film folder> [card=<name>|none] [scale=4] [fields=<n>] [skip=30] [csv=<file>] [sums=<file>] [same=<file>]` (Windows) measures how long the lists of each field
@@ -133,7 +133,7 @@ Calls come in the order of the list, and each one sees the result of those befor
   out where that is certain to change nothing.
 - `flush_textures`: textures must show the current memory from here on.
 
-Movies draw each of their 200,000 pixels as a point. `Packets` collects points whose state changes nothing about their colours and hands them
+Movies draw each of their 200,000 to 330,000 pixels as a point. `Packets` collects points whose state changes nothing about their colours and hands them
 over as one `upload` to the place of the frame; if they do not fill a rectangle, as one `draw` without those that are drawn over.
 
 A draw ends when the state, the kind or the path changes, and at every transfer, palette load or flush that is left.
@@ -363,7 +363,7 @@ memory, such as two 16-bit halves of it, keeps only one of them on the card, bec
 Window window({L"Title"});
 Presenter presenter(window, make_best_device());
 Direct3D11 backend(presenter.device(), memory, 3);
-Pacer pacer;
+Pacer pacer;                                             // or Pacer(1.0 / 50) for the European version
 while (window.pump()) {
     const unsigned due = pacer.due(presenter.wait_for_refresh(), presenter.refresh());
     for (unsigned i = 0; i < due; ++i) { /* one field of the game: its lists run on `backend` */ }
@@ -376,7 +376,8 @@ while (window.pump()) {
 ```
 
 - **Times.** The loop sleeps until the screen begins a refresh, and the pacer says how many fields to run. On 60 Hz one
-  picture in about 1,000 stays for two refreshes, on 144 Hz pictures stay for two or three. On a screen slower than the
+  picture in about 1,000 stays for two refreshes, on 144 Hz pictures stay for two or three. The European version has 50 fields a second: on 60 Hz every
+  fifth picture stays for two refreshes, and on 50 or 100 Hz all of them stay equally long. On a screen slower than the
   television some fields run without being shown. After a stop of more than a tenth of a second, or when the clock jumps
   back, nothing is caught up. From the start of a list to the screen it takes about two refreshes (13.8 ms at 144 Hz, measured
   with DXGI's frame statistics on a desktop that no screen shows).
@@ -393,7 +394,7 @@ while (window.pump()) {
   better off that way. On a faster one the player would only see later what a button does. So tell `Reserve` how long each picture has waited (`Presenter::waited`)
   and how long the card works for one. One that has not waited would have been late without the queue. After two seconds without such a one it leaves a picture
   out. One that has waited for hardly longer than the card works counts for a quarter there, and one that has waited for less takes two back.
-  The tests "busy pc", "quick pc", "slower screen" and "after a stop" play all this with a made-up PC and screen: how many pictures the player sees, and how old they are.
+  The tests "busy pc", "quick pc", "slower screen", "after a stop" and "European version" play all this with a made-up PC and screen: how many pictures the player sees, and how old they are.
 - **While `begin` waits.** The queue takes one picture. As long as that one waits for the screen, `begin` waits as well, up to a whole refresh.
   Before that it hands the card all that has been drawn. Otherwise a driver may keep the last part of it until `present`, and then a weak card has
   nothing to do for up to 15 ms and has to hurry afterwards. The test "work before a wait" looks whether the card is done when the wait is over.
@@ -415,7 +416,9 @@ while (window.pump()) {
 - **Films of two fields**: the game starts its program for films at another address for them, and the list says so to the
   backend (`Backend::woven_film`). For the next pictures `show` then takes only the lines of the field that is shown
   (`Display::second_field`), and between them the mean of the two beside. All other pictures are shown with all lines.
-- **Place on the screen**: `decode_display` gives what the option "Screen position" has moved, in columns and lines.
+- **Place on the screen**: `decode_display` gives what the option "Screen position" has moved, in columns and lines. The European version puts its picture
+  32 clock steps further to the right and 16 lines lower, where the middle of a European television is. So set `DisplayRegisters::pal` for it: otherwise its
+  picture would look moved. It has 512 lines instead of 448, and its films have 512 or 640 columns.
 - **Another factor**: `write_back()` and `palettes()`, then a new `Direct3D11` with the same `Memory`, and
   `set_palettes` with what the old one had. Without it, textures stay black until the game loads their palettes again.
 - The order of going: backend, presenter, window. A window can have only one swap chain at a time.

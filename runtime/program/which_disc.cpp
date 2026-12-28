@@ -21,19 +21,17 @@ namespace {
 
 constexpr std::uint32_t sector_size = 2048;
 
-struct Disc {
-    const char *name, *program; // its name on the disc, which is also the number on the box
-    const char *advice;
+constexpr Release releases[] = {
+    {american.data(), "the American version of Ape Escape 3", false, 2174091264, "475f5225b1be4890e114063ece0578baa3dce89d"},
+    {european.data(), "the European version of Ape Escape 3", true, 3947397120, "1820c036efc563dc05a69f142f99cbfa2a44d54d"},
+    {japanese.data(), "the Japanese version of Ape Escape 3", false, 2221244416, "07a3711c8a7785b663c6094ffe32371ee659410e"},
 };
-constexpr Disc needed = {"the American version of Ape Escape 3", "SCUS_975.01", ""};
-constexpr std::uint64_t needed_size = 2174091264; // of the image
-constexpr const char *needed_sum = "475f5225b1be4890e114063ece0578baa3dce89d"; // SHA-1 of the program on it
-constexpr const char *later = "The port does not run it yet.", *not_the_game = "That is not the game from the shops.";
+struct Disc {
+    const char *name, *program;
+};
 constexpr Disc others[] = {
-    {"the European version of Ape Escape 3", "SCES_536.42", later},
-    {"the Japanese version of Ape Escape 3", "SCPS_150.96", later},
-    {"the American demo of Ape Escape 3", "SCUS_975.48", not_the_game},
-    {"the Japanese demo of Ape Escape 3", "PCPX_966.57", not_the_game},
+    {"the American demo of Ape Escape 3", "SCUS_975.48"},
+    {"the Japanese demo of Ape Escape 3", "PCPX_966.57"},
 };
 
 struct Form {
@@ -147,9 +145,9 @@ std::string sha1(const std::string &bytes)
     return text;
 }
 
-std::string judge(const std::filesystem::path &file)
+std::string judge(const std::filesystem::path &file, std::string *found)
 {
-    static const std::string wanted = std::string("The port needs an .iso file of ") + needed.name + " (" + number_of(needed.program) + ").";
+    static const std::string wanted = "Choose the image of your own disc of Ape Escape 3: the American, the European or the Japanese version.";
     std::error_code problem;
     if (std::filesystem::is_directory(file, problem))
         return "This is a folder. " + wanted;
@@ -175,33 +173,42 @@ std::string judge(const std::filesystem::path &file)
     const std::uint64_t whole = std::uint64_t{number(volume, 80)} * sector_size;
     const auto configuration = image.file("SYSTEM.CNF", 1 << 14);
     const std::string program = program_of(configuration.value_or(""));
+    const Release *const release = release_of(program);
     const bool cut_off = size < whole; // files at its end are missing
-    const std::string incomplete = "The image is not complete: it has " + std::to_string(size >> 20) + " of " + std::to_string(std::max(whole, needed_size) >> 20) +
+    const std::string incomplete = "The image is not complete: it has " + std::to_string(size >> 20) + " of " + std::to_string(std::max(whole, release ? release->size : 0) >> 20) +
                                    " MB. Copy it again, or make a new one from your disc.";
     if (program.empty())
         return cut_off ? incomplete : "This is the image of a disc, but there is no PlayStation 2 game on it. " + wanted;
     const std::string box = number_of(program);
     for (const Disc &other : others)
         if (program == other.program)
-            return "This is " + std::string(other.name) + " (" + box + "). " + other.advice + " " + wanted;
-    if (program != needed.program)
+            return "This is " + std::string(other.name) + " (" + box + "). That is not the game from the shops. " + wanted;
+    if (!release)
         return "This is another game" + (box.empty() ? "" : " (" + box + ")") + ". " + wanted;
     if (cut_off)
         return incomplete;
-    const auto bytes = image.file(needed.program, 16 << 20);
-    if (!bytes || sha1(*bytes) != needed_sum)
-        return "This is " + std::string(needed.name) + ", but its program is damaged or has been changed. Copy the image again, or make a new one from your disc.";
-    if (size < needed_size)
+    const auto bytes = image.file(program, 16 << 20);
+    if (!bytes || sha1(*bytes) != release->sum)
+        return "This is " + std::string(release->name) + ", but its program is damaged or has been changed. Copy the image again, or make a new one from your disc.";
+    if (size < release->size)
         return incomplete;
+    if (found)
+        *found = program;
     return {};
 }
 
 } // namespace
 
-std::string why_not_this_disc(const std::filesystem::path &file)
+const Release *release_of(std::string_view program)
+{
+    const auto *const release = std::find_if(std::begin(releases), std::end(releases), [&](const Release &r) { return program == r.program; });
+    return release == std::end(releases) ? nullptr : release;
+}
+
+std::string why_not_this_disc(const std::filesystem::path &file, std::string *program)
 {
     try {
-        return judge(file);
+        return judge(file, program);
     } catch (const std::exception &problem) {
         return std::string("The file cannot be used: ") + problem.what();
     }

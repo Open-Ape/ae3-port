@@ -86,7 +86,6 @@ def long_is_a_type_of_its_own(text):
 PIN = re.compile(r'\bregister\b((?:[^;(){}"]|\((?:[^(){};"]|\([^(){};"]*\))*\))*?)'
                  r'\b(?:__asm__|__asm|asm)\s*\(\s*(?:"([^"]*)"|\w+)\s*\)')
 ZERO_ONE = " = {0.0f, 0.0f, 0.0f, 1.0f}"
-GLOBAL_POINTER = 0x00734070  # what the start code (src/asm/crt0.S) puts into gp; no other code changes it
 OUTER_BRACE = re.compile(r'(?:\bnamespace\s*\w*|\bextern\s*)\s*$')
 
 
@@ -124,7 +123,7 @@ def register_pins(text):
         constant = match[2] in ("vf0", "$vf0")
         declaration = text[match.start(1):match.end(1)].rstrip() + (ZERO_ONE if constant else "")
         if match[2] in ("gp", "$gp", "$28"):
-            declaration += f" = ({re.sub(r'[ ]*[A-Za-z_0-9]+$', '', declaration).strip()})0x{GLOBAL_POINTER:08X}"
+            declaration += f" = ({re.sub(r'[ ]*[A-Za-z_0-9]+$', '', declaration).strip()})__EE_GP"  # ee_shim.h
         if outside_functions(text, match.start()):
             declaration = ("static const" if constant else "static") + declaration
         declaration = declaration.lstrip(" \t")

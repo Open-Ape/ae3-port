@@ -259,9 +259,11 @@ Task<std::int32_t> File3::fill(Stream& stream, std::uint32_t part, std::int32_t 
     const std::uint32_t begin = buffer_ + part * sector_bytes;
     const std::int32_t up_to_end = static_cast<std::int32_t>(stream.sectors) - static_cast<std::int32_t>(stream.write);
     const ArchiveIndex::Place file = index_->place(stream.file);
+    const auto choose = board_.timing().quick_file;
+    const bool quick = choose && choose(index_->file_name(stream.file));
 
     const std::int32_t asked = std::min(sectors, up_to_end) * sector_bytes;
-    std::int32_t got = co_await read_file(begin + stream.write * sector_bytes, file, offset, asked);
+    std::int32_t got = co_await read_file(begin + stream.write * sector_bytes, file, offset, asked, quick);
     offset += static_cast<std::uint32_t>(got);
     if (stream.end != 0 && static_cast<std::int32_t>(stream.end) < static_cast<std::int32_t>(offset)) {
         got -= static_cast<std::int32_t>(offset - stream.end);
@@ -275,7 +277,7 @@ Task<std::int32_t> File3::fill(Stream& stream, std::uint32_t part, std::int32_t 
     if (up_to_end < sectors) {
         // The original does not look at the stream's end here.
         const std::int32_t rest = (sectors - up_to_end) * sector_bytes;
-        const std::int32_t more = co_await read_file(begin, file, offset, rest);
+        const std::int32_t more = co_await read_file(begin, file, offset, rest, quick);
         stream.accept(more);
         if (more < rest) stream.flags = static_cast<std::uint8_t>(stream.flags & ~reading);
         got += more;
@@ -283,10 +285,10 @@ Task<std::int32_t> File3::fill(Stream& stream, std::uint32_t part, std::int32_t 
     co_return (got + static_cast<std::int32_t>(in_sector)) / sector_bytes;
 }
 
-// The original asks for its read and, if it is refused, sleeps 10 ms and asks again. Here the thread sleeps until
+// The original asks for its read and, if it is refused, sleeps 10 ms (FILE: 16 ms) and asks again. Here the thread sleeps until
 // something changes and then looks when the original would.
 Task<void> File3::wait_for_drive() {
-    const std::uint64_t pause = board_.timing().like_the_console ? 10 * millisecond : 1, begin = board_.now();
+    const std::uint64_t pause = board_.timing().like_the_console ? (earlier_ ? 16 : 10) * millisecond : 1, begin = board_.now();
     while (!drive_.ready_to_read()) {
         drive_.when_changed(waker());
         co_await Sleep{*this};
@@ -298,7 +300,7 @@ Task<void> File3::wait_for_drive() {
 
 // Whole sectors come from the disc; the result says how much of them belongs to the file.
 Task<std::int32_t> File3::read_file(std::uint32_t to, ArchiveIndex::Place file, std::uint32_t offset,
-    std::int32_t bytes) {
+    std::int32_t bytes, bool quick) {
     const std::int32_t before = static_cast<std::int32_t>(offset) / sector_bytes;
     const std::uint32_t in_file = (file.size + in_sector) / sector_bytes;
     std::int32_t sectors = bytes / sector_bytes;
@@ -315,7 +317,7 @@ Task<std::int32_t> File3::read_file(std::uint32_t to, ArchiveIndex::Place file, 
         bool good = false;
         // All at once: nobody sees the blocks. `good` lies in this function's frame, which goes when the object does.
         const std::weak_ptr<int> alive = alive_;
-        drive_.read({first, count, count, count},
+        drive_.read({first, count, count, count, quick},
                     [alive, memory](std::uint32_t, View data) {
                         if (!alive.expired()) std::ranges::copy(data, memory.begin());
                     },

@@ -21,13 +21,32 @@ private:
 };
 extern Clock console_time;
 
-// The picture: 60,000 fields in 1,001 seconds, and at the start of each the vertical blank. 262.5 lines make a field, 240 of them
-// are visible.
-struct PictureClock {
-    static constexpr std::uint64_t five_fields = 24'600'576; // 5 * 294,912,000 * 1,001 / 60,000
-    static constexpr std::uint64_t field_start(std::uint64_t field) { return field * five_fields / 5; }
-    static constexpr std::uint64_t blank = five_fields * 45 / (5 * 525); // 22.5 lines
-    static constexpr std::uint64_t field_at(std::uint64_t cycle) { return (cycle * 5 + 4) / five_fields; }
+// The picture. An American or Japanese console gives 60,000 fields in 1,001 seconds; 262.5 lines make a field, 240 of them are visible. A European one gives
+// 50 in a second; 312.5 lines, 288 of them visible. At the start of each comes the vertical blank.
+class PictureClock {
+public:
+    enum class Standard : std::uint32_t { ntsc = 2, pal = 3 }; // the numbers of the kernel call SetGsCrt
+    static void set(Standard standard); // before the game starts: every field counts from the beginning
+    static Standard standard() { return now_.standard; }
+
+    static std::uint64_t field_start(std::uint64_t field) { return field * now_.five_fields / 5; }
+    static std::uint64_t field_at(std::uint64_t cycle) { return (cycle * 5 + 4) / now_.five_fields; }
+    static std::uint64_t blank() { return now_.blank; }
+    static std::uint64_t cycles_of_ten_fields() { return now_.five_fields * 2; }
+    static std::uint64_t lines_of_ten_fields() { return now_.lines; }
+    static double seconds_of_a_field() { return now_.seconds; }
+    static std::uint64_t fields_in_a_minute() { return now_.minute; } // about
+
+private:
+    struct Form {
+        Standard standard;
+        std::uint64_t five_fields, blank, lines, minute; // cycles, cycles, in ten fields, fields
+        double seconds;
+    };
+    static constexpr Form ntsc{Standard::ntsc, 24'600'576, 24'600'576 * 45 / (5 * 525), 2625, 3600, 1001.0 / 60000}; // 5 * 294,912,000 * 1,001 / 60,000
+    static constexpr Form pal{Standard::pal, 29'491'200, 29'491'200 * 49 / (5 * 625), 3125, 3000, 1.0 / 50};
+    static inline Form now_ = ntsc;
 };
+inline void PictureClock::set(Standard standard) { now_ = standard == Standard::pal ? pal : ntsc; }
 
 } // namespace ae3

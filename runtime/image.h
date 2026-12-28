@@ -6,6 +6,8 @@
 #include "memory.h"
 
 #include <filesystem>
+#include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,8 +25,24 @@ struct Function {
     std::vector<std::string> missing; // pieces it would need
 };
 
+// There are three releases of the game, and an image is made for one of them. The decompilation names everything by its address in the American one, and so
+// does this program where it knows a function or a variable of the game. This says where that is in the release that runs. In the American one nothing moves.
+class Places {
+public:
+    std::string release = "SCUS_975.01"; // the name of its program on the disc
+    Address here(Address american) const; // 0: this release has nothing like it
+
+    struct Part {
+        Address start; // from this American address on
+        std::optional<std::int64_t> distance; // everything lies so much further on; none: functions of this release alone
+    };
+    std::vector<Part> code, data; // by address
+    std::map<Address, Address> single; // these come first
+};
+
 class GameMap {
 public:
+    Places places;
     std::string arithmetic;    // "exact" or "fast"
     std::string link;          // "board": calls go to the PS2 addresses; "game": straight to the functions
     std::vector<Function> functions; // by PS2 address
@@ -47,6 +65,14 @@ private:
 };
 
 GameMap read_map(const std::filesystem::path &game_json);
+
+// The image for one release of the game. `folder` has a folder for each release, with the name of its program, or it has a single image itself. Empty if
+// there is none for this release; std::runtime_error if there is one and it cannot be used.
+struct GameImage {
+    std::filesystem::path folder;
+    GameMap map;
+};
+std::optional<GameImage> find_image(const std::filesystem::path &folder, std::string_view release);
 
 // Places the segments of game.elf, each with the access it asks for, and reads its symbols into the map. Refuses a file that
 // is not such an image, or that does not belong to the map.

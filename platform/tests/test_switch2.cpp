@@ -2,10 +2,14 @@
 #include "check.h"
 
 #include "polled_controllers.h"
-#include "switch2.h"
 #include "ports.h"
+#include "switch2_setup.h"
 
 #include <algorithm>
+#include <array>
+#include <deque>
+#include <utility>
+#include <vector>
 
 using namespace platform;
 
@@ -18,6 +22,93 @@ Report resting() {
     bytes[13] = bytes[16] = 0x80;
     bytes[12] = bytes[15] = 0x08;
     return bytes;
+}
+
+// The controller's side of the bulk interface
+struct Pipe {
+    std::deque<std::vector<std::uint8_t>> replies;
+    std::vector<int> asked; // the groups of the commands
+    int known = 4;          // so many questions about the calibration are answered, the others never
+    bool late = false;      // the first answer comes, but not in time. Then it lies in the pipe before the next one
+    bool deaf = false;      // no answer to anything
+
+    bool write(std::span<std::uint8_t> packet) {
+        asked.push_back(packet[0]);
+        if (deaf) return true;
+        std::vector<std::uint8_t> reply{packet[0], 1, 0, packet[3], 0, 0, 0, 0};
+        if (packet[0] == 2) {
+            if (std::ranges::count(asked, 2) > known) return true;
+            reply.resize(80);
+            if (packet[14] != 0x1f) { // from the factory: centre 0x700 for the left stick and 0x900 for the right one, 0x400 to each side. No values of the user
+                const std::uint8_t high = packet[12] == 0xc0 ? 9 : 7;
+                std::ranges::copy(std::array<std::uint8_t, 9>{0, high, static_cast<std::uint8_t>(high << 4), 0, 4, 0x40, 0, 4, 0x40}, reply.begin() + 56);
+            }
+        }
+        replies.push_back(std::move(reply));
+        return true;
+    }
+    std::size_t read(std::span<std::uint8_t> bytes) {
+        if (replies.empty() || (asked.size() == 1 && std::exchange(late, false))) return 0;
+        const auto reply = std::move(replies.front());
+        replies.pop_front();
+        std::ranges::copy(reply, bytes.begin());
+        return reply.size();
+    }
+};
+
+void test_setup() {
+    const auto exact = [](const switch2::Calibration& c, int centre) { return c.centre.x == centre && c.centre.y == centre && c.positive.x == 0x400 && c.negative.y == 0x400; };
+    const auto middle = [](const switch2::Calibration& c) { return c.centre.x == 2048 && c.centre.y == 2048 && c.positive.x == 2048 && c.negative.y == 2048; };
+    const std::vector<int> whole{2, 2, 2, 2, 7, 12, 17, 10, 12, 1, 1, 8, 3, 3};
+
+    for (const bool again : {false, true}) { // One that answers everything. An old answer still lies in the pipe.
+        Pipe pipe;
+        pipe.replies.push_back({3, 1, 0, 13, 0, 0, 0, 0});
+        switch2::Sticks sticks;
+        CHECK(switch2::start(pipe, sticks, again));
+        CHECK(pipe.replies.empty() && pipe.asked == whole);
+        CHECK(exact(sticks.left, 0x700) && exact(sticks.right, 0x900));
+    }
+    { // An answer is late. The first search gives up, so that no stick gets the values of the other one, and the second search has them all.
+        Pipe pipe;
+        pipe.late = true;
+        switch2::Sticks first, second;
+        CHECK(!switch2::start(pipe, first, false));
+        CHECK(pipe.asked.size() == 1 && pipe.replies.size() == 1);
+        pipe.asked.clear();
+        CHECK(switch2::start(pipe, second, true));
+        CHECK(pipe.replies.empty() && pipe.asked == whole);
+        CHECK(exact(second.left, 0x700) && exact(second.right, 0x900));
+    }
+    { // Late again in the second search: it goes on without a calibration, and the late answer is not taken for one to something else.
+        Pipe pipe;
+        pipe.late = true;
+        switch2::Sticks sticks;
+        CHECK(switch2::start(pipe, sticks, true));
+        CHECK(pipe.replies.empty() && middle(sticks.left) && middle(sticks.right));
+    }
+    for (const int known : {0, 1, 2, 3}) { // One that never answers all the questions about its calibration
+        Pipe pipe;
+        pipe.known = known;
+        switch2::Sticks first, second;
+        CHECK(!switch2::start(pipe, first, false));
+        CHECK(pipe.asked == std::vector<int>(static_cast<std::size_t>(known) + 1, 2)); // nothing more is asked behind a missing answer
+        pipe.asked.clear();
+        CHECK(switch2::start(pipe, second, true)); // from now on it works, with the middle values for a stick that has told nothing
+        CHECK(pipe.asked == std::vector<int>(whole.begin() + (3 - known), whole.end()));
+        CHECK(known >= 1 ? exact(second.left, 0x700) : middle(second.left));
+        CHECK(known >= 3 ? exact(second.right, 0x900) : middle(second.right));
+    }
+    { // One that answers nothing at all, and one that never stops: no controller, however often it is tried
+        Pipe pipe;
+        pipe.deaf = true;
+        switch2::Sticks sticks;
+        CHECK(!switch2::start(pipe, sticks, false) && !switch2::start(pipe, sticks, true));
+        CHECK((pipe.asked == std::vector<int>{2, 2, 7}));
+        pipe.asked.clear(), pipe.deaf = false;
+        pipe.replies.assign(32, std::vector<std::uint8_t>(8));
+        CHECK(!switch2::start(pipe, sticks, true) && pipe.asked.empty());
+    }
 }
 
 void test_buttons() {
@@ -112,6 +203,7 @@ void test_motors() {
 } // namespace
 
 int main() {
+    test_setup();
     test_buttons();
     test_sticks();
     test_players();

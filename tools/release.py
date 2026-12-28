@@ -1,21 +1,24 @@
 """Makes a release of the port: the archive for players and the two JSON files that the launcher reads. Or it says why not.
 
-    python tools/release.py --image <the compiled game> --decomp <tree of ae3-decomp> --disc <image of the disc> --out <folder> --keep <private folder>
+    python tools/release.py --image <the compiled games> --decomp <tree of ae3-decomp> --out <folder> --keep <private folder>
+        --disc <image of the American disc> --disc <image of the European disc> --disc <image of the Japanese disc>
 
 Run it where the program can be built ("Developer PowerShell for VS", with LLVM in the path). It builds the program anew in <out>/build; with --build
 <folder> it takes one that is there. The number of the version stands in version.txt.
 
 An archive that was made where no disc is, for example by GitHub (--not-compared instead of --disc), is checked later, before anybody gets it:
 
-    python tools/release.py --check <archive> --disc <image of the disc>
+    python tools/release.py --check <archive> --disc <American> --disc <European> --disc <Japanese>
 
 What it makes sure of:
   - the source is a commit, so that everybody can find what the release was made from (--trial: not for a trial);
+  - the compiled game for each disc that the port promises to run is there, and it is the one for that disc;
   - the program needs nothing but parts of Windows 10, version 1909;
   - no file names the folders, the user or the computer where it was made;
-  - no file has 32 bytes in a row that are on the game's disc as well, except those that known_runs.py explains. The list goes into the private folder.
+  - no file has 32 bytes in a row that are on one of the game's discs as well, except those that known_runs.py explains. The list goes into the
+    private folder.
 
-The private folder (--keep) gets, for each release, what is needed to read the log of a stranger: the program with its symbols and the image. tools/read_log.py
+The private folder (--keep) gets, for each release, what is needed to read the log of a stranger: the program with its symbols and the images. tools/read_log.py
 uses it. The same files give the same archive, byte by byte. Needs numpy.
 """
 import argparse
@@ -34,12 +37,20 @@ import textwrap
 import zipfile
 from pathlib import Path
 
+import for_wine
 import known_runs
+from gamebuild import link
 
 ROOT = Path(__file__).resolve().parent.parent
 NAME = 'ae3-port'
 PAGE = 'https://github.com/Open-Ape/ae3-port'
-PROGRAM_ON_DISC = '475f5225b1be4890e114063ece0578baa3dce89d'  # SHA-1 of SCUS_975.01, the American version
+# The discs that the port runs with: the name of the program on each, which is also the name of the folder with its compiled game, which disc that is,
+# and the SHA-1 of the program. By this sum the launcher knows a disc that the port runs. runtime/program/which_disc.cpp has the same sums.
+DISCS = {
+    'SCUS_975.01': ('American', '475f5225b1be4890e114063ece0578baa3dce89d'),
+    'SCES_536.42': ('European', '1820c036efc563dc05a69f142f99cbfa2a44d54d'),
+    'SCPS_150.96': ('Japanese', '07a3711c8a7785b663c6094ffe32371ee659410e'),
+}
 
 # Parts of every Windows 10 from version 1909 on, and what is used of them. A name that is not here stops the release: look it up at learn.microsoft.com first.
 WINDOWS = {
@@ -47,13 +58,36 @@ WINDOWS = {
     'winusb.dll', 'xinput1_4.dll', 'api-ms-win-core-winrt-error-l1-1-1.dll', 'api-ms-win-core-winrt-l1-1-0.dll',
 }
 
+# The notice in zlib.h of version 1.3.2. The build loads its source (runtime/CMakeLists.txt), so the text is not in a folder of the port.
+ZLIB_1_3_2 = '''Copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler
+
+This software is provided 'as-is', without any express or implied
+warranty.  In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+3. This notice may not be removed or altered from any source distribution.
+
+Jean-loup Gailly        Mark Adler
+jloup@gzip.org          madler@alumni.caltech.edu'''
+
 # Licences and notices of what is compiled into the image or the program: (name, the file with the text, in the port or in ae3-decomp, or the text)
 LICENCES = [
     ('ps2float, from PCSX2 and parallel-ps2 (GNU Lesser General Public License, version 3 or later)', 'port:game/ee/ps2float/COPYING.LESSER'),
     ('Lua 5.0', 'decomp:src/lib/lua-5.0/COPYRIGHT'),
     ('expat 1.95.8', 'decomp:src/lib/expat-1.95.8/COPYING'),
     ('C++/WinRT, a part of the Windows SDK', 'text:Copyright (c) Microsoft Corporation. MIT License: the same terms as those of expat above.'),
-    ('zlib 1.2.1', 'decomp:src/lib/zlib-1.2.1/zlib.h'),
+    ('zlib 1.2.1, which the game uses', 'decomp:src/lib/zlib-1.2.1/zlib.h'),
+    ('zlib 1.3.2, which the program around the game uses', 'text:' + ZLIB_1_3_2),
     ('newlib', 'decomp:src/lib/newlib-2002-04/COPYING.NEWLIB'),
     ('PS2SDK (Academic Free License 2.0)', 'decomp:src/lib/sdk/ps2sdk/LICENSE'),
     ('libgcc, libsupc++ and libstdc++ of GCC 3.2 (GNU General Public License, version 2 or later, most files with this exception)', 'decomp:src/lib/libgcc-3.2/fp-bit.c'),
@@ -129,12 +163,69 @@ def look_at_imports(program):
     return libraries
 
 
+def look_at_second_file(files):
+    """The file for Proton has to be the program itself with another header, and nothing else."""
+    if files.get(for_wine.NAME) != for_wine.for_wine(files[f'{NAME}.exe']):
+        raise Refused(f'{for_wine.NAME} is not what tools/for_wine.py makes from {NAME}.exe')
+
+
 def build(folder):
     say(f'Building the program in {folder}')
     if not (folder / 'build.ninja').exists():
         subprocess.run(['cmake', '-S', str(ROOT / 'runtime'), '-B', str(folder), '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=RelWithDebInfo', '-DCMAKE_C_COMPILER=clang', '-DCMAKE_CXX_COMPILER=clang++',
                         '-DBUILD_TESTING=OFF'], check=True, stdout=subprocess.DEVNULL)
     subprocess.run(['cmake', '--build', str(folder), '--target', NAME, '-j', str(max(1, min(6, (os.cpu_count() or 2) // 2)))], check=True, stdout=subprocess.DEVNULL)
+
+
+# ---- The compiled games
+
+def image_files(folder):
+    """{path in the archive: bytes} of the compiled game for every disc, as build.py puts them side by side."""
+    files = {}
+    for disc, (version, _) in DISCS.items():
+        for name in ('game.elf', 'game.json'):
+            if not (folder / disc / name).is_file():
+                raise Refused(f'the compiled game for the {version} disc is missing: there is no {folder / disc / name}')
+            files[f'image/{disc}/{name}'] = (folder / disc / name).read_bytes()
+    return files
+
+
+def look_at_images(files):
+    """The compiled game for each disc has to be there, to be for playing, and to be the one for this disc. Returns the commit that all of them come from."""
+    commits, seen = {}, {}
+    for disc, (version, _) in DISCS.items():
+        there = [files.get(f'image/{disc}/{name}') for name in ('game.elf', 'game.json')]
+        if None in there:
+            raise Refused(f'the compiled game for the {version} disc is missing: image/{disc} has to hold game.elf and game.json')
+        game = json.loads(there[1])
+        if game.get('version') != disc:
+            raise Refused(f'image/{disc} holds the compiled game for {game.get("version", "a disc that it does not name")}')
+        if game['link'] != 'board' or game['failed']:
+            raise Refused(f'image/{disc} is not a compiled game for playing')
+        for data in there:
+            other = seen.setdefault(sha256(data), disc)
+            if other != disc:
+                raise Refused(f'image/{disc} and image/{other} hold the same file')
+        commits.setdefault(game['decompilation'], []).append(disc)
+    if len(commits) != 1:
+        raise Refused('the compiled games come from different commits of the decompilation: ' + ', '.join(f'{" and ".join(discs)} from {commit}' for commit, discs in commits.items()))
+    if strangers := sorted(name for name in files if name.startswith('image/') and name.split('/')[1] not in DISCS):
+        raise Refused('nothing runs with these compiled games: ' + ', '.join(strangers))
+    return next(iter(commits))
+
+
+def look_at_hashes(files, trial):
+    """The tests in docs/TESTED.md were made with compiled games whose hashes stand in tools/gamebuild/README.md. A folder that an earlier state of the build has
+    made comes from the same commit of the decompilation and can still be another game."""
+    row, = (line for line in (ROOT / 'tools/gamebuild/README.md').read_text(encoding='utf-8').splitlines() if line.startswith('| Hash of the image |'))
+    for (disc, (version, _)), known in zip(DISCS.items(), re.findall('`([0-9a-f]{16})`', row), strict=True):
+        now = link.loaded(files[f'image/{disc}/game.elf'])
+        if now == known:
+            continue
+        problem = f'the compiled game for the {version} disc has the hash {now}, and tools/gamebuild/README.md says {known}'
+        if not trial:
+            raise Refused(f'{problem}. Make the game again with build.py; if it is new on purpose, test it and correct that page')
+        say(f'For a trial only: {problem}')
 
 
 # ---- The texts
@@ -252,35 +343,67 @@ def look_for_private_words(files, more):
         raise Refused('\n  '.join(['A file tells where it was made:'] + found))
 
 
-def look_for_disc(files, disc, report):
+def discs_among(images):
+    """{name of the program on it: the image} for the images of the discs. All of them have to be there: what is on a disc that is missing would be found by nobody."""
     import disc_compare  # needs numpy
-    say('Comparing every file with the disc (some minutes)')
-    runs, compared = disc_compare.compare(disc, list(files.items()))
-    summary = [f'{compared:,} bytes of the disc looked through: the image, and once more each packed file of it unpacked.', '']
-    lines, open_ones = list(summary), 0
-    for name, found in runs.items():
-        reasons = {}
-        for run in found:
-            reasons.setdefault(known_runs.explanation(run.data), {}).setdefault(run.data, []).append(run)
-        summary.append(f'{name}: {len(files[name]):,} bytes, {len(found)} runs of {disc_compare.SHORTEST} bytes or more in common with the disc')
-        lines.append(summary[-1])
-        for reason, those in sorted(reasons.items(), key=lambda r: (r[0] is not None, r[0])):
-            count, size = sum(map(len, those.values())), sum(len(data) * len(places) for data, places in those.items())
-            summary.append(f'  {count} runs, {size:,} bytes: {reason or "NOT EXPLAINED"}')
+    found = {}
+    for image in images:
+        with open(image, 'rb') as file:
+            inside = {name: (first, size) for name, first, size in disc_compare.files_of_disc(file)}
+            disc = next((name for name in DISCS if name in inside), None)
+            if disc:
+                file.seek(inside[disc][0])
+                if hashlib.sha1(file.read(inside[disc][1])).hexdigest() != DISCS[disc][1]:
+                    raise Refused(f'the program on {image} is not that of the {DISCS[disc][0]} version in the shops')
+        if not disc:
+            raise Refused(f'{image} is not one of the discs that the port runs with')
+        if disc in found:
+            raise Refused(f'two of the images are of the {DISCS[disc][0]} disc')
+        found[disc] = image
+    if missing := [version for disc, (version, _) in DISCS.items() if disc not in found]:
+        raise Refused(f'every file is compared with all discs that the port runs with. Missing: the {" and the ".join(missing)} one. Give --disc once for each')
+    return {disc: found[disc] for disc in DISCS}
+
+
+def look_for_disc(files, discs, report):
+    """Every file against every disc, also a compiled game against the other two: what the versions have in common is on all of them."""
+    import disc_compare
+    summary, lines, open_ones = [], [], 0
+    for disc, image in discs.items():
+        say(f'Comparing every file with the {DISCS[disc][0]} disc (some minutes)')
+        runs, compared = disc_compare.compare(image, list(files.items()))
+        head = ['', f'The {DISCS[disc][0]} disc: {compared:,} bytes looked through, the image, and once more each packed file of it unpacked.', '']
+        summary += head
+        lines += head
+        for name, found in runs.items():
+            reasons = {}
+            for run in found:
+                reasons.setdefault(known_runs.explanation(run.data), {}).setdefault(run.data, []).append(run)
+            summary.append(f'{name}: {len(files[name]):,} bytes, {len(found)} runs of {disc_compare.SHORTEST} bytes or more in common with the disc')
             lines.append(summary[-1])
-            open_ones += count if reason is None else 0
-            longest = sorted(those, key=len, reverse=True)
-            for data in longest if reason != known_runs.NOTHING else longest[:3]:
-                here = ', '.join(f'{r.start:X}' for r in those[data][:3]) + (f' and {len(those[data]) - 3} more places' if len(those[data]) > 3 else '')
-                lines.append(f'    {len(data)} bytes at {here}, on the disc at {those[data][0].place}: {disc_compare.shown(data, 100)}')
-    report.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+            for reason, those in sorted(reasons.items(), key=lambda r: (r[0] is not None, r[0])):
+                count, size = sum(map(len, those.values())), sum(len(data) * len(places) for data, places in those.items())
+                summary.append(f'  {count} runs, {size:,} bytes: {reason or "NOT EXPLAINED"}')
+                lines.append(summary[-1])
+                open_ones += count if reason is None else 0
+                longest = sorted(those, key=len, reverse=True)
+                for data in longest if reason != known_runs.NOTHING else longest[:3]:
+                    here = ', '.join(f'{r.start:X}' for r in those[data][:3]) + (f' and {len(those[data]) - 3} more places' if len(those[data]) > 3 else '')
+                    lines.append(f'    {len(data)} bytes at {here}, on the disc at {those[data][0].place}: {disc_compare.shown(data, 100)}')
+    report.write_text('\n'.join(lines[1:]) + '\n', encoding='utf-8')
     if open_ones:
-        raise Refused(f'{open_ones} runs of bytes are on the disc as well, and nobody has explained them. See {report}, and known_runs.py if there is a good reason')
-    return summary
+        raise Refused(f'{open_ones} runs of bytes are on a disc as well, and nobody has explained them. See {report}, and known_runs.py if there is a good reason')
+    return summary[1:]
 
 
 def make(options):
     out, keep = options.out.resolve(), options.keep.resolve()
+    discs = discs_among(options.disc) if options.disc else {}  # first of all, because a build and a comparison take minutes
+    images = image_files(options.image)
+    decompilation = look_at_images(images)
+    look_at_hashes(images, options.trial)
+    if (wanted := json.loads((ROOT / 'decomp.lock').read_text(encoding='utf-8'))['commit']) != decompilation:
+        raise Refused(f'the compiled games come from {decompilation}, and decomp.lock names {wanted}')
     version = (ROOT / 'version.txt').read_text().strip()
     out.mkdir(parents=True, exist_ok=True)
     git = lambda *words: subprocess.run(['git', '-C', str(ROOT), *words], capture_output=True, text=True, check=True).stdout.strip()
@@ -294,9 +417,6 @@ def make(options):
     program = (built / f'{NAME}.exe').read_bytes()
     build_number, symbols = symbols_of(program)
     libraries = look_at_imports(program)
-    game = json.loads((options.image / 'game.json').read_text(encoding='utf-8'))
-    if game['link'] != 'board' or game['failed']:
-        raise Refused('this image of the game is not one for playing')
     source = f'{PAGE}/tree/v{version}'
     with tempfile.TemporaryDirectory() as folder:
         shutil.copy(built / f'{NAME}.exe', folder)
@@ -316,25 +436,26 @@ def make(options):
 
     files = {
         f'{NAME}.exe': program,
+        for_wine.NAME: for_wine.for_wine(program),  # the same program for Proton on Linux
         f'{NAME}.ini': text(settings),
         'CREDITS.txt': text(plain((ROOT / 'CREDITS.md').read_text(encoding='utf-8'))),
         'LICENSE.txt': text((ROOT / 'LICENSE').read_text(encoding='utf-8')),
         'LICENSES-OF-OTHERS.txt': text(licences(options.decomp)),
         'README.txt': text((ROOT / 'docs/README-for-players.txt').read_text(encoding='utf-8')),
         'TESTED.txt': text(tested()),
-        'image/game.elf': (options.image / 'game.elf').read_bytes(),
-        'image/game.json': (options.image / 'game.json').read_bytes(),
+        **images,
         'recomplauncher.json': text(for_recomplauncher),
     }
     sums = [{'path': name, 'size': len(data), 'sha256': sha256(data)} for name, data in sorted(files.items())]
-    about_release = {'format': 1, 'name': NAME, 'version': version, 'date': str(options.date), 'source': source, 'program': f'{NAME}.exe', 'discs': [PROGRAM_ON_DISC]}
+    about_release = {'format': 1, 'name': NAME, 'version': version, 'date': str(options.date), 'source': source, 'program': f'{NAME}.exe',
+                     'discs': [sum_of_program for _, sum_of_program in DISCS.values()]}
     files['manifest.json'] = (json.dumps({**about_release, 'files': sums}, indent=2) + '\n').encode()
     look_for_private_words(files, options.private)
-    report = out / 'compared-with-the-disc.txt'
-    if options.disc:
-        lines = look_for_disc(files, options.disc, report)
+    report = out / 'compared-with-the-discs.txt'
+    if discs:
+        lines = look_for_disc(files, discs, report)
     else:
-        lines = ['NOT COMPARED WITH THE DISC. Do that before anybody gets this archive: release.py --check']
+        lines = ['NOT COMPARED WITH THE DISCS. Do that before anybody gets this archive: release.py --check']
         report.write_text(lines[0] + '\n', encoding='utf-8')
 
     archive = out / f'{NAME}-{version}-windows-x64.zip'
@@ -348,25 +469,27 @@ def make(options):
     archive.with_suffix('.json').write_bytes((json.dumps({**about_release, 'archive': about_archive, 'files': sums}, indent=2) + '\n').encode())
 
     kept = keep / f'{NAME}-{version}-{build_number}'
-    (kept / 'image').mkdir(parents=True, exist_ok=True)
+    kept.mkdir(parents=True, exist_ok=True)
     shutil.copy(built / symbols, kept)
-    for name in (f'{NAME}.exe', 'image/game.elf', 'image/game.json', 'manifest.json'):
+    for name in (f'{NAME}.exe', *images, 'manifest.json'):
+        (kept / name).parent.mkdir(parents=True, exist_ok=True)
         (kept / name).write_bytes(files[name])
     for name in (archive, archive.with_suffix('.json'), report):
         shutil.copy(name, kept)
-    (kept / 'about.json').write_text(json.dumps({'version': version, 'build': build_number, 'commit': commit, 'changes_beside_it': changes.split('\n') if changes else [], 'decompilation': game['decompilation'],
-                                                 'imports': libraries}, indent=2) + '\n', encoding='utf-8')
+    (kept / 'about.json').write_text(json.dumps({'version': version, 'build': build_number, 'commit': commit, 'changes_beside_it': changes.split('\n') if changes else [],
+                                                 'decompilation': decompilation, 'imports': libraries}, indent=2) + '\n', encoding='utf-8')
     say('\n'.join(lines))
     say('')
     for entry in sums:
         say(f'{entry["size"]:>12,}  {entry["path"]}')
     say(f'{len(packed):>12,}  {archive}, SHA-256 {about_archive["sha256"]}')
     say('Parts of Windows that the program needs: ' + ', '.join(sorted(libraries, key=str.lower)))
-    say(f'Commit {commit}{" with changes" if changes else ""}, decompilation {game["decompilation"]}. Kept for reading logs: {kept}')
+    say(f'Commit {commit}{" with changes" if changes else ""}, decompilation {decompilation}. Kept for reading logs: {kept}')
 
 
 def check(options):
-    """An archive that somebody else has made, against its lists, against Windows and against the disc."""
+    """An archive that somebody else has made, against its lists, against Windows and against the discs."""
+    discs = discs_among(options.disc)
     archive = options.check.resolve()
     with zipfile.ZipFile(archive) as pack:
         files = {entry.filename: pack.read(entry) for entry in pack.infolist()}
@@ -380,19 +503,23 @@ def check(options):
         wanted = {entry['path']: (entry['size'], entry['sha256']) for entry in content['files']}
         if wanted != {path: (len(data), sha256(data)) for path, data in files.items() if path != 'manifest.json'}:
             raise Refused(f'the files are not those that {name} lists')
+        if sorted(content['discs']) != sorted(sum_of_program for _, sum_of_program in DISCS.values()):
+            raise Refused(f'{name} promises other discs than those that the port runs with')
+    look_at_images(files)
     look_at_imports(files[f'{NAME}.exe'])
+    look_at_second_file(files)
     look_for_private_words(files, options.private)
-    say('\n'.join(look_for_disc(files, options.disc, archive.with_suffix('.compared-with-the-disc.txt'))))
+    say('\n'.join(look_for_disc(files, discs, archive.with_suffix('.compared-with-the-discs.txt'))))
     say(f'\nGood: {archive}, version {lists[0][1]["version"]}, SHA-256 {sha256(archive.read_bytes())}')
 
 
 def main():
     sys.stdout.reconfigure(errors='backslashreplace')  # a folder can have letters that the console, or a file in its place, does not know
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--image', type=Path, help='folder with game.elf and game.json')
+    parser.add_argument('--image', type=Path, help='folder with a folder for each disc, named after the program on it, that holds game.elf and game.json')
     parser.add_argument('--decomp', type=Path, help='tree of ae3-decomp, for the licences of the libraries in the game')
-    parser.add_argument('--disc', type=Path, help='image of the American disc')
-    parser.add_argument('--not-compared', action='store_true', help='there is no disc here')
+    parser.add_argument('--disc', type=Path, action='append', default=[], help='image of a disc: once for the American, the European and the Japanese one, in any order')
+    parser.add_argument('--not-compared', action='store_true', help='the discs are not here')
     parser.add_argument('--out', type=Path, help='folder for the archive')
     parser.add_argument('--keep', type=Path, help='private folder for the symbols of all releases; <out>/symbols by default')
     parser.add_argument('--check', type=Path, metavar='ARCHIVE', help='make nothing, but check this one')
@@ -404,7 +531,7 @@ def main():
     if not options.check and not (options.image and options.decomp and options.out):
         parser.error('--image, --decomp and --out are needed')
     if not options.disc and (options.check or not options.not_compared):
-        parser.error('--disc is needed: nothing goes to anybody that was not compared with the disc')
+        parser.error('--disc is needed: nothing goes to anybody that was not compared with the discs')
     options.keep = options.keep or (options.out and options.out / 'symbols')
     try:
         check(options) if options.check else make(options)

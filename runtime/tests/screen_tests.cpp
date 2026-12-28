@@ -159,6 +159,46 @@ void fetched_later()
     }
 }
 
+// A European game has 512 lines, and its usual place on the television is another one. The last lines of its picture are the last ones of its place in the window.
+// On a small screen the window is flatter than the picture, and then there is black at both sides.
+void european(unsigned width, unsigned height)
+{
+    PictureClock::set(PictureClock::Standard::pal);
+    auto options = hidden(1);
+    options.pal = true, options.width = width, options.height = height;
+    Screen screen(options);
+    CHECK(screen.parts_->field == 0.02);
+    screen.on_drawing_thread([&] {
+        Screen::Parts &p = *screen.parts_;
+        renderer::State state{};
+        state.frame = {0, 8, renderer::Format::C32, 0};
+        state.depth = {128, renderer::Format::Z24, renderer::DepthTest::always, false};
+        state.scissor = {0, 0, 511, 511};
+        const renderer::Vertex corners[]{{0, 496 * 16}, {512 * 16, 512 * 16, 0, 200, 200, 200, 128}}; // sixteen lines at the lower edge
+        const std::uint32_t both[]{0, 1};
+        p.backend->draw({renderer::Kind::sprites, renderer::Path::list, state, corners, both});
+        std::array<std::uint64_t, 15> registers{};
+        registers[0] = 1;
+        registers[7] = 8u << 9;
+        registers[8] = 684 | (66u << 12) | (4u << 23) | (2559ull << 32) | (511ull << 44); // as the game sets it
+        screen.draw(true, false, registers, false, renderer::Form::normal, {});
+        const auto surface = p.presenter->begin(renderer::Form::normal);
+        const auto display = renderer::decode_display({registers[0], 0, registers[7], registers[8], 0, 0, true});
+        CHECK(display.picture.width == 512 && display.picture.height == 512 && display.right == 0 && display.down == 0);
+        p.backend->show(display, surface.view, surface.picture);
+        const auto image = read_back(p.presenter->device(), surface.texture);
+        const auto is_lit = [&](std::uint32_t x, std::uint32_t y) { return image.rgba[(std::size_t{y} * image.width + x) * 4] > 100; };
+        const auto &place = surface.picture;
+        const std::uint32_t end = place.y + place.height, band = place.y + place.height * 496 / 512;
+        std::printf("european: %u x %u at %u, %u in a window of %u x %u, the last sixteen of 512 lines begin at %u\n", place.width, place.height, place.x, place.y, image.width, image.height, band);
+        for (const std::uint32_t x : {place.x + 2, place.x + place.width / 2, place.x + place.width - 3})
+            CHECK(is_lit(x, end - 2) && is_lit(x, band + 4) && !is_lit(x, band - 4) && !is_lit(x, place.y + 2));
+        CHECK(place.x < 3 || (!is_lit(place.x - 3, end - 2) && !is_lit(image.width - place.x + 2, end - 2)));
+        p.presenter->present(true);
+    });
+    PictureClock::set(PictureClock::Standard::ntsc);
+}
+
 // The card answers some fields later. What it says about a window that was minimized then does not count for the picture that is seen now.
 void restored(double pause)
 {
@@ -295,6 +335,8 @@ int main(int count, char **words)
         finer(), hard_end(), brought_back();
     else if (part == "fetched_later")
         fetched_later();
+    else if (part == "european")
+        european(960, 720), european(960, 681), european(600, 720);
     else if (part == "restored")
         restored(0), restored(0.03);
     else if (part == "idle")
@@ -302,5 +344,5 @@ int main(int count, char **words)
     else if (part == "end" || part == "end_with_failure")
         end(count > 2 ? words[2] : (std::string(part) + ".log").c_str(), part != "end");
     else
-        return std::puts("screen_tests finer | fetched_later | restored | idle | end [log] | end_with_failure [log]"), 2;
+        return std::puts("screen_tests finer | fetched_later | european | restored | idle | end [log] | end_with_failure [log]"), 2;
 }

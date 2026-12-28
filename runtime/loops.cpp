@@ -48,6 +48,20 @@ void begin(std::uint32_t most_steps)
     loop.active = true;
 }
 
+// A tight wait can spend most of its time at the jump into the function it polls.
+// Only the plain jumps written by write_jump go straight back into the game.
+// follow_loop still has to prove that the registers, stack and memory repeat.
+bool can_follow(std::uint64_t pc)
+{
+    if (image_range.contains(pc))
+        return true;
+    if (!ram.contains(pc) || pc > ram.end - 5 || *at(pc) != 0xE9)
+        return false;
+    std::int32_t distance;
+    std::memcpy(&distance, at(pc + 1), sizeof distance);
+    return image_range.contains(static_cast<Address>(pc + 5) + static_cast<Address>(distance));
+}
+
 DWORD WINAPI watch(void *)
 {
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
@@ -72,7 +86,7 @@ DWORD WINAPI watch(void *)
             continue;
         CONTEXT c;
         c.ContextFlags = CONTEXT_CONTROL;
-        if (GetThreadContext(game_thread, &c) && image_range.contains(c.Rip) && now == crossings) {
+        if (GetThreadContext(game_thread, &c) && now == crossings && can_follow(c.Rip)) {
             begin(steps);
             steps = std::min(steps * 2, longest_loop);
             cost.looks++;

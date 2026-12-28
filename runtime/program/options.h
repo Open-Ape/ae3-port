@@ -11,8 +11,9 @@ namespace ae3 {
 struct Options {
     platform::Settings settings;
     std::filesystem::path settings_file; // from which they come; empty if they were not read
-    std::filesystem::path disc, image, patches, cards;
+    std::filesystem::path disc, image, patches, cards; // image: the folder with a folder for each release of the game, or with one image
     bool disc_from_settings = false;
+    std::string program = "SCUS_975.01"; // on this disc: it says which release of the game this is (which_disc.h)
     std::filesystem::path session; // the folder of this start: log, pressed buttons, the memory cards as they were. Empty with --log
     std::filesystem::path log;
     std::string date;

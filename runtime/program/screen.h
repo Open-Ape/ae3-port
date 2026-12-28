@@ -21,6 +21,9 @@ class Screen {
 public:
     struct Options {
         bool hidden = false;
+        bool kei_jacket = false;
+        bool pal = false;                // the game draws for a European television: 512 lines, 50 fields a second
+        std::uint32_t screen_size = 0;   // where the game keeps what is set behind "Screen size" in its options. 0: nobody knows
         std::filesystem::path pictures;  // where PNG files go, if anywhere
         std::uint64_t every = 300, from = 0; // fields between them, and the first one
         unsigned scale = 3;              // times the game's resolution; 0: as many as the window needs and the card can draw in time

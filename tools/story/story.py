@@ -28,7 +28,7 @@ class Story(Game):
         return s.value('saved', 'stage_progress', True) or ''
 
     def in_field(s):
-        return s.scene() == 0x6ADE10
+        return s.scene() == where(0x6ADE10)
 
     def doors(s):
         r = []
@@ -57,7 +57,7 @@ class Story(Game):
         return b
 
     def paused(s):  # a menu lies over the stage: the player and all others stand still
-        t = s.u32(0x647A5C)
+        t = s.u32(where(0x647A5C))
         return s.ok(t) and not s.u32(t + 0x408) & 4
 
 
@@ -138,7 +138,7 @@ def game_over(g):
     g.say('after the game over: scene %08X' % g.scene(), 'after', g.f - f, 'fields')
 
 
-TITLE = 0x6AE6E0
+TITLE = where(0x6AE6E0)
 
 
 def survival(g):
@@ -181,10 +181,10 @@ def go_on(g, most=9000, why=''):
     calm = 0
     last = f
     while g.f - f < most:
-        if g.scene() == 0x6B0130:
+        if g.scene() == where(0x6B0130):
             yield from save_query(g)
             continue
-        if g.scene() == 0x6ADE30:
+        if g.scene() == where(0x6ADE30):
             yield from game_over(g)
             continue
         if g.scene() == TITLE and g.f > 5000 and g.value('system', 'show_survival') == 1 and getattr(g, 'survived', 0) < 4:
@@ -198,7 +198,7 @@ def go_on(g, most=9000, why=''):
         calm = calm + 1 if b and a in (14, 20, 21, 22, 17, 8, 11) else 0
         if calm > 40:
             return True
-        film = g.scene() == 0x6ADFA8
+        film = g.scene() == where(0x6ADFA8)
         if (
             not b and g.in_field() and g.stage() == 'travel' and g.f - f > 900 and (g.f - f) % 1200 < 700
         ):  # a desk in the hub is still open: out with triangle, or with Return on the left
@@ -317,6 +317,46 @@ def take_net(g):
     return (yield from take(g, NET))
 
 
+def win_back(g, most=12):
+    """A blow can cost him the net, and a monkey takes it (carry_gadget.cpp in ae3-decomp). The club makes the monkey let it go; then it is his who walks up to it."""
+    for n in range(most):
+        b = g.free()
+        ms = [m for m in g.find('Monkey') if g.ok(g.u32(m['at'] + 0x60))]
+        if not b or not ms:
+            return False
+        thief = g.value('stage', 'drop_net_monkey')
+        if thief is None or thief < 0:
+            v = g.values('stage', True).get('drop_net_position')
+            if v:
+                x, y, z = g.vec(v[0])
+                g.move(x, y + 1, z, b)
+                yield from wait(g, 90)  # in its first second nobody can take it
+            if (yield from take_net(g)):
+                g.say('has the net again, after', n, 'tries')
+                return True
+            continue
+        m = ms[n % len(ms)]
+        if not (yield from take(g, CLUB)):
+            continue
+        b = g.free()
+        if not b:
+            continue
+        x, y, z = m['pos']
+        g.move(x + 14 * math.sin(n), y + 1, z + 14 * math.cos(n), b)
+        g.face(-math.sin(n), -math.cos(n), b)
+        yield NONE
+        for i in range(30):
+            b = g.free()
+            q = next((e for e in g.find('Monkey') if e['at'] == m['at']), None)
+            if not b or not q:
+                break
+            x, y, z = g.place(b)
+            care(g)
+            yield pad(r=g.towards(q['pos'][0] - x, q['pos'][2] - z)) if i < 8 else NONE
+    g.say('does not get the net back from monkey', g.value('stage', 'drop_net_monkey'))
+    return False
+
+
 def left(g):
     """monkeys that are still to be caught here for the end of the stage"""
     st = g.stage()
@@ -334,7 +374,7 @@ def monkey_map(g):
     if r:
         return r
     r = {}
-    t = g.u32(0x72D458)
+    t = g.u32(where(0x72D458))
     if not g.ok(t):
         return r
     for b in struct.unpack('<128I', g.rd(t, 512)):
@@ -373,7 +413,10 @@ def catch(g, most=24):
             continue
         if not ms:
             return False
-        yield from take_net(g)
+        if not (yield from take_net(g)) and g.values('stage', True).get('drop_net_area', (0, ''))[1] == g.area():
+            tries += 1
+            yield from win_back(g)
+            continue
         if int(tries) % 4 == 3:
             yield from press(g, 'l2', hold=4, after=12)  # out of the view through his own eyes, where the right stick only turns the view
         b = g.free()
@@ -618,11 +661,10 @@ def finish(g, st, ways, bad):
         yield from step(g, ways, p, bad)
 
 
-import json
-
-FUNCTIONS = json.load(open(IMAGE + '/game.json', encoding='utf-8'))['functions']
+FUNCTIONS = GAME['functions']
 GAUGE = {
     'Blue': 0x1C74,
+    'BlueInJapan': 0x1C54,  # the Japanese version keeps him in another order, with two vectors less
     'Blue2': 0xB04,
     'Pink': 0x29C4,
     'Yellow': 0x2674,
@@ -632,6 +674,12 @@ GAUGE = {
     'TomoukiTestRobo': 0x1AC4,
 }  # energy now, energy of this part of the fight (, all)
 CLUB = 1
+BLUE = {
+    'func_00445410': 'boss_Blue_onHit',
+    'boss_Blue_onHit_thunk': 'boss_Blue_onHit',
+    'func_0044517C': 'boss_BlueInJapan_onHit',
+    'boss_Blue_onHit': 'boss_BlueInJapan_onHit',
+}  # the function that stands in his table, by its old and its new name: only the Japanese version calls it without a detour
 
 
 def bosses(g):
@@ -641,7 +689,7 @@ def bosses(g):
         if e['kind'] != 6 or e['state'] > 1:
             continue
         n = FUNCTIONS.get('%08X' % g.u32(g.u32(e['at']) + 0x18), {}).get('name', '')
-        n = {'func_00445410': 'boss_Blue_onHit'}.get(n, n)
+        n = BLUE.get(n, n)
         if n.startswith('boss_') and n.endswith('_onHit'):
             e['is'] = n[5:-6]
             e['pos'] = g.vec(e['at'] + 0xF0)
@@ -735,11 +783,12 @@ def drive(g, n, e=None):
 
 
 def leave_vehicle(g):
+    """out of a vehicle leads only a button that jumps (Riding::getOut)"""
     for t in range(12):
         b = g.body() if g.in_field() else 0
         if not b or g.action(b) != RIDE:
             return
-        yield from press(g, ('triangle', 'circle', 'square', 'cross', 'l3', 'r3')[t % 6], after=50)
+        yield from press(g, ('r1', 'r2', 'cross', 'triangle', 'l3', 'r3')[t % 6], after=50)
 
 
 def boss(g):
@@ -918,13 +967,13 @@ def boss(g):
             p = g.vec(e['at'] + 0xF0)
             yield pad(*(('r1',) if i in (24, 25, 26) and n % 3 == 0 else ()), r=g.towards(p[0] - x, p[2] - z)) if i % 16 < 5 else NONE
         if n % 10 == 0 and g.f - fight > 5000:  # the developers' button: hits everything but the player
-            g.wr(0x6354EA, b'\1')
+            g.wr(where(0x6354EA), b'\1')
             for i in range(4):
                 care(g)
                 yield pad('r1')
             for i in range(3):
                 yield pad('r1', SQUARE)
-            g.wr(0x6354EA, b'\0')
+            g.wr(where(0x6354EA), b'\0')
             yield NONE
         if n % 40 == 0:
             g.say('fights with', [e['is'] for e in ts], told)
@@ -944,16 +993,16 @@ def warp(g, target):
             continue
         x, y, z = r[0]['pos']
         g.move(x, y + 1, z, b)
-        opened = yield from until(g, lambda: not g.free() and g.u32(0x6926F8) != 0, 400)
+        opened = yield from until(g, lambda: not g.free() and g.u32(where(0x6926F8)) != 0, 400)
         yield from wait(g, 150)
-        names = [g.text(0x73FF50 + i * 0x40) for i in range(28)]
+        names = [g.text(where(0x73FF50) + i * 0x40) for i in range(28)]
         if target not in names:
             g.say('the pad does not know', target, names)
             return False
         w = names.index(target)
         f = g.f
         while g.f - f < 2400 and g.in_field() and g.stage() == 'travel':
-            i = g.i32(0x73FF28)
+            i = g.i32(where(0x73FF28))
             if i < w:
                 yield from press(g, 'right', after=20)
             elif i > w:
@@ -1081,34 +1130,28 @@ def new_game(g, kei=False):
     while not (g.area() == 'zero_a' and g.in_field()):
         key = ('start', 'left', CROSS, CROSS)[n % 4]
         n += 1
-        if key == 'left' and kei and g.scene() == 0x6AD8E8:
+        if key == 'left' and kei and g.scene() == where(0x6AD8E8):
             key = 'right'
         yield from press(g, key, hold=8, after=82)
 
 
 def from_save(g, n):
     """title, Continue, and the file that is n places to the right of the newest one"""
-    at = {
-        600: 'cross',
-        750: 'start',
-        900: 'cross',
-        1050: 'start',
-        1200: 'cross',
-        1350: 'start',
-        1470: 'cross',
-        1600: 'cross',
-        1950: 'cross',
-    }
-    f = 2060
+    keys = 0
+    while g.scene() != TITLE:  # the European version asks for the language first, so its title comes later
+        yield from press(g, ('start', CROSS)[keys % 2], hold=8, after=142) if g.f > 590 else wait(g, 1)
+        keys += g.f > 600
+    title = g.f
+    at = {130: 'cross', 280: 'start', 400: 'cross', 530: 'cross', 880: 'cross'}
+    f = 990
     for _ in range(abs(n)):
         at[f] = 'right' if n > 0 else 'left'
         f += 50
     at[f] = 'cross'
     at[f + 70] = 'left'
     at[f + 120] = 'cross'
-    end = f + 400
-    while g.f < end:
-        k = next((k for x, k in at.items() if x <= g.f < x + 8), None)
+    while g.f < title + f + 400:
+        k = next((k for x, k in at.items() if x <= g.f - title < x + 8), None)
         yield pad(k) if k else NONE
 
 
@@ -1148,7 +1191,7 @@ def story(g, last='specter2', start=None):
         ):  # nothing is left here that could end it: out through the pause menu
             yield from wait(g, 600)
             if here():
-                g.wr(0x772030, b'quitStage'.ljust(32, b'\0'))
+                g.wr(where(0x772030), b'quitStage'.ljust(32, b'\0'))
                 g.say('leaves the stage as the pause menu does')
         ok = yield from until(g, lambda: not here(), 6000, every=60)
         if not ok:

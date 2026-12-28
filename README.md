@@ -22,15 +22,18 @@ imitate the console's processor, and it needs no BIOS. Two projects have shown t
 [OpenGOAL](https://github.com/open-goal/jak-project) and [OpenRAC](https://github.com/OpenRAC/OpenRAC).
 
 It is an early test version. A player has finished it on a PC of their own: from a new game through both ends, with every
-monkey of the stages, in a good six hours, and the game never stopped. Another one has played 19 of the 21 stages and five of
-the eight boss fights, also without a stop. The newest version, 0.1.2, was made for PCs without a separate graphics card. What
+monkey of the stages, in a good six hours, and the game never stopped. Another one has finished the story as Kei, also without a
+stop. Version 0.1.2 was made for PCs without a separate graphics card; the newest one is 0.1.3. What
 has been tried and what has not is [written down openly](#tried-and-not-tried-yet). It needs Windows 11, or Windows 10 from version 1909 on, a graphics card with
-Direct3D 11, and the image of your own disc, an `.iso` file of the American version (SCUS-97501). No game file is part of this
-repository or of a download, and none may be added.
+Direct3D 11, and the image of your own disc, an `.iso` file. No game file is part of this repository or of a download, and none may be added.
+
+**One disc is enough, and it can be the American (SCUS-97501), the European (SCES-53642) or the Japanese one (SCPS-15096).** This is new in version 0.1.3.
+[The three versions](docs/regional-content.md) says how they differ, and what the American game can take from another
+disc if you own that as well.
 
 ## State
 
-The port is in stage 4 of 6 (24 December 2026).
+The port is in stage 4 of 6 (27 December 2026).
 
 | Stage | What works then | |
 |---|---|---|
@@ -39,19 +42,22 @@ The port is in stage 4 of 6 (24 December 2026).
 | 3. Walking around | Tutorial and hub, playable, with sound | Done |
 | **4. The whole game** | Every stage, boss, vehicle and mini-game, with movies and saves | **Now.** All stages and bosses are played to their end; most of the mini games are not |
 | 5. Finished for one version | The American version, played to its end by several people on several PCs, started from the launcher | |
-| 6. The other versions | European and Japanese | |
+| 6. The other versions | European and Japanese, played to their end by people too | Begun: both run, a script has played each from a new game through both ends, and a person has played both for three quarters of an hour in all |
 
 ### Tried, and not tried yet
 
-We know of four people who have played the port. The first two, on Windows 11 and with a DualSense:
+We know of five people who have played the port. The first two, on Windows 11 and with a DualSense:
 
 - **As Yumi, the whole game.** From a new game through both ends, with every monkey of the stages, those of the second round and the eight secret ones: 6 hours and
   15 minutes in nine starts, on a PC with a Ryzen 7 9800X3D and a GeForce RTX 5070 Ti. The first round was played with 0.1.0; the end of the second round, the last
   fight and the second end with 0.1.1. This is from the player's own report, made from the logs of the port.
 - **As Kei, the story to its end.** From a new game through the first end: almost two hours with 0.1.0, one hour with 0.1.1 and 81 minutes with 0.1.2, on a PC with a
   GeForce RTX 4090. A script has repeated all three sessions button by button, and each ended with the same saves.
+- **The European and the Japanese version, three quarters of an hour in all.** The person who played as Kei has tried both with 0.1.3, each with its own disc. Mostly they went on
+  from finished saves that the script had made: Tomoki City and Bootown to their ends in the Japanese version, Tomoki City to its end, the shops and a part of Airplane Squadron
+  in the European one. There they have also begun a new game, finished Seaside Resort and saved.
 
-The game did not stop in any of these sessions, and it kept the speed of the console. The other two have PCs without a separate graphics card:
+The game did not stop in any of these sessions, and it kept the speed of the console. Two more have PCs without a separate graphics card:
 
 - **On the graphics of a Core i5 of the 10th generation** 0.1.1 could be played, with a PS4 controller over Bluetooth, but sound and picture stuttered in cutscenes and menus.
 - **On Intel HD Graphics 620** 0.1.1 was far too slow.
@@ -59,22 +65,24 @@ The game did not stop in any of these sessions, and it kept the speed of the con
 0.1.2 was made for PCs like these. Its compiled game is the one of 0.1.1, byte for byte; the program around it waits and works less. A script has repeated the first two sessions as Kei with it, three
 hours in all, and they ended with the same saves. It has also played parts of them on two more PCs with Intel's built-in graphics, a Core i7 of the 11th generation and a Core Ultra 5, at the
 resolution of the console. Both kept the speed of the console, without a gap in the sound; in the first eight minutes 49 and 92 of about 28,600 pictures never reached the screen.
-How it runs on the two PCs above we have not heard yet.
+How it runs on the two PCs above we have not heard yet. The fifth person has added the Nintendo Switch 2 Pro Controller, and has tried it in the game.
+
 This is the short form. [docs/TESTED.md](docs/TESTED.md) has the whole list.
 
-- *By a person* means played with a controller, more than eleven hours in all so far. It does not mean that every corner of a level was seen.
+- *By a person* means played with a controller, about twelve hours in all so far. It does not mean that every corner of a level was seen.
 - *Only by a script* means that a program pressed random buttons and helped itself where a person needs skill. That shows
   that a level starts, keeps running and leads on to the next one, and nothing more.
 
 | | |
 |---|---|
-| **By a person** | The whole story as Yumi, through both ends, with the second round of the stages and all their monkeys. The story as Kei through the first end. Going on after a game over. All gadgets, all seven costumes, the car, the robot, the boat and the tank. The hub with Monkey Mart, the gallery, the Monkepedia, the fortune teller, the mini game Super Monkey Throw Stadium and one training room; story movies; saving and loading; full screen and widescreen; a DualSense controller, and a PS4 controller over Bluetooth |
-| **Only by a script** | The last fight as Kei; the other shops and training rooms, the film studio, the other mini games, time attack and survival, two controllers, a memory card that goes away during the game |
-| **Known not to work** | Small things in the picture: some flat pictures lie up to one point of the game's own picture too far to the left or too high, the rain in one part of Bootown has hard edges, and the picture behind some menus is less sharp than the rest |
-| **Not tried yet** | Two people at one PC, a mini game won on purpose, the vibration of the controller, other controllers than those two, AMD cards, Windows 10, and 0.1.2 on a PC as weak as the one with HD Graphics 620 |
+| **By a person** | The whole story as Yumi, through both ends, with the second round of the stages and all their monkeys. The story as Kei through the first end. Going on after a game over. All gadgets, all seven costumes, the car, the robot, the boat and the tank. The hub with Monkey Mart, the gallery, the Monkepedia, the fortune teller, the mini game Super Monkey Throw Stadium and one training room; story movies; saving and loading; full screen and widescreen; a DualSense controller, and a PS4 controller over Bluetooth. Three quarters of an hour of the European and the Japanese version, with one time attack and the first stage of a new game |
+| **Only by a script** | The European and the Japanese version, each from a new game through both ends; the last fight as Kei; buying in the other shops, the other training rooms, the film studio, the other mini games, survival, two controllers, a memory card that goes away during the game; Linux with Proton 10 and 11, in a virtual PC without a graphics card |
+| **Known not to work** | Small things in the picture: some flat pictures lie up to one point of the game's own picture too far to the left or too high, the rain in one part of Bootown has hard edges, and the picture behind some menus is less sharp than the rest. |
+| **Not tried yet** | The European and the Japanese version from a new game by a person; two people at one PC, a mini game won on purpose, the vibration of a DualSense and a PS4 controller, other controllers than these two and the Switch 2 Pro Controller, AMD cards, Windows 10, a real PC with Linux or a Steam Deck, and 0.1.2 on a PC as weak as the one with HD Graphics 620 |
 
-The source is a step ahead of the download: it knows the Nintendo Switch 2 Pro Controller, by USB. [getchuman](https://github.com/getchuman) has added it and tried it with a real one on
-Windows 11. It comes with the next version.
+[New in 0.1.3](docs/releases/v0.1.3.md): the European and the Japanese disc, voices and monkeys of other versions for the American game, four
+small corrections of the game that you can switch on, and the Nintendo Switch 2 Pro Controller, by USB. [getchuman](https://github.com/getchuman) has added that one and tried it with a real one on
+Windows 11.
 
 In the first two sessions with earlier builds the game stopped, once at the fortune teller and once at an extra life. Both causes are
 repaired, and both sessions were repeated to their end afterwards. In the more than ten hours that were played since then it has not
@@ -93,8 +101,9 @@ There are no dates. When something in this list changes, the list changes.
 | [docs/BUILDING.md](docs/BUILDING.md) | How to build everything, on one page |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the port works and how its parts fit together. Start here if you want to read the source |
 | [docs/calling-convention.md](docs/calling-convention.md) | How the compiled functions call each other, and how that was found out |
+| [docs/regional-content.md](docs/regional-content.md) | The American, the European and the Japanese version, and what the American one can take from another disc |
 | [docs/original-mistakes.md](docs/original-mistakes.md) | Mistakes of the original game that were found while its code was recovered |
-| [`tools/gamebuild/`](tools/gamebuild/README.md) | Compiles the 21,000 sources of ae3-decomp for the PC, to one file. No file of the game is needed for it |
+| [`tools/gamebuild/`](tools/gamebuild/README.md) | Compiles the 21,000 sources of ae3-decomp for the PC, to one file for each of the three versions. No file of the game is needed for it |
 | [`game/`](game/README.md) | What the game's code needs on a PC: the PS2 instructions as C++ functions, the programs of the vector units, corrections |
 | [`runtime/`](runtime/README.md) | `ae3-port.exe`: loads the game and stands in for the console around it: kernel, hardware registers, time |
 | [`services/`](services/README.md) | What the console's second processor does for the game: disc, archive, controllers, memory cards |
@@ -105,7 +114,7 @@ There are no dates. When something in this list changes, the list changes.
 | [`testboard/`](testboard/README.md) | Compares the compiled functions one by one with recordings of the original |
 | [`host/`](host/README.md) | First versions of the disc reader and other services, with their tests. The program has its own now |
 | [`common/`](common/oddities.h) | One header for all parts: what a player's game goes on after, and where a test ends |
-| [`tools/release.py`](tools/release.py) | Makes a download out of the program and the compiled game, and refuses if anything in it is on the disc as well |
+| [`tools/release.py`](tools/release.py) | Makes a download out of the program and the compiled game, and refuses if anything in it is on one of the three discs as well |
 
 The launcher is a project of its own, because it is meant for every Ape Escape game that gets a port:
 [open-ape](https://github.com/Open-Ape/open-ape).

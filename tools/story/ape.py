@@ -1,6 +1,32 @@
 """What the game keeps in its memory, by the addresses of the console: scene, part of the stage, named values, objects, the player."""
 
-import struct, math
+import bisect, json, math, struct
+
+
+class Places:
+    """All addresses in these scripts are those of the American version. where(address) is the same place in the version that runs. The game image knows it (runtime/image.h)."""
+
+    def __init__(s):
+        s.single, s.parts = {}, {'text': [], 'data': []}
+
+    def read(s, game):  # the content of game.json
+        places = game.get('places', {})
+        s.single = {int(k, 16): int(v, 16) for k, v in places.get('single', {}).items()}
+        s.parts = {k: [(int(a, 16), d) for a, d in places.get(k, [])] for k in ('text', 'data')}
+
+    def __call__(s, address):
+        if address in s.single:
+            return s.single[address]
+        parts = s.parts['data'] if s.parts['data'] and address >= s.parts['data'][0][0] else s.parts['text']
+        if not parts:
+            return address
+        distance = parts[max(0, bisect.bisect_right(parts, address, key=lambda p: p[0]) - 1)][1]
+        if distance is None:
+            raise ValueError('this version of the game has nothing like %08X' % address)
+        return address + distance
+
+
+where = Places()
 
 
 class Memory:  # a memory image
@@ -43,23 +69,23 @@ class Ape:
 
     # --- scene and area
     def scene(s):
-        p = s.u32(0x635530)
+        p = s.u32(where(0x635530))
         return s.u32(p) if s.ok(p) else 0
 
     def scene_object(s):
-        return s.u32(0x635530)
+        return s.u32(where(0x635530))
 
     def area(s):
-        return s.text(0x6478F0)
+        return s.text(where(0x6478F0))
 
     def request(s):
-        return s.text(0x772030)
+        return s.text(where(0x772030))
 
     # --- named values: 'saved' lie in the save file, 'stage' only as long as a stage, 'system' as long as the program runs
     TABLES = {'system': 0x73F800, 'saved': 0x73F810, 'stage': 0x73F820}
 
     def values(s, which, names=False):
-        o = s.u32(s.TABLES[which])
+        o = s.u32(where(s.TABLES[which]))
         r = {}
         if not s.ok(o):
             return r
@@ -82,7 +108,7 @@ class Ape:
         return v[1] if v else None
 
     # --- the player's things (0x00649910): PlayerStatus in game/player/settings.h
-    STATUS = 0x649910
+    STATUS = property(lambda s: where(0x649910))
 
     def character(s):
         return s.i32(s.STATUS)
@@ -111,7 +137,7 @@ class Ape:
 
     # --- objects of the stage
     def entities(s):
-        t = s.u32(0x647A5C)
+        t = s.u32(where(0x647A5C))
         r = []
         if not s.ok(t):
             return r
@@ -146,8 +172,8 @@ class Ape:
         return s.i32(b + 0x840)
 
     def stages(s):
-        n = s.i32(0x691FDC)
-        a = s.u32(0x691FD8)
+        n = s.i32(where(0x691FDC))
+        a = s.u32(where(0x691FD8))
         r = []
         if not s.ok(a) or not 0 < n < 100:
             return r

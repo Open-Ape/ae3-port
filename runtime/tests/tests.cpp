@@ -4,6 +4,7 @@
 #include "faults.h"
 #include "image.h"
 #include "json.h"
+#include "loops.cpp" // for one function inside of it
 #include "oddities.h" // common/
 
 #include <windows.h>
@@ -34,7 +35,7 @@ int twice(int value) // called by the game, through service()
     ULONG_PTR low, high;
     GetCurrentThreadStackLimits(&low, &high);
     const auto here = reinterpret_cast<ULONG_PTR>(&low);
-    CHECK(here > low && here < high && low > 0xFFFFFFFF);
+    CHECK(here > low && here < high && !stack_range.contains(low));
     volatile char large[1 << 20]; // a megabyte: the stack has to grow, and to be larger than what Windows gives without a wish
     for (std::size_t i = 0; i < sizeof large; i += 4096)
         large[i] = 1;
@@ -209,7 +210,8 @@ void restart() // main() has put something in the way
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
     CHECK(IsProcessInJob(GetCurrentProcess(), nullptr, &bound) && bound); // this process ends when the first one does
     CHECK(QueryInformationJobObject(nullptr, JobObjectExtendedLimitInformation, &limit, sizeof limit, nullptr));
-    CHECK(limit.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE);
+    if (!GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version")) // under Wine this asks another job than ours; there it was tried by killing the first process
+        CHECK(limit.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE);
     CHECK(protection(0x01000000) == PAGE_READWRITE);
     *at<int>(0x01000000) = 1;
     CHECK(*at<int>(0x21000000) == 1);
@@ -509,6 +511,119 @@ void loader(const std::string &elf)
     std::filesystem::remove(file);
 }
 
+// What the program reads game.json and the recordings with
+void json()
+{
+    const Json all = Json::read(" {\"a\" : [1, [2, {\"b\": [[]]}], -3 ],\r\n\t\"c\": {\"d\": {\"e\": \"text\"}}, \"none\": null, \"yes\": true, \"empty\": {}, \"\": \"\"} \n");
+    CHECK(all.members().size() == 6 && all["a"].items().size() == 3 && all["a"].items()[0].number() == 1 && all["a"].items()[2].signed_number() == -3);
+    CHECK(all["a"].items()[1].items()[1]["b"].items()[0].items().empty() && all["c"]["d"]["e"].text() == "text");
+    CHECK(all["none"].is_null() && !all["yes"].is_null() && all["yes"].text() == "true" && !all["nothing"].is_null() && all["empty"].members().empty());
+    CHECK(all.find("") && !all.find("nothing") && all["nothing"]["at all"].items().empty()); // what is not there is empty, at any depth
+    // Escapes stay as they are written, and none of them ends the text
+    const Json escapes = Json::read(R"({"a\"b": "c:\\d\"", "e": "\u00e4\n", "f": "\\"})");
+    CHECK(escapes.members().size() == 3 && escapes[R"(a\"b)"].text() == R"(c:\\d\")" && escapes["e"].text() == R"(\u00e4\n)" && escapes["f"].text() == R"(\\)");
+    CHECK(Json::read("\"0628a\"").hex() == 0x628A && Json::read("18446744073709551615").number() == ~0ull && Json::read("-9223372036854775808").signed_number() == INT64_MIN);
+    for (const char *wrong : {"1.5", "\"\"", "-1", "1x", "18446744073709551616", "null", "true"})
+        CHECK(refused([&] { static_cast<void>(Json::read(wrong).number()); }, "a number was expected"));
+    CHECK(refused([] { static_cast<void>(Json::read("9223372036854775808").signed_number()); }, "a number was expected"));
+    CHECK(refused([] { static_cast<void>(Json::read("\"12345678901234567\"").hex()); }, "a hexadecimal number was expected"));
+
+    const std::string good = R"({"a": [1, "b\"", {"c": null}], "d": {"e": "f"}})";
+    CHECK(Json::read(good).members().size() == 2);
+    for (std::size_t size = 0; size < good.size(); size++) // cut off anywhere
+        CHECK(refused([&] { Json::read(good.substr(0, size)); }, "JSON: "));
+    for (const char *broken : {"{\"a\" 1}", "{\"a\": 1 \"b\": 2}", "[1, ]", "[1 2]", "{,}", "{a: 1}", "[1}", "{\"a\": }", "nothing at all", "'a'", "[\"a\\\"]", "{} {}", "1 2", "]"})
+        CHECK(refused([&] { Json::read(broken); }, "JSON: "));
+    CHECK(refused([] { Json::read(std::string(100000, '[')); }, "too many levels"));
+    std::string deep = std::string(32, '[') + "1" + std::string(32, ']');
+    CHECK(Json::read(deep).items().size() == 1 && refused([&] { Json::read('[' + deep + ']'); }, "too many levels"));
+    for (std::size_t at = 0; at < good.size(); at++) // and whatever stands there: an answer, or a sentence
+        for (int c = 0; c < 256; c++) {
+            std::string other = good;
+            other[at] = static_cast<char>(c);
+            try {
+                static_cast<void>(Json::read(other));
+            } catch (const std::runtime_error &) {
+            }
+        }
+}
+
+constexpr const char *map_begins = R"("image_base": "03000000", "runtime_missing": "06000000", "arithmetic": "exact", "link": "game", "functions": {)";
+
+// Where something lies in another release of the game
+void other_places()
+{
+    Places american;
+    CHECK(american.release == "SCUS_975.01" && american.here(0x00100000) == 0x00100000 && american.here(0x006AD4B0) == 0x006AD4B0);
+
+    const std::string file = "places-test.tmp";
+    const auto read = [&](const std::string &more) {
+        std::ofstream(file, std::ios::binary) << "{" + more + map_begins + "}}";
+        return read_map(file).places;
+    };
+    CHECK(read("").release == "SCUS_975.01" && read("").here(0x00200000) == 0x00200000); // an image from before there were several
+    const Places p = read(R"("version": "SCES_536.42", "places": {"text": [["00100000", 0], ["00120000", null], ["00130000", 288], ["00200000", -32]],
+                             "data": [["00628260", 848], ["0062BBF0", -1088], ["0062C000", null]], "single": {"00130010": "00100444", "00628300": "00600000", "00120008": "00120018"}}, )");
+    CHECK(p.release == "SCES_536.42" && p.code.size() == 4 && p.data.size() == 3 && p.single.size() == 3);
+    CHECK(p.here(0x00100000) == 0x00100000 && p.here(0x0011FFFF) == 0x0011FFFF);
+    CHECK(p.here(0x00130000) == 0x00130120 && p.here(0x001FFFF8) == 0x00200118 && p.here(0x00200000) == 0x001FFFE0 && p.here(0x00628258) == 0x00628238);
+    CHECK(p.here(0x00628260) == 0x006285B0 && p.here(0x0062BBEF) == 0x0062BF3F && p.here(0x0062BBF0) == 0x0062B7B0);
+    CHECK(p.here(0x00130010) == 0x00100444 && p.here(0x00628300) == 0x00600000 && p.here(0x00120008) == 0x00120018); // these come first
+    CHECK(p.here(0x00120000) == 0 && p.here(0x0012FFFF) == 0 && p.here(0x0062C000) == 0 && p.here(0x01000000) == 0); // it has nothing like it
+    for (const auto &[wrong, sentence] : {std::pair{R"("places": {"text": [["00100000"]]}, )", "not pairs"}, {R"("places": {"text": [["00100000", "x"]]}, )", "a number was expected"},
+                                          {R"("places": {"data": [["00200000", 1], ["00100000", 2]]}, )", "not in order"}, {R"("places": {"single": {"x": "00100000"}}, )", "hexadecimal"}})
+        CHECK(refused([&] { read(wrong); }, sentence));
+    std::filesystem::remove(file);
+}
+
+// The folder with an image for each release: the one for the player's disc is taken
+void images()
+{
+    const auto folder = std::filesystem::temp_directory_path() / ("ae3-images-" + std::to_string(GetCurrentProcessId()));
+    std::filesystem::remove_all(folder);
+    const auto write = [&](const std::filesystem::path &where, const std::string &release) {
+        std::filesystem::create_directories(folder / where);
+        std::ofstream(folder / where / "game.json", std::ios::binary) << "{" + (release.empty() ? "" : "\"version\": \"" + release + "\", ") + map_begins + "}}";
+    };
+    const char *const releases[] = {"SCUS_975.01", "SCES_536.42", "SCPS_150.96"};
+    for (const char *release : releases)
+        CHECK(!find_image(folder, release)); // not even a folder
+    for (const char *release : releases)
+        write(release, release);
+    for (const char *release : releases) {
+        const auto image = find_image(folder, release);
+        CHECK(image && image->folder == folder / release && image->map.places.release == release);
+    }
+    std::filesystem::remove_all(folder / "SCES_536.42");
+    CHECK(!find_image(folder, "SCES_536.42") && find_image(folder, "SCUS_975.01") && find_image(folder, "SCPS_150.96")); // one is missing
+    write("SCES_536.42", "SCPS_150.96");
+    CHECK(!find_image(folder, "SCES_536.42")); // that of another release under its name
+    write("", ""); // a single one in the folder itself, from before there were several: the American one
+    CHECK(find_image(folder, "SCUS_975.01")->folder == folder / "SCUS_975.01" && !find_image(folder, "SCES_536.42"));
+    std::filesystem::remove_all(folder / "SCUS_975.01");
+    CHECK(find_image(folder, "SCUS_975.01")->folder == folder);
+    write("", "SCES_536.42");
+    CHECK(find_image(folder, "SCES_536.42")->folder == folder && !find_image(folder, "SCUS_975.01"));
+    std::ofstream(folder / "SCPS_150.96" / "game.json", std::ios::binary) << "{";
+    CHECK(refused([&] { find_image(folder, "SCPS_150.96"); }, "cannot be used: JSON"));
+    std::filesystem::remove_all(folder);
+}
+
+// A loop that asks a tiny function again and again is often found at the jump into it, and that is followed as well. If it were not, such a wait would stand still for up to a second.
+void found_at_a_jump()
+{
+    const Address inside = map.find(0x00100000)->at;
+    CHECK(can_follow(inside) && can_follow(0x00100000));
+    CHECK(!can_follow(0x00100001) && !can_follow(0) && !can_follow(ram.end) && !can_follow(0x1'0010'0000) && !can_follow(reinterpret_cast<std::uint64_t>(&found_at_a_jump)));
+    write_jump(0x00300000, inside);
+    write_jump(0x00300008, 0x06000010); // leads out of the game: whoever answers there is not followed
+    CHECK(can_follow(0x00300000) && !can_follow(0x00300008) && !can_follow(0x00300010));
+    write_jump(ram.end - 5, inside);
+    CHECK(can_follow(ram.end - 5));
+    *at(ram.end - 4) = 0xE9; // one that would go on behind the memory
+    CHECK(!can_follow(ram.end - 4) && !can_follow(ram.end - 1));
+}
+
 } // namespace
 
 int main(int count, char **words)
@@ -517,7 +632,9 @@ int main(int count, char **words)
     const std::string name = words[1];
     if (name == "restart" && !GetEnvironmentVariableW(L"AE3_TEST_RESTARTED", nullptr, 0)) {
         SetEnvironmentVariableW(L"AE3_TEST_RESTARTED", L"1");
-        CHECK(VirtualAlloc(at<void>(0x01000000), 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+        MEMORY_BASIC_INFORMATION there{};
+        if (!VirtualAlloc(at<void>(0x01000000), 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) // Wine may have something there already
+            CHECK(VirtualQuery(at<void>(0x01000000), &there, sizeof there) && there.State != MEM_FREE);
         claim_address_space(); // starts the program again and ends with its result
         CHECK(false);
     }
@@ -525,6 +642,7 @@ int main(int count, char **words)
     const std::map<std::string, std::function<void()>> cases = {
         {"address_space", address_space}, {"restart", restart}, {"crossing", crossing}, {"null_pointers", null_pointers},
         {"rounded_addresses", rounded_addresses}, {"divisions", divisions}, {"wrong_accesses", wrong_accesses}, {"endless", endless}, {"registers", registers}, {"failing_service", failing_service},
-        {"jumps_at_the_end", jumps_at_the_end}, {"stack_used_up", stack_used_up}, {"loader", [&] { loader(words[2]); }}};
+        {"jumps_at_the_end", jumps_at_the_end}, {"stack_used_up", stack_used_up}, {"json", json}, {"places", other_places}, {"images", images},
+        {"found_at_a_jump", found_at_a_jump}, {"loader", [&] { loader(words[2]); }}};
     cases.at(name)();
 }

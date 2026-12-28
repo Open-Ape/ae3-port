@@ -18,7 +18,7 @@ public:
     static constexpr std::size_t code_size = 16 * 1024;
 
     // `code` is what the program memory holds at the start, at most code_size bytes. `data` is List::vu1_data().
-    VectorPrograms(std::span<const std::uint8_t> code, std::span<std::uint8_t> data, Packets& packets);
+    VectorPrograms(std::span<const std::uint8_t> code, std::span<std::uint8_t> data, Packets& packets, bool jacket = false);
     ~VectorPrograms() override;
     VectorPrograms(const VectorPrograms&) = delete;
     VectorPrograms& operator=(const VectorPrograms&) = delete;

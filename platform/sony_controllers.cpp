@@ -71,7 +71,8 @@ bool open(const std::wstring& path, const Known& about, Opened& to) {
     HidD_FreePreparsedData(data);
     if (read != HIDP_STATUS_SUCCESS || caps.UsagePage != 1 || caps.Usage != 5) return false; // 1, 5: a game pad
     to.about = about, to.input = caps.InputReportByteLength, to.output = caps.OutputReportByteLength;
-    to.link = path.find(L"{00001124-") != path.npos ? Link::bluetooth : Link::usb; // the service of Bluetooth for such devices
+    // The service of Bluetooth for such devices. Wine's paths do not name it, but the reports tell: 64 bytes by cable, 78 (DualSense) or 547 by radio.
+    to.link = path.find(L"{00001124-") != path.npos || caps.InputReportByteLength > 64 ? Link::bluetooth : Link::usb;
 
     std::vector<std::uint8_t> feature(std::max<std::size_t>(caps.FeatureReportByteLength, 64));
     const auto get = [&](std::uint8_t number) {

@@ -1,11 +1,14 @@
 #include "again.h"
 
+#include "clock.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <map>
 #include <sstream>
+#include <vector>
 
 namespace ae3 {
 
@@ -44,6 +47,18 @@ std::optional<EarlierStart> read_start(const fs::path &folder)
     start.date = log.substr(place + clock.size(), date_size);
     // A log without a last line: the program or the PC has died.
     const auto says = [&](std::string_view line) { return log.find(line, place) != std::string::npos; };
+    start.quick_station = says(station_notice);
+    start.quick_transitions = says(transition_notice);
+    start.steady_intro = says(intro_notice);
+    if (const auto found = log.find(disc_notice, place); found != log.npos) {
+        const auto name = found + std::string_view(disc_notice).size();
+        start.release = log.substr(name, log.find(',', name) - name);
+    }
+    constexpr std::string_view region = regional_notice;
+    if (const auto found = log.find(region, place); found != log.npos) {
+        const auto at = found + region.size();
+        start.regional = log.substr(at, log.find_first_of("\r\n", at) - at);
+    }
     const bool ended = says("The program has ended") && !says("The game has stopped"); // a game that ends itself has both lines
     start.stopped = !says("The player has closed the window") && !ended && !says(nobody_goes_on);
     if (const std::size_t way = log.find(goes_through, place); way != std::string::npos && !says(player_takes_over)) {
@@ -74,8 +89,8 @@ std::optional<EarlierStart> read_start(const fs::path &folder)
 
 std::uint64_t EarlierStart::hands_over_at() const
 {
-    const std::uint64_t usual = fields > handed_over_before ? fields - handed_over_before : 0;
-    const std::uint64_t at = last_save ? std::max(usual, last_save + after_a_save) : usual;
+    const std::uint64_t second = PictureClock::fields_in_a_minute() / 60, usual = fields > 5 * second ? fields - 5 * second : 0;
+    const std::uint64_t at = last_save ? std::max(usual, last_save + second) : usual;
     return at < fields ? at : 0;
 }
 
@@ -98,17 +113,23 @@ std::string contents_of(const fs::path &folder)
     return text;
 }
 
-std::optional<EarlierStart> last_start(const fs::path &folders)
+std::optional<EarlierStart> last_start(const fs::path &folders, std::string_view release)
 {
-    fs::path last;
+    std::vector<fs::path> all;
     std::error_code problem;
     for (fs::directory_iterator at(folders, problem), end; !problem && at != end; at.increment(problem))
-        if (at->is_directory(problem) && at->path().filename() > last.filename())
-            last = at->path();
-    auto start = last.empty() ? std::nullopt : read_start(last);
-    for (int i = 0; i < 9 && start && !start->on_the_way_to.empty(); i++) // it was ended on the way: the place to go to is still that of the one before
-        start = read_start(folders / start->on_the_way_to);
-    return start;
+        if (at->is_directory(problem))
+            all.push_back(at->path());
+    std::sort(all.begin(), all.end());
+    for (; !all.empty(); all.pop_back()) {
+        auto start = read_start(all.back());
+        if (!start || start->release != release) // it has not come far enough to go on from, or the player had another disc in between
+            continue;
+        for (int i = 0; i < 9 && start && !start->on_the_way_to.empty(); i++) // it was ended on the way: the place to go to is still that of the one before
+            start = read_start(folders / start->on_the_way_to);
+        return start;
+    }
+    return {};
 }
 
 bool same_files(const fs::path &one, const fs::path &other) { return all_files(one) == all_files(other); }

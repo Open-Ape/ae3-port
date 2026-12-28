@@ -740,16 +740,16 @@ void a_loaded_sample_is_heard() {
     CHECK(silent(console.take()));
 }
 
-void a_stream_plays_around_its_buffer() {
+void a_stream_plays_around_its_buffer(std::uint32_t samples_between_calls) {
     Console console;
     constexpr std::uint32_t halves = 6;
     for (std::uint32_t i = 0; i < halves; ++i)
         console.put_flat_blocks(buffer_at + i * half_loop, half_loop, static_cast<std::uint8_t>(i + 1));
     console.call({open_stream(5, 1, loop_at, buffer_at, halves * half_loop), {26, 1 << 5, 0, 0x3FFF3FFF},
                   {27, 1 << 5, 0, 48000}, {28, 1 << 5, 0, 0}});
-    // A half lasts 128 blocks of 28 samples; the engine calls 60 times a second.
+    // A half lasts 128 blocks of 28 samples.
     for (int frame = 0; frame < 100; ++frame) {
-        console.run(800);
+        console.run(samples_between_calls);
         console.call({});
         const std::uint32_t position = console.system.driver().answer().stream_position[5];
         CHECK(position < halves * half_loop && position % half_loop == 0);
@@ -763,13 +763,17 @@ void a_stream_plays_around_its_buffer() {
     CHECK(heard.end() - second > static_cast<std::ptrdiff_t>(3 * halves));
     for (auto level = second; level != heard.end(); ++level)
         CHECK(*level == static_cast<int>(static_cast<std::size_t>(level - second + 1) % halves) + 1);
-    console.run(800); // a stop waits while a half is on its way, and the last call may have sent one
+    console.run(samples_between_calls); // a stop waits while a half is on its way, and the last call may have sent one
     console.call({{29, 1 << 5, 0, 0}});
     console.run(48000);
     console.call({});
     CHECK(console.system.driver().answer().envelope[5] == 0);
     CHECK(console.system.driver().answer().stream_position[5] == 0);
 }
+
+// The engine calls once for a picture: 60 times in a second, and 50 times on a European console.
+void a_stream_plays_with_sixty_calls_a_second() { a_stream_plays_around_its_buffer(800); }
+void a_stream_plays_with_fifty_calls_a_second() { a_stream_plays_around_its_buffer(960); }
 
 void sound_input_is_heard() {
     Console console;
@@ -866,7 +870,8 @@ constexpr Test tests[] = {
     {"input init plays silence once", input_init_plays_silence_once},
     {"input sends its halves in turn", input_sends_its_halves_in_turn},
     {"a loaded sample is heard", a_loaded_sample_is_heard},
-    {"a stream plays around its buffer", a_stream_plays_around_its_buffer},
+    {"a stream plays around its buffer", a_stream_plays_with_sixty_calls_a_second},
+    {"a stream plays with 50 calls a second", a_stream_plays_with_fifty_calls_a_second},
     {"sound input is heard", sound_input_is_heard},
     {"clearing an effect ends within the call", clearing_an_effect_ends_within_the_call},
     {"addresses outside the memory stop", addresses_outside_the_memory_stop},

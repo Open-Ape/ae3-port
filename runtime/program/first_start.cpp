@@ -34,7 +34,7 @@ bool have_disc(Options &options)
 {
     std::string wrong;
     if (!options.disc.empty()) {
-        wrong = why_not_this_disc(options.disc);
+        wrong = why_not_this_disc(options.disc, &options.program);
         if (wrong.empty())
             return true;
         wrong = text_of(options.disc) + "\n\n" + wrong;
@@ -45,7 +45,7 @@ bool have_disc(Options &options)
     if (!std::filesystem::exists(options.settings_file, problem))
         throw std::runtime_error("The program may not write in its folder:\n" + text_of(options.settings_file.parent_path()) +
                                  "\n\nIt keeps your settings, saves and logs there. Move the folder with the program to a place that is yours, for example into your documents.");
-    std::string question = wrong.empty() ? "ae3-port needs the image of your own disc of Ape Escape 3: an .iso file of the American version (SCUS-97501).\n\nDo you want to choose it now?"
+    std::string question = wrong.empty() ? "ae3-port needs the image of your own disc of Ape Escape 3 (an .iso file): the American, the European or the Japanese version.\n\nDo you want to choose it now?"
                                          : wrong + "\n\nDo you want to choose another file?";
     for (const std::string &complaint : options.settings.complaints) // it may stand in the settings, and they are damaged
         question += "\n\nIn " + text_of(options.settings_file) + ", " + complaint;
@@ -53,7 +53,7 @@ bool have_disc(Options &options)
         const std::filesystem::path file = ask_for_file();
         if (file.empty())
             return false;
-        wrong = why_not_this_disc(file);
+        wrong = why_not_this_disc(file, &options.program);
         if (!wrong.empty()) {
             question = text_of(file) + "\n\n" + wrong + "\n\nDo you want to choose another file?";
             continue;

@@ -38,7 +38,7 @@ NAMES = {'zero': 0, 'at': 1, 'v0': 2, 'v1': 3, 'a0': 4, 'a1': 5, 'a2': 6, 'a3': 
          't4': 12, 't5': 13, 't6': 14, 't7': 15, 's0': 16, 's1': 17, 's2': 18, 's3': 19, 's4': 20, 's5': 21, 's6': 22,
          's7': 23, 't8': 24, 't9': 25, 'k0': 26, 'k1': 27, 'gp': 28, 'sp': 29, 'fp': 30, 'ra': 31}
 NOTHING = {'nop', 'vnop', 'vwaitq', 'sync', 'sync.l', 'sync.p', 'pref'}
-GLOBAL_POINTER = 0x00734070  # what the game's start code puts into $gp
+GLOBAL_POINTER = 0x00734070  # what the game's start code puts into $gp in the American version; --gp gives that of another one
 IMPOSSIBLE = {
     'syscall': 'calls the console\'s kernel; which operand is the service number is lost with the register pins',
     'vcallmsr': 'runs a VU0 microprogram', 'eret': 'returns from an exception', 'jal': 'calls a function through registers',
@@ -744,6 +744,15 @@ class Statement:
                 self.emit('%s = lo.d[0];' % o.var.name)
                 o.var.known.add('lo')
 
+    def do_div(self, a):
+        if len(a) != 3 or a[0] != '$0':
+            raise No('div with a destination')
+        self.emit('ee_div(%s, %s, lo.d[0], hi.d[0]);' % (self.lo(a[1]), self.lo(a[2])))
+        self.hilo(True)
+
+    def do_mflo(self, a): self.set_lo(a[0], self.state('lo', 'lo') + '.d[0]')
+    def do_mfhi(self, a): self.set_lo(a[0], self.state('hi', 'hi') + '.d[0]')
+
     def hilo(self, partial=False):
         self.state('lo', 'lo', True, partial)
         self.state('hi', 'hi', True, partial)
@@ -1071,7 +1080,9 @@ def main():
     ap.add_argument('signatures')
     ap.add_argument('-o', '--output', required=True)
     ap.add_argument('-r', '--report')
+    ap.add_argument('--gp', type=lambda text: int(text, 0), default=GLOBAL_POINTER, help='what $gp holds')
     args = ap.parse_args()
+    globals()['GLOBAL_POINTER'] = args.gp
     with open(args.signatures, encoding='utf-8') as f:
         data = json.load(f)
     text, report = translate(data['statements'] if isinstance(data, dict) else data)

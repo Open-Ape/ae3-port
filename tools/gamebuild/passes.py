@@ -12,7 +12,6 @@ from .facts import linkage
 from .mangling import is_copy
 from .members import member_pointers
 from .order import old_order
-from .symbols import ADDRESS_NAME
 from .wide import wide_results
 
 MEMORY = "ps2"  # the symbol at address 0 that all data of the game is addressed from
@@ -150,9 +149,9 @@ PART = re.compile(r"%(hi|lo)\((\w+)\)")
 
 
 def by_address(template, context):
-    """%hi(name) and %lo(name) with the address in place of a name that says nothing: game/ee/ knows no list of names."""
+    """%hi(name) and %lo(name) with the address of this version in place of a name: game/ee/ knows no list of names."""
     def change(match):
-        address = None if ADDRESS_NAME.match(match[2]) else context.address(match[2])
+        address = context.address(match[2])
         return match[0] if address is None else f"%{match[1]}(D_{address:08X})"
     return PART.sub(change, template) if "%hi(" in template or "%lo(" in template else template
 
@@ -609,6 +608,13 @@ def inside_unless_shared(item, program):
     return (("" if shared else "internal ") + LINKAGE.sub("", item.prefix)).strip()
 
 
+def of_this_version(module, context):
+    """The sources also hold functions of the American version that the one that is built does not have. They go before anything else is done
+    with them: nothing can call them, and what they call and pass is no part of this game."""
+    module.functions = [f for f in module.functions
+                        if f.body is None or linkage(f.prefix) != "strong" or not context.program.absent(f.name, context.source)]
+
+
 def names(module, context):
     """One name per function: the definition of PS2 address X is f_X, calls go to c_X, its address as a value is X itself,
     where a jump to f_X stands. Data with an address is that address. What has no address stays inside its module."""
@@ -793,6 +799,7 @@ def outside(module, context):
 def run(module, context):
     """All passes in their order. Returns the new IR text."""
     context.declared = {f.name: str(f) for f in module.functions if f.body is None}
+    of_this_version(module, context)
     for_the_pc(module, context)
     set_apart(module, context)
     unset_variables(module, context)

@@ -291,3 +291,24 @@ nothing about how its texture repeats (CLAMP_1, register 8) was drawn with the s
     }
     count = p - start;
     start[-2].w[1] = count + 1;
+
+=== include/random_range.h
+The Japanese version draws its random numbers in place, between two limits that are nearly always constants. Then the old compiler calculated the
+distance between them itself, rounded towards zero, and made it the second factor. The PS2's processor rounds some differences in another way
+(0.4f - 0.1f, 0.5f - 0.2f and 2.0f - 0.8f become one unit larger), and the last bit of its products depends on the order. Here the limits are constants
+only in the place that names them, so the difference has to stand there.
+--- old
+static inline f32 randomRange(f32 low, f32 high) { return partOfRange(low, high, RANDOM_UNIT()); }
+--- new
+static inline f32 randomBetween(f32 low, f32 high) { return partOfRange(low, high, RANDOM_UNIT()); }
+static inline f32 randomFrom(f32 low, f32 distance) { return low + RANDOM_UNIT() * distance; }
+#define randomRange(low, high) (__builtin_constant_p((high) - (low)) ? randomFrom(low, (high) - (low)) : randomBetween(low, high))
+
+=== 0059E8D0
+The random numbers of the Japanese version once more, see include/random_range.h: this source has a function of its own for them. All its limits are
+constants.
+--- old
+static inline f32 RandomBetween(f32 low, f32 high) { return partOfRange(low, high, RandomPart()); }
+--- new
+static inline f32 RandomFrom(f32 low, f32 distance) { return low + RandomPart() * distance; }
+#define RandomBetween(low, high) RandomFrom(low, (high) - (low))

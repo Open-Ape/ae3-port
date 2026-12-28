@@ -39,6 +39,7 @@ public:
         std::uint32_t first = 0, count = 0;
         std::uint32_t block = block_sectors;       // how much is handed over at once
         std::uint32_t first_block = block_sectors; // the same for the first time
+        bool quick = false; // a single FILE3 block that is ready at the next cycle
     };
     void read(Read read, Arrived arrived, Ended ended);
     void move(std::uint64_t time, std::uint32_t to, std::function<void()> ended);

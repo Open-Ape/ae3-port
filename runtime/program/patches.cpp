@@ -24,8 +24,17 @@ void replace(const GameMap &map, const std::string &name, Address to)
 
 } // namespace
 
-void patch(GameMap &map, const std::filesystem::path &folder)
+bool patch(GameMap &map, const std::filesystem::path &folder)
 {
+    std::string release = "SCUS_975.01";
+    if (std::ifstream named(folder / "release.txt"); named)
+        named >> release;
+    if (release != map.places.release) {
+        const std::u8string where = folder.u8string();
+        tell("The patches in %s belong to the release %s of the game, and %s runs. So they are left out", std::string(where.begin(), where.end()).c_str(), release.c_str(),
+             map.places.release.c_str());
+        return false;
+    }
     if (std::filesystem::exists(folder / "patches.elf")) {
         GameMap more;
         load_image(folder / "patches.elf", more);
@@ -54,6 +63,7 @@ void patch(GameMap &map, const std::filesystem::path &folder)
     Address address;
     while (in >> name >> std::hex >> address)
         replace(map, name, address);
+    return true;
 }
 
 } // namespace ae3

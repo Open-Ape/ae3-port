@@ -102,7 +102,8 @@ public:
         LARGE_INTEGER ticks{};
         QueryPerformanceFrequency(&ticks);
         ticks_ = static_cast<double>(ticks.QuadPart);
-        // Windows takes one period at a time and then sends its event. More than one in the buffer would only be delay.
+        // Windows takes one period at a time and then sends its event. More than one in the buffer would only be delay, for good: a PC that needs a second one
+        // shows it by a gap, and gets it then, in look_at_clock().
         period_ = std::min(size_, static_cast<UINT32>(std::ceil(static_cast<double>(period) * 1e-7 * format_.rate)));
         depth_ = period_;
         silence(depth_);

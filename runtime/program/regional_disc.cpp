@@ -1,0 +1,421 @@
+#include "regional_disc.h"
+#include "which_disc.h"
+#include "again.h"
+#include "log.h"
+#include "platform/settings.h"
+
+#include <zlib.h>
+#include <algorithm>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+namespace ae3 {
+namespace {
+using Bytes = std::vector<std::uint8_t>;
+using File = DiscImage::File;
+constexpr unsigned sector_size = DiscImage::sector_size;
+constexpr unsigned blocks(unsigned bytes) { return bytes / sector_size + (bytes % sector_size != 0); }
+
+void require(bool ok)
+{
+    if (!ok) // only a start that takes something from a second disc comes here
+        throw NoSecondDisc("The files that your settings take from the European or the Japanese disc are not as expected. Make the image of that disc again, "
+                           "or turn off the settings that use it: then the game starts with your American disc alone.",
+                           "The files on the European or the Japanese disc are not as expected. Make the image of that disc again.");
+}
+
+template<class T = std::uint32_t>
+T number(const Bytes &bytes, std::size_t offset)
+{
+    require(offset <= bytes.size() && bytes.size() - offset >= sizeof(T));
+    T value;
+    std::memcpy(&value, bytes.data() + offset, sizeof value);
+    return value;
+}
+
+void put(Bytes &bytes, std::size_t offset, std::uint32_t value)
+{
+    require(offset <= bytes.size() && bytes.size() - offset >= sizeof value);
+    std::memcpy(bytes.data() + offset, &value, sizeof value);
+}
+
+Bytes load(DiscImage &disc, File file)
+{
+    require(file.size > 0 && file.size <= (4u << 20));
+    Bytes data(blocks(file.size) * sector_size);
+    require(disc.read(file.sector, blocks(file.size), data.data()));
+    data.resize(file.size);
+    return data;
+}
+
+// See services/file3_index.h. Keep the US path hashes, directory order and handles intact.
+// Accept only the known retail directory layouts, including the nested PAL sound directories.
+struct Index {
+    DiscImage &disc;
+    File archive;
+    Bytes table;
+    std::map<std::string, unsigned, std::less<>> entries;
+
+    Index(DiscImage &source, File container, std::uint32_t fingerprint) : disc(source), archive(container)
+    {
+        require(container.size >= sector_size && std::uint64_t(container.sector) + blocks(container.size) <= disc.sectors());
+        const auto first = load(disc, {container.sector, sector_size});
+        const auto count = number(first, 8);
+        require(number(first, 0) == 0x494656 && count > 0 && count <= 128 && count * sector_size <= container.size);
+        table = load(disc, {container.sector, count * sector_size});
+        require(crc32_z(0, table.data(), table.size()) == fingerprint);
+        const auto name = [&](unsigned pos, unsigned end) {
+            require(pos < end && end <= table.size());
+            const auto zero = std::find(table.begin() + pos, table.begin() + end, 0);
+            require(zero != table.begin() + end);
+            return std::string(table.begin() + pos, zero);
+        };
+        std::map<unsigned, std::string> dirs;
+        const auto start = number(table, 24);
+        auto at = start;
+        for (unsigned left = number<std::uint16_t>(table, 18); left; --left) {
+            const auto len = number<std::uint16_t>(table, at);
+            const auto parent = number<std::uint16_t>(table, at + 4);
+            const auto path = parent ? dirs.at(parent) : std::string();
+            dirs.emplace(at - start, path + name(at + 8, at + len) + '/');
+            at += len;
+        }
+        at = number(table, 20);
+        for (unsigned left = number<std::uint16_t>(table, 16); left; --left) {
+            const auto len = number<std::uint16_t>(table, at);
+            const auto &dir = dirs.at(number<std::uint16_t>(table, at + 2));
+            require(entries.emplace(dir + name(at + 12, at + len), at).second);
+            at += len;
+        }
+    }
+
+    File file(const std::string &path) const
+    {
+        const auto found = entries.find(path);
+        require(found != entries.end());
+        const auto pos = found->second;
+        const auto sector = number(table, pos + 4), size = number(table, pos + 8);
+        require(size && std::uint64_t(sector) * sector_size + size <= archive.size);
+        return {archive.sector + sector, size};
+    }
+};
+
+Bytes unpack(const Bytes &stored)
+{
+    const auto size = number(stored, 0);
+    require(stored.size() > 8 && size > 0 && size <= (256u << 10));
+    Bytes plain(size);
+    z_stream z{};
+    require(inflateInit2(&z, -15) == Z_OK);
+    z.next_in = const_cast<Bytef *>(stored.data() + 4);
+    z.avail_in = static_cast<uInt>(stored.size() - 8);
+    z.next_out = plain.data();
+    z.avail_out = size;
+    const int result = inflate(&z, Z_FINISH);
+    inflateEnd(&z);
+    require(result == Z_STREAM_END && z.total_out == size && !z.avail_in);
+    const auto sum = adler32_z(1, plain.data(), size);
+    for (unsigned i = 0; i < 4; ++i)
+        require(stored[stored.size() - 1 - i] == ((sum >> (8 * i)) & 255));
+    return plain;
+}
+
+Bytes pack(const Bytes &plain)
+{
+    // .sz has the length instead of the two-byte zlib header, and keeps the big-endian Adler checksum.
+    const auto size = static_cast<unsigned>(plain.size());
+    auto room = compressBound(size);
+    Bytes stored(room + 2);
+    require(compress2(stored.data() + 2, &room, plain.data(), size, 9) == Z_OK);
+    stored.resize(room + 2);
+    put(stored, 0, size);
+    return stored;
+}
+
+// Name and note use the same two labels in the stage and in the book. Retain the destination
+// table's style commands and all other text. Only the final string offsets are redirected.
+unsigned text_field(const Bytes &plain, std::string_view label)
+{
+    require(number(plain, 0) == 0x72312487 && number(plain, 4) <= 2000);
+    for (unsigned i = 0; i < number(plain, 4); ++i) {
+        const auto pos = std::size_t(number(plain, 8)) + 40 * i;
+        require(pos + 40 <= plain.size());
+        if (std::memcmp(plain.data() + pos, label.data(), label.size()) || plain[pos + label.size()]) continue;
+        const auto cmd = std::size_t(number(plain, 16)) + number(plain, pos + 36);
+        require(number(plain, pos + 32) == 1 && number(plain, cmd) == 3);
+        const auto style = std::size_t(number(plain, 24)) + number(plain, cmd + 4);
+        require(number(plain, style + 16) == 1);
+        return static_cast<unsigned>(style + 20);
+    }
+    throw std::runtime_error("The regional monkey text has no entry for slot 527.");
+}
+
+std::string text_of(const Bytes &plain, std::string_view label)
+{
+    const auto pos = std::size_t(number(plain, 32)) + number(plain, text_field(plain, label));
+    require(pos < plain.size());
+    const auto end = std::find(plain.begin() + pos, plain.end(), 0);
+    require(end != plain.end() && end - (plain.begin() + pos) <= 512);
+    return std::string(plain.begin() + pos, end);
+}
+
+Bytes renamed(Bytes plain, const std::string &name, const std::string &note)
+{
+    const auto append = [&](const char *key, const std::string &text) {
+        const auto base = number(plain, 32);
+        require(base < plain.size());
+        put(plain, text_field(plain, key), static_cast<unsigned>(plain.size()) - base);
+        plain.insert(plain.end(), text.begin(), text.end());
+        plain.push_back(0);
+    };
+    append("ape_name527", name);
+    append("ape_note527", note);
+    plain.resize((plain.size() + 15) & ~std::size_t(15));
+    return pack(plain);
+}
+
+constexpr std::string_view us_root = "debug/us/";
+const std::map<std::string, std::uint32_t> sound_indices{
+    {"uk", 0x0fabf1ad}, {"fr", 0xff5a6e0b}, {"de", 0x42d0d6ac}, {"es", 0xa76c9c58}, {"it", 0x26f45d3f}};
+
+} // namespace
+
+RegionalDisc::RegionalDisc(DiscImage &base, const platform::Settings &s, const std::filesystem::path &folder)
+    : base_(base), end_(base.sectors())
+{
+    // The European file of tape 30 is another film, in another size and with 25 pictures a second, which the American program cannot show.
+    if (s.tape30 != "us" && s.tape30 != "jp")
+        throw std::runtime_error("Tape 30 can come from the American or the Japanese disc. Choose one of the two behind \"tape30 =\" in the settings.");
+    const bool need_jp = s.jp_costumes || s.ratchet == "jp" || s.tape30 == "jp" || s.dialogue == "jp" || s.voices == "jp";
+    const bool need_pal = s.ratchet == "uk" || sound_indices.contains(s.voices) || sound_indices.contains(s.dialogue) || s.monkey_text != "us";
+    if (!need_pal && !need_jp) return;
+    notes_.push_back(regional_notice + s.regional_selection());
+    const auto attach = [&](bool jp, std::unique_ptr<DiscImage> &image) {
+        const auto &name = jp ? s.jp_disc : s.pal_disc;
+        const std::string kind = jp ? "Japanese" : "European", or_not = " in Open-Ape, or turn off the settings that take something from it.";
+        if (name.empty())
+            throw NoSecondDisc("Your settings take something from the " + kind + " disc, and the program does not know where its image is. Choose it" + or_not,
+                               "The program does not know where the image of the " + kind + " disc is.");
+        const auto path = folder / std::filesystem::path(std::u8string(name.begin(), name.end()));
+        std::string found, why = why_not_this_disc(path, &found);
+        if (why.empty() && found != (jp ? japanese : european))
+            why = "This is " + std::string(release_of(found)->name) + ".";
+        if (!why.empty())
+            throw NoSecondDisc("The image of the " + kind + " disc, from which your settings take something, cannot be used:\n" + name + "\n\n" + why +
+                               "\n\nChoose another one" + or_not,
+                               "The image of the " + kind + " disc cannot be used:\n" + name + "\n\n" + why);
+        image = std::make_unique<DiscImage>(path);
+        return Index(*image, image->find("DATA.BIN").value_or(File{}), jp ? 0x1b614a16 : 0x2d17b8db);
+    };
+    Index us(base, base.find("DATA.BIN").value_or(File{}), 0xcffd75f6);
+    std::optional<Index> jp, pal;
+    if (need_jp) jp.emplace(attach(true, japan_));
+    if (need_pal) pal.emplace(attach(false, europe_));
+
+    const auto map_file = [&](const std::string &dst, DiscImage *disc, File file, Bytes memory = {}) {
+        const auto at = us.entries.at(dst);
+        const auto count = blocks(file.size);
+        require(count && end_ <= 0x7fffffff - count);
+        put(us.table, at + 4, end_ - us.archive.sector);
+        put(us.table, at + 8, file.size);
+        if (!disc) memory.resize(count * sector_size);
+        files_.emplace(end_, Source{disc, file.sector, count, std::move(memory)});
+        end_ += count;
+    };
+    const auto replace = [&](const std::string &path, const std::string &region) {
+        auto &src = region == "jp" ? *jp : *pal;
+        map_file(std::string(us_root) + path, &src.disc, src.file("debug/" + region + "/" + path));
+    };
+    const auto costume = [&](unsigned id, const std::string &area, const std::string &region) {
+        auto &src = region == "jp" ? *jp : *pal;
+        for (const auto *part : {"character.pck.sz", "exdb.pck.sz", "apelodtex.pck.sz"})
+            replace("stage/" + area + "/" + part, region);
+        for (const auto *book : {"mpack_book.dat", "mpack_lite.dat"}) {
+            const auto path = std::string("etc/monkeybook/") + book;
+            const auto dst = us.file("debug/us/" + path), from = src.file("debug/" + region + "/" + path);
+            const auto header = load(base, {dst.sector, 64});
+            require(header == load(src.disc, {from.sector, 64}) && id < number(header, 16));
+            const auto stride = number(header, 24);
+            const auto offset = 64 + std::uint64_t(id) * stride;
+            require(stride > 0 && stride < (512u << 10) && offset + stride <= std::min(dst.size, from.size));
+            const auto skip = static_cast<unsigned>(offset % sector_size);
+            const auto part = load(src.disc, {from.sector + static_cast<unsigned>(offset / sector_size), skip + stride});
+            patches_.emplace(std::uint64_t(dst.sector) * sector_size + offset, Bytes(part.begin() + skip, part.end()));
+        }
+    };
+    if (s.jp_costumes) {
+        costume(16, "castle_b", "jp");
+        costume(37, "studio_b", "jp");
+        costume(43, "studio_d", "jp");
+        costume(307, "tomo_g", "jp");
+    }
+    if (s.ratchet != "us") {
+        costume(527, "space_k", s.ratchet);
+        for (const auto *file : {"stage/space_k/area.eff.sz", "stage/space_k/area.eft.sz", "stage/space_k/bg.pck.sz"})
+            replace(file, s.ratchet);
+    }
+    if (s.tape30 != "us") replace("movie/new_rc4.str", s.tape30);
+
+    const auto &lang = s.monkey_text;
+    if (lang != "us") {
+        const std::string root = "debug/" + lang + "/";
+        const auto font = root + "etc/font/seurat_20x20_1ff.apefnt";
+        // Only French and British English extend the font. All five atlases match the US one.
+        if (pal->entries.contains(font))
+            map_file("debug/us/etc/font/seurat_20x20.apefnt", &pal->disc, pal->file(font));
+        for (const auto &[path, offset] : us.entries) {
+            if (!path.starts_with("debug/us/stage/") || !path.ends_with("/monkeytext.bin.sz") ||
+                path == "debug/us/stage/space_k/monkeytext.bin.sz") continue;
+            auto local = path.substr(us_root.size());
+            local.insert(local.size() - 7, "_" + lang);
+            map_file(path, &pal->disc, pal->file(pal->entries.contains(root + local) ? root + local : "debug/uk/" + local));
+        }
+    }
+    if (s.ratchet != "us" || lang != "us") {
+        const std::string room = "stage/space_k/monkeytext.bin.sz", book = "etc/monkeybook/monkeytext.bin.sz";
+        const auto room_for = [](const std::string &language) {
+            return "debug/" + language + "/stage/space_k/monkeytext_" + language + ".bin.sz";
+        };
+        if (s.ratchet != "us" && lang != "us") {
+            map_file("debug/us/" + room, &pal->disc, pal->file(room_for(lang)));
+            replace(book, lang);
+        } else {
+            // US text with a regional model, or European text with the original US model.
+            // The American disc has nothing about the Japanese model, and the Japanese one nothing in English: this note is our own.
+            std::string name = "Ape Ratchet", note = "A guest from another game.";
+            if (s.ratchet != "jp") {
+                auto &src = lang == "us" ? *pal : us;
+                const auto labels = unpack(load(src.disc, src.file(lang == "us" ? room_for("uk") : "debug/us/" + room)));
+                name = text_of(labels, "ape_name527");
+                note = text_of(labels, "ape_note527");
+            }
+            for (const auto &path : {room, book}) {
+                if (path == room && lang != "us") continue; // US room already names SAL-3000
+                auto &src = lang == "us" ? us : *pal;
+                auto packed = renamed(unpack(load(src.disc, src.file("debug/" + lang + "/" + path))), name, note);
+                const auto size = static_cast<unsigned>(packed.size());
+                map_file("debug/us/" + path, nullptr, {0, size}, std::move(packed));
+            }
+        }
+    }
+
+    if (s.voices != "us") {
+        // The sample offsets in an HD bank belong to the matching BD. Keep each pair together.
+        for (const auto &[path, offset] : us.entries) {
+            constexpr std::string_view prefix = "debug/us/sound/se/";
+            if (!path.starts_with(prefix) || !path.ends_with(".hd")) continue;
+            const auto bank = path.substr(prefix.size(), path.size() - prefix.size() - 3);
+            if (bank == "pcvoice_boy" || bank == "pcvoice_girl" || bank == "boy_girl_select" ||
+                (bank.starts_with("p_") && bank.find("_voice_") != bank.npos) ||
+                bank.starts_with("boss_") || bank.starts_with("specter") || bank == "cinema" || bank == "sce_call") {
+                for (const auto *suffix : {".hd", ".bd"})
+                    replace("sound/se/" + bank + suffix, s.voices);
+            }
+        }
+        notes_.push_back("Character voice banks: " + s.voices);
+    }
+    if (s.dialogue != "us") {
+        const bool japanese = s.dialogue == "jp";
+        std::optional<Index> nested;
+        if (!japanese)
+            nested.emplace(pal->disc, pal->file("debug/" + s.dialogue + "/sound/stream.bin"), sound_indices.at(s.dialogue));
+        auto &src = japanese ? *jp : *nested;
+        for (const auto &[path, offset] : src.entries) {
+            const std::string_view root = japanese ? "debug/jp/sound/stream/" : "stream/";
+            if (!path.starts_with(root)) continue;
+            const auto leaf = path.substr(root.size());
+            if (leaf.starts_with("phone") || leaf.starts_with("c_"))
+                map_file("debug/us/sound/stream/" + leaf, &src.disc, src.file(path));
+        }
+    }
+    patches_.emplace(std::uint64_t(us.archive.sector) * sector_size, std::move(us.table));
+    notes_.push_back("Regional files: slot 527 " + s.ratchet + ", Japanese costumes " + (s.jp_costumes ? "on" : "off") + ", monkey text " + lang + ", dialogue " + s.dialogue +
+                     ", tape 30 " + s.tape30 + " (" + std::to_string(files_.size()) + " files)");
+}
+
+void RegionalDisc::tell_choices() const
+{
+    for (const std::string &note : notes_)
+        tell("%s", note.c_str());
+}
+
+void RegionalDisc::wait_until_it_is_back(const std::function<bool()> &given_up)
+{
+    for (DiscImage *const image : {&base_, europe_.get(), japan_.get()})
+        if (image)
+            image->wait_until_it_is_back(given_up);
+}
+
+bool RegionalDisc::read(std::uint32_t sector, std::uint32_t count, std::uint8_t *to)
+{
+    if (patches_.empty()) return base_.read(sector, count, to);
+    if (!count || count > 16384 || std::uint64_t(sector) + count > end_) return false;
+    if (sector < base_.sectors()) {
+        const auto n = std::min(count, base_.sectors() - sector);
+        if (!base_.read(sector, n, to)) return false;
+        const auto first = std::uint64_t(sector) * sector_size, last = first + n * sector_size;
+        auto it = patches_.upper_bound(first);
+        if (it != patches_.begin()) --it;
+        for (; it != patches_.end() && it->first < last; ++it) {
+            const auto &[at, data] = *it;
+            const auto begin = std::max(first, at), stop = std::min(last, at + data.size());
+            if (begin < stop) std::memcpy(to + (begin - first), data.data() + (begin - at), stop - begin);
+        }
+        sector += n;
+        count -= n;
+        to += n * sector_size;
+    }
+    while (count) {
+        const auto &[at, src] = *std::prev(files_.upper_bound(sector));
+        const auto skip = sector - at, n = std::min(count, src.count - skip);
+        if (src.disc) {
+            if (!src.disc->read(src.start + skip, n, to)) return false;
+        } else {
+            std::memcpy(to, src.memory.data() + skip * sector_size, n * sector_size);
+        }
+        sector += n;
+        count -= n;
+        to += n * sector_size;
+    }
+    return true;
+}
+
+void RegionalDisc::expect(std::uint32_t sector, std::uint32_t count)
+{
+    if (sector < base_.sectors()) return base_.expect(sector, count);
+    if (sector >= end_) return;
+    const auto &[at, src] = *std::prev(files_.upper_bound(sector));
+    if (src.disc) src.disc->expect(src.start + (sector - at), count);
+}
+
+bool choose_again(platform::Settings &settings, const std::string &selection)
+{
+    platform::Settings then = settings;
+    then.jp_costumes = false;
+    then.ratchet = then.tape30 = then.dialogue = then.voices = then.monkey_text = "us";
+    if (!selection.empty()) {
+        std::vector<std::string> parts(1);
+        for (const char c : selection)
+            c == '/' ? parts.emplace_back() : parts.back() += c;
+        if (parts.size() < 4 || parts.size() > 5)
+            return false;
+        constexpr std::string_view costumes = "+jp";
+        if (parts[0].ends_with(costumes))
+            then.jp_costumes = true, parts[0].resize(parts[0].size() - costumes.size());
+        const auto known = [](const std::string &region, bool languages, bool japanese_too) {
+            return region == "us" || (region == "jp" ? japanese_too : region == "uk" || (languages && sound_indices.contains(region)));
+        };
+        if (!known(parts[0], false, true) || (parts[1] != "us" && parts[1] != "jp") || !known(parts[2], true, true) || !known(parts[3], true, false) ||
+            (parts.size() == 5 && !known(parts[4], true, true)))
+            return false;
+        then.ratchet = parts[0], then.tape30 = parts[1], then.dialogue = parts[2], then.monkey_text = parts[3];
+        if (parts.size() == 5)
+            then.voices = parts[4];
+    }
+    settings = then;
+    return true;
+}
+
+} // namespace ae3

@@ -42,13 +42,13 @@ public:
 // The main processor and the drivers of a console.
 struct Console {
     World world;
-    services::ClockBoard board{world};
+    services::ClockBoard board;
     Pads pads{board};
     std::map<std::uint32_t, Bytes> memory; // the last copy to each address
     std::vector<Event> copies;
     std::uint32_t calls = 0;
 
-    explicit Console(const char* driver = "ds1o", int drivers = 2) {
+    explicit Console(const char* driver = "ds1o", int drivers = 2, services::Timing times = {}) : board(world, times) {
         for (ae3::Pad& pad : world.pads) pad.connected = true;
         for (const char* module : {"sio2man", "dbcman", "sio2d"}) pads.loaded(module);
         for (int i = 0; i < drivers; ++i) pads.loaded(driver);
@@ -189,6 +189,24 @@ void reports_take_turns_and_count() {
         const std::uint32_t count = before + 1 + i;
         CHECK(services::word(console.copies[i].data, 124) == count);
         CHECK(console.copies[i].address == Console::buffer(0) + count % 2 * 0x80);
+    }
+}
+
+// The pads are asked once in a picture, and a European console has 50 of them in a second.
+void reports_follow_the_picture() {
+    for (const auto& [picture, in_a_second] : {std::pair{services::second * 1001 / 60000, 59u}, std::pair{services::second / 50, 50u}}) {
+        services::Timing times;
+        times.picture = picture;
+        Console console("ds1o", 1, times);
+        console.start_library();
+        CHECK(console.create(0) == 0);
+        console.pictures(setup_pictures);
+        const std::uint32_t before = services::word(console.report(0), 124);
+        console.copies.clear();
+        console.board.run_to(console.board.now() + services::second);
+        for (Event& event : console.board.take_events()) console.keep(std::move(event));
+        CHECK(console.copies.size() == in_a_second && services::word(console.report(0), 124) == before + in_a_second);
+        CHECK(console.copies.back().cycle % picture == 0);
     }
 }
 
@@ -346,6 +364,7 @@ int main() {
         {"drivers need the others", drivers_need_the_others},
         {"two pads as in the game", two_pads_as_in_the_game},
         {"reports take turns and count", reports_take_turns_and_count},
+        {"reports follow the picture", reports_follow_the_picture},
         {"pressures with ds2o", pressures_with_ds2o},
         {"questions", questions},
         {"motors shake and stop", motors_shake_and_stop},

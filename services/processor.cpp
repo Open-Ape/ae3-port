@@ -33,8 +33,9 @@ void Processor::begin() {
 void Processor::module_started(std::string_view name, const std::string& arguments) {
     if (name == "sg2iopm1") {
         sound_.start();
-    } else if (name == "file3") {
-        services_.push_back(std::make_unique<File3>(board_, drive_, arguments));
+    } else if (name == "file3" || name == "file") {
+        const auto format = name == "file" ? File3::Format::file : File3::Format::file3;
+        services_.push_back(std::make_unique<File3>(board_, drive_, arguments, format));
     } else if (name == "mcserv") {
         services_.push_back(std::make_unique<Cards>(board_));
     } else if (name == "sio2man" || name == "sio2d" || name == "dbcman" || name == "ds1o" || name == "ds2o") {

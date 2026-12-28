@@ -2,7 +2,7 @@
 // The world outside of the console, as the services see it: disc, pads, date, memory cards. Everything that can differ from one run
 // to the next comes through here, so a run with the same answers is the same run.
 #include "chase.h"
-#include "disc_image.h"
+#include "regional_disc.h"
 #include "second_processor.h"
 #include "steering.h"
 #include "waiting.h"
@@ -24,7 +24,7 @@ namespace ae3 {
 class World final : public Outside {
 public:
     // The date is that of the start; from there on it follows the console's time.
-    World(DiscImage &disc, DateTime start, std::filesystem::path cards) : disc_(disc), start_(start), cards_(std::move(cards)) {}
+    World(RegionalDisc &disc, DateTime start, std::filesystem::path cards) : disc_(disc), start_(start), cards_(std::move(cards)) {}
     ~World();
 
     std::uint32_t disc_sectors() override { return disc_.sectors(); }
@@ -62,7 +62,7 @@ private:
     void change_cards();
 
     std::optional<Waiting> waiting_;
-    DiscImage &disc_;
+    RegionalDisc &disc_;
     DateTime start_;
     std::filesystem::path cards_, real_cards_, copied_cards_, saves_;
     struct Both {

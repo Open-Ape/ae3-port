@@ -3,7 +3,8 @@
     python tools/coverage/coverage.py --image <folder with game.json> --files <docs/game/files.tsv of the decompilation> <coverage files...> [options]
 
 Joins the files that ae3-port writes with --coverage (runtime/program/coverage.h) and prints a table by area of the game: how many functions have run, and how
-many never did. A function of a library counts apart. Options:
+many never did. A function of a library counts apart. The image can be that of any of the three discs, and the coverage files have to come from runs of the same one:
+files.tsv has American addresses, and the image knows where its version has the same functions. Options:
 
     --never <file>     the functions that never ran, one per line: address, area, original file, name, size, source
     --first <file>     for each function the run and the field of its first call
@@ -11,6 +12,9 @@ many never did. A function of a library counts apart. Options:
     --new <file...>    prints what these files have that the others do not: what a new test has reached
 """
 import argparse, bisect, collections, glob, json, pathlib, sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from gamebuild.versions import Version  # noqa: E402
 
 
 def read(files):
@@ -25,6 +29,21 @@ def read(files):
                 if words[0] == 'answered': answered.add(int(words[1], 16))
                 else: ran.setdefault(int(words[1], 16), (file, int(words[0])))
     return ran, answered
+
+
+def american(version, addresses):
+    """{address of a function in this version: its American address}. A function that only this version has gets that of the one before it, which is from the same
+    original file nearly always."""
+    if version.is_base: return {a: a for a in addresses}
+    moved = {here: base for base, here in version.moved.items()}
+    ranges = version.ranges['text']
+    ends = [start for start, _ in ranges[1:]] + [1 << 32]
+    equal = sorted((start + distance, end + distance, distance) for (start, distance), end in zip(ranges, ends) if distance is not None)
+    result, last = {}, 0
+    for a in sorted(addresses):
+        start, end, distance = equal[max(bisect.bisect_right(equal, a, key=lambda e: e[0]) - 1, 0)]
+        last = result[a] = moved.get(a) or (a - distance if start <= a < end else last)
+    return result
 
 
 def areas(files_tsv):
@@ -53,8 +72,12 @@ def main():
     p.add_argument('--never'); p.add_argument('--first'); p.add_argument('--area'); p.add_argument('--new', nargs='+', default=[])
     a = p.parse_args()
     wide = lambda names: [f for n in names for f in (sorted(glob.glob(n)) or [n])]
-    functions = {int(k, 16): v for k, v in json.loads((pathlib.Path(a.image) / 'game.json').read_text(encoding='utf-8'))['functions'].items()}
-    area = areas(a.files); ran, answered = read(wide(a.coverage))
+    game = json.loads((pathlib.Path(a.image) / 'game.json').read_text(encoding='utf-8'))
+    functions = {int(k, 16): v for k, v in game['functions'].items()}
+    ran, answered = read(wide(a.coverage)); version = Version.of_image(game)
+    unknown = (ran.keys() | answered) - functions.keys()
+    if len(unknown) > 100: sys.exit(f'{len(unknown)} functions of these runs are not in the image for {version.name}: they are from another disc or an older image')
+    base, area_of = american(version, functions.keys() | ran.keys()), areas(a.files); area = lambda address: area_of(base.get(address, address))
     if a.new:
         more, _ = read(wide(a.new)); more = {k: v for k, v in more.items() if k not in ran}
         for k in sorted(more): print(f'{k:08X} {"/".join(area(k)):32} {functions.get(k, {}).get("name", "?"):44} {more[k][1]}')
@@ -66,11 +89,11 @@ def main():
         elif k in answered: row[3] += 1
         else: row[1] += 1; never.append((k, where, f))
     never.sort(key=lambda n: n[0])
-    game = [sum(r[i] for n, r in table.items() if n != 'library') for i in range(4)]
+    total = [sum(r[i] for n, r in table.items() if n != 'library') for i in range(4)]
     print(f'{"area":14}{"have run":>10}{"never":>8}{"answered":>10}{"share":>8}')
     for name in sorted(table, key=lambda n: (n == 'library', -table[n][1])):
         r = table[name]; print(f'{name:14}{r[0]:10}{r[1]:8}{r[3]:10}{100 * r[0] / max(1, r[0] + r[1]):7.1f} %')
-    print(f'{"the game":14}{game[0]:10}{game[1]:8}{game[3]:10}{100 * game[0] / max(1, game[0] + game[1]):7.1f} %   ({len(functions)} functions with the libraries)')
+    print(f'{"the game":14}{total[0]:10}{total[1]:8}{total[3]:10}{100 * total[0] / max(1, total[0] + total[1]):7.1f} %   ({len(functions)} functions with the libraries)')
     if a.never:
         with open(a.never, 'w', encoding='utf-8', newline='\n') as out:
             for k, where, f in never: out.write(f'{k:08X}\t{where[0]}\t{where[1]}\t{f["name"]}\t{f["size"]}\t{f["source"]}\n')

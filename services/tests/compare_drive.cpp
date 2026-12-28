@@ -1,4 +1,4 @@
-// usage: compare_drive <folder with CDVDMAN and CDVDFSV> <folder with file3.irx> [seeds] [calls for each seed]
+// usage: compare_drive <folder with CDVDMAN and CDVDFSV> <folder with file3.irx or file.irx> [seeds] [calls for each seed]
 //
 // The one drive below the disc service and FILE3. All three original modules in ps2xIOP, and services::Disc and
 // services::File3 above one services::Drive: what does a call to the disc service do while FILE3 reads, and what does
@@ -8,6 +8,7 @@
 // notes about a command that is under way); all that is refused is refused by CDVDMAN's own code. Reads of a free drive
 // are done here. Not compared because of that: times, and how far FILE3's read is.
 #include "board.h"
+#include "cdvd_places.h"
 #include "disc.h"
 #include "drive.h"
 #include "file3.h"
@@ -59,7 +60,7 @@ public:
 
     bool dispatch(std::uint16_t ordinal, IopCpuState& cpu) {
         const std::uint32_t a0 = cpu.gpr[4], a1 = cpu.gpr[5], a2 = cpu.gpr[6];
-        if (ordinal == state_control && static_cast<std::int32_t>(a0) == -14) file_server_ = a1 - address_of_state;
+        if (ordinal == state_control && static_cast<std::int32_t>(a0) == -14) file_server_ = a1 - cdvd_places->address_of_state;
         if (!prepared()) return false;
         switch (ordinal) {
         case synchronise:
@@ -77,7 +78,7 @@ public:
                 (void)memory_.writeRam(a2 + i * 2048, data, sizeof data);
             }
             ++reads;
-            if (const std::uint32_t called = memory_.read32(manager_ + callback)) callback_ = {called, 0, 1};
+            if (const std::uint32_t called = memory_.read32(manager_ + cdvd_places->callback)) callback_ = {called, 0, 1};
             else ++reads_without_callback;
             cpu.gpr[2] = 1;
             return true;
@@ -91,29 +92,28 @@ public:
         busy_ = busy;
         looks_ = looks;
         memory_.write8(0x1F402005, busy ? 0 : 0x40);
-        memory_.write32(manager_ + state + 4, !busy);
-        memory_.write32(manager_ + state + 16, busy);
-        memory_.write8(manager_ + state + 1, 0);
+        const std::uint32_t state = manager_ + cdvd_places->state;
+        memory_.write32(state + 4, !busy);
+        memory_.write32(state + 16, busy);
+        memory_.write8(state + 1, 0);
     }
 
 private:
     enum Function : std::uint16_t { read = 6, synchronise = 11, state_control = 50 };
-    // Places in the two modules.
-    static constexpr std::uint32_t address_of_state = 22376, state = 0x20000 - 20528, media = 0x10000 - 9220,
-                                   callback = 0x10000 - 9024;
 
     bool prepared() {
         if (manager_ != 0) return true;
         if (file_server_ == 0) return false;
-        const std::uint32_t found = memory_.read32(file_server_ + address_of_state);
+        const CdvdPlaces& places = *cdvd_places;
+        const std::uint32_t found = memory_.read32(file_server_ + places.address_of_state);
         if (found == 0) return false;
-        manager_ = found - state;
+        manager_ = found - places.state;
         memory_.write8(0x1F40200F, 0x14); // a DVD for the PlayStation 2
-        memory_.write32(manager_ + media, 255);
+        memory_.write32(manager_ + places.media, 255);
         // "Are there two layers?": answered with success, and no.
-        memory_.write32(manager_ + 0x44A0, 0x03E00008);
-        memory_.write32(manager_ + 0x44A4, 0x24020001);
-        memory_.write8(manager_ + 0x20000 - 20387, 0);
+        memory_.write32(manager_ + places.two_layers, 0x03E00008);
+        memory_.write32(manager_ + places.two_layers + 4, 0x24020001);
+        memory_.write8(manager_ + places.layers_known, 0);
         set_busy(false, 0);
         return true;
     }
@@ -246,8 +246,8 @@ private:
 
 class Original {
 public:
-    Original(const std::string& system, const std::string& game) : host_(system, game), iop_(host_) {
-        for (const char* name : {"CDVDMAN", "CDVDFSV", "file3.irx"})
+    Original(const std::string& system, const std::string& game, File3::Format format) : host_(system, game), iop_(host_) {
+        for (const char* name : {"CDVDMAN", "CDVDFSV", format == File3::Format::file ? "file.irx" : "file3.irx"})
             if (iop_.loadModule(name).moduleId <= 0) throw std::runtime_error(std::string("cannot load ") + name);
         run(200);
         const Bytes& index = archive().index();
@@ -298,7 +298,7 @@ private:
 
 class Ours final : public ae3::Outside {
 public:
-    Ours() {
+    explicit Ours(File3::Format format) : file3_(board_, drive_, {}, format) {
         const Bytes& index = archive().index();
         const auto size = static_cast<std::uint32_t>(index.size()), place = board_.heap().allocate(size);
         std::ranges::copy(index, board_.memory(place, size).begin());
@@ -365,7 +365,7 @@ private:
     ClockBoard board_{*this};
     Drive drive_{board_};
     Disc disc_{board_, drive_};
-    File3 file3_{board_, drive_, {}};
+    File3 file3_;
     std::vector<Copy> copies_;
     Bytes answer_;
     bool answered_ = false;
@@ -435,7 +435,7 @@ void compare_calls(Original& original, Ours& ours, unsigned seed, int calls, Tot
 }
 
 // FILE3 wants to read while the drive is busy for somebody else.
-void compare_file3_waiting(Original& original, unsigned seed, Totals& totals) {
+void compare_file3_waiting(Original& original, File3::Format format, unsigned seed, Totals& totals) {
     original.load("small.bin");
     original.run(500);
     if (original.finished() != 1 || drive_below->reads_without_callback != 0)
@@ -446,8 +446,9 @@ void compare_file3_waiting(Original& original, unsigned seed, Totals& totals) {
     original.run(milliseconds);
     const std::uint32_t refused = drive_below->refused - before;
     totals.refused += refused;
-    // Every 10 ms, the first time at once.
-    if (refused < milliseconds / 10 || refused > milliseconds / 10 + 1 || drive_below->reads != reads) {
+    // The first time at once.
+    const std::uint32_t pause = format == File3::Format::file ? 16 : 10;
+    if (refused < milliseconds / pause || refused > milliseconds / pause + 1 || drive_below->reads != reads) {
         ++totals.differences;
         std::printf("seed %u: FILE3 asked %u times in %u ms\n", seed, refused, milliseconds);
     }
@@ -461,19 +462,21 @@ void compare_file3_waiting(Original& original, unsigned seed, Totals& totals) {
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: compare_drive <folder with CDVDMAN and CDVDFSV> <folder with file3.irx> [seeds] "
+        std::fprintf(stderr, "usage: compare_drive <folder with CDVDMAN and CDVDFSV> <folder with file3.irx or file.irx> [seeds] "
                              "[calls for each seed]\n");
         return 2;
     }
     const unsigned seeds = argc > 3 ? static_cast<unsigned>(std::atoi(argv[3])) : 50;
     const int calls = std::min(argc > 4 ? std::atoi(argv[4]) : 60, 100); // so many loads fit into the ring
+    const auto format = std::ifstream(std::string(argv[2]) + "/file.irx") ? File3::Format::file : File3::Format::file3;
+    find_cdvd_places(argv[1]);
     Totals totals;
     for (unsigned seed = 1; seed <= seeds && totals.differences < 20; ++seed) {
         try {
-            Original original(argv[1], argv[2]);
-            Ours ours;
+            Original original(argv[1], argv[2], format);
+            Ours ours(format);
             compare_calls(original, ours, seed, calls, totals);
-            compare_file3_waiting(original, seed, totals);
+            compare_file3_waiting(original, format, seed, totals);
         } catch (const std::exception& e) {
             std::printf("seed %u stopped: %s\n", seed, e.what());
             ++totals.differences;

@@ -31,7 +31,7 @@ Display decode_display(const DisplayRegisters& r) {
         ae3::odd("display: a mix of two pictures is not known from the game");
     // Its place on the television counts in steps of the video clock and in lines. The game begins with the usual one for its 512 columns, and adds what the
     // player has chosen under "Screen position" (0028469C).
-    constexpr int usual_x = 652, usual_y = 50;
+    const int usual_x = r.pal ? 684 : 652, usual_y = r.pal ? 66 : 50;
     constexpr float most = 16; // the option goes up to 8. A picture that lies elsewhere is not one of this game, and stays in the middle
     const auto place = first ? r.display1 : r.display2;
     Display display{shown, (r.smode2 & 3) == 1};

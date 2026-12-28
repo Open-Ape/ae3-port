@@ -1,8 +1,8 @@
 name: Release
 
-# The tag v<number> makes a release: GitHub builds the program and the game from the tagged source, packs them, and opens the release as a draft
-# with the text in docs/releases/. Only the owners see a draft. One of them, who has the disc, checks the archive with
-# `python tools/release.py --check` and then publishes it (docs/RELEASING.md).
+# The tag v<number> makes a release: GitHub builds the program and the game, once for the disc of each region, from the tagged source, packs
+# them, and opens the release as a draft with the text in docs/releases/. Only the owners see a draft. One of them, who has the three discs, checks
+# the archive with `python tools/release.py --check` and then publishes it (docs/RELEASING.md).
 on:
   push:
     tags: ['v*']
@@ -35,7 +35,7 @@ jobs:
       - name: The archive
         run: |
           python tools/release.py --not-compared --date "$(git log -1 --format=%cs)" --build build/runtime --image build/ae3-port/image --decomp build/game/decomp-* --out build/release
-          sha256sum build/release/*.zip build/release/*.json build/ae3-port/image/* | tee -a "$GITHUB_STEP_SUMMARY"
+          sha256sum build/release/*.zip build/release/*.json build/ae3-port/image/*/* | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
           name: symbols   # needed to read the log of a player; keep them for as long as somebody uses the version

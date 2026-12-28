@@ -9,8 +9,8 @@
 #include "sif.h"
 
 #include <algorithm>
-#include <array>
 #include <cstring>
+#include <map>
 #include <stdexcept>
 #include <vector>
 
@@ -18,6 +18,8 @@ namespace ae3 {
 namespace {
 
 constexpr std::uint64_t call_time = 600; // about two millionths of a second
+
+// All addresses in this file are those of the American version. answer_kernel_calls() finds out where they lie in the one that runs.
 
 std::int32_t a(const GameCall &call, std::size_t index) { return static_cast<std::int32_t>(call.integers[index]); }
 std::uint32_t u(const GameCall &call, std::size_t index) { return static_cast<std::uint32_t>(call.integers[index]); }
@@ -125,7 +127,7 @@ std::int64_t debug_call(GameCall &c)
 // Three functions of the library that have a kernel call of their own inside (src/lib/sdk/991111/topThread.c). An interrupt handler
 // cannot do these things to the thread that it has interrupted, so it leaves them to a thread of the library with priority 0: it
 // writes them into a ring of 512 entries and gives a signal.
-constexpr Address helper_thread = 0x006A1788, helper_semaphore = 0x00769B90, helper_ring = 0x00769B98;
+Address helper_thread = 0x006A1788, helper_semaphore = 0x00769B90, helper_ring = 0x00769B98;
 
 std::int64_t ask_helper(std::uint8_t what, std::int32_t argument)
 {
@@ -314,22 +316,25 @@ std::int64_t set_jump(GameCall &c)
     return 0;
 }
 
+Address reset_commands = 0x0069E280; // two quadwords in the data of the library
+
 // Functions that use registers which this program does not have
 const Door functions[] = {
     {0x0042B920, "setjmp", set_jump},
     // Both bring a unit and its way to memory into the state after a reset. The first unit has never left it.
     {0x00406C08, "sceVpu0Reset", [](GameCall &) -> std::int64_t { return 0; }},
     {0x00403DB0, "sceGsResetPath", [](GameCall &) -> std::int64_t {
-         constexpr Address commands = 0x0069E280; // two quadwords in the data of the library
-         graphics.write_list({at<const std::uint8_t>(commands), 16});
-         graphics.write_list({at<const std::uint8_t>(commands + 16), 16});
+         graphics.write_list({at<const std::uint8_t>(reset_commands), 16});
+         graphics.write_list({at<const std::uint8_t>(reset_commands + 16), 16});
          return 0;
      }},
 };
 
-constexpr Address long_jump = 0x0042B978; // void longjmp(jmp_buf, int): setjmp returns once more, never with 0
+Address long_jump = 0x0042B978; // void longjmp(jmp_buf, int): setjmp returns once more, never with 0
 
-std::vector<const Door *> by_address; // from the first address on, one for every 8 bytes
+Address first_door;
+std::vector<const Door *> by_address; // from the first door on, one for every 8 bytes
+std::map<Address, const Door *> functions_here;
 
 void answer(GameCall &call)
 {
@@ -338,8 +343,8 @@ void answer(GameCall &call)
         console_time.spend(call_time);
         return go_on_from(call, *at<const Return>(u(call, 0)), a(call, 1) ? static_cast<std::uint64_t>(a(call, 1)) : 1);
     }
-    const Door &door = where >= doors[0].address ? *by_address[(where - doors[0].address) / 8]
-                                                 : *std::find_if(std::begin(functions), std::end(functions), [&](const Door &d) { return d.address == where; });
+    const auto function = functions_here.find(where);
+    const Door &door = function == functions_here.end() ? *by_address[(where - first_door) / 8] : *function->second;
     remember(door.name, call.integers[0], call.integers[1], call.integers[2], call.integers[3]);
     console_time.spend(call_time);
     if (!door.answer)
@@ -358,18 +363,24 @@ void answer_kernel_calls(const GameMap &map)
 {
     kernel_bytes.assign(kernel_memory.size(), 0);
     text_line = 0;
+    for (Address *const place : {&helper_thread, &helper_semaphore, &helper_ring, &reset_commands, &long_jump})
+        *place = map.places.here(*place);
+    first_door = map.places.here(doors[0].address);
     for (const Door &door : doors) {
-        if (!map.find(door.address))
+        const Address here = map.places.here(door.address);
+        if (!map.find(here))
             continue; // a test has fewer functions
-        const std::size_t index = (door.address - doors[0].address) / 8;
+        const std::size_t index = (here - first_door) / 8;
         if (by_address.size() <= index)
             by_address.resize(index + 1);
         by_address[index] = &door;
-        write_watch(door.address, answer);
+        write_watch(here, answer);
     }
     for (const Door &door : functions)
-        if (map.find(door.address))
-            write_watch(door.address, answer);
+        if (const Address here = map.places.here(door.address); map.find(here)) {
+            functions_here[here] = &door;
+            write_watch(here, answer);
+        }
     if (map.find(long_jump))
         write_watch(long_jump, answer);
 }

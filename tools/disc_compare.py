@@ -2,8 +2,8 @@
 
     python tools/disc_compare.py <image of the disc> <file>...
 
-The disc counts twice: as it lies in the image, and with each packed file of the game's archive unpacked. Used by release.py, which makes no
-archive while there is a run that nobody has explained. Needs numpy.
+Any of the three discs will do: American, European or Japanese. It counts twice: as it lies in the image, and with each packed file of the game's
+archive unpacked. Used by release.py, which makes no archive while there is a run that nobody has explained. Needs numpy.
 
 How it works: a common run of 32 bytes has 16 bytes in it that begin at a multiple of 16 on the disc. So the sums of all such pieces of the disc
 are looked up among the sums of all pieces of the files, wherever these begin, and what is found is compared byte by byte and made longer in

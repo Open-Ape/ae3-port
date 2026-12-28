@@ -11,7 +11,7 @@ import hashlib
 import re
 
 from . import ir, convention, mangling, signatures
-from .symbols import ADDRESS_NAME
+from .symbols import has_address
 
 WEAK = re.compile(r"\b(weak_odr|weak|linkonce_odr|linkonce|available_externally|common)\b")
 INTERNAL = re.compile(r"\b(internal|private)\b")
@@ -121,14 +121,14 @@ class Program:
         found = {}  # address -> [(sort key, source, name, type, fingerprint, is the address in the name?), ...]
         for source in sorted(modules):
             functions = modules[source]["functions"]
-            certain = [self.symbols.address(f[0]) for f in functions if ADDRESS_NAME.match(f[0]) or f[1] == "strong"]
+            certain = [self.symbols.address(f[0]) for f in functions if has_address(f[0]) or f[1] == "strong"]
             certain = [a for a in certain if a is not None]
             for name, kind, form, mark, *entry in functions:
                 address = self.address(name, source)
                 if address is None:
                     continue
                 distance = min((abs(address - a) for a in certain), default=None)
-                sure = bool(ADDRESS_NAME.match(name))
+                sure = has_address(name)
                 if kind == "internal" and not sure and (distance or 0) > NEAR:
                     self.others.add((source, name))  # the original has the functions of a source side by side
                     continue
@@ -202,6 +202,13 @@ class Program:
             address = self.equal.get((source, name))
         return self.found.get(name) if address is None else address
 
+    def absent(self, name, source):
+        """Is this a function of the American version that the one that is built does not have? Its source is there all the same, and
+        passes.of_this_version leaves it out: a call of it shows up as a missing piece. The deleting form of a destructor has no name in the
+        tables: it goes with the others."""
+        return self.address(name, source) is None and any(self.symbols.american_address(n) is not None and self.symbols.address(n) is None
+                                                          for n in mangling.forms(name))
+
     def view(self, source, facts):
         """Everything the passes of one module ask about the program. Equal views give equal objects."""
         view = [(f[1], self.own_signature(f[0], source)) for f in facts["functions"] if f[4]]
@@ -209,6 +216,6 @@ class Program:
         for name in [*(f[0] for f in facts["functions"]), *(v[0] for v in facts["variables"]), *facts["uses"],
                      *facts["uses_data"]]:
             address = self.address(name, source)
-            view.append((name, name in self.shared) if address is None else
+            view.append((name, name in self.shared, self.absent(name, source)) if address is None else
                         (name, address, self.owner.get(address) == (source, name), address in self.owner))
         return view

@@ -71,7 +71,7 @@ void Drive::read(Read read, Arrived arrived, Ended ended) {
 
 void Drive::next_block(Read read, std::uint32_t done, std::uint32_t size, Arrived arrived, Ended ended) {
     const std::uint32_t sector = read.first + done;
-    after(board_.timing().disc_read(head_, sector, size),
+    after(read.quick ? 1 : board_.timing().disc_read(head_, sector, size),
           [this, read, done, size, sector, arrived = std::move(arrived), ended = std::move(ended)] {
         Bytes data(std::size_t{size} * sector_size);
         head_ = sector + size;

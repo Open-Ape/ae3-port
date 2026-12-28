@@ -1,11 +1,10 @@
 #include "switch2_controllers.h"
 
-#include "switch2.h"
+#include "switch2_setup.h"
 
 #include <cfgmgr32.h>
 #include <initguid.h>
 #include <devpkey.h>
-#include <initializer_list>
 #include <winusb.h>
 
 #include <algorithm>
@@ -52,38 +51,14 @@ struct Setup {
         return in && out;
     }
 
-    std::array<Byte, 80> reply{};
-    ULONG received = 0;
-
-    bool command(Byte group, Byte operation, std::initializer_list<Byte> payload = {}) {
-        std::array<Byte, 28> packet{group, 0x91, 0, operation, 0, static_cast<Byte>(payload.size())};
-        if (payload.size() > packet.size() - 8) return false;
-        std::ranges::copy(payload, packet.begin() + 8);
-        const auto length = static_cast<ULONG>(8 + payload.size());
+    bool write(std::span<Byte> packet) const {
         ULONG sent = 0;
-        if (!WinUsb_WritePipe(usb, out, packet.data(), length, &sent, nullptr) || sent != length) return false;
-        received = 0;
-        return WinUsb_ReadPipe(usb, in, reply.data(), static_cast<ULONG>(reply.size()), &received, nullptr) &&
-               received >= 8 && reply[0] == group && reply[3] == operation;
+        return WinUsb_WritePipe(usb, out, packet.data(), static_cast<ULONG>(packet.size()), &sent, nullptr) && sent == packet.size();
     }
 
-    void calibration(switch2::Calibration& stick, Byte factory, Byte user) {
-        // Read-only flash command. A user calibration with the marker overrides the factory one.
-        if (command(2, 1, {0, 0, 0, 0, factory, 0x30, 1, 0}) && received == 80)
-            stick.load(std::span(reply).subspan(16 + 40, 9));
-        if (command(2, 1, {0, 0, 0, 0, user, 0xc0, 0x1f, 0}) && received == 80 && reply[16] == 0xb2 && reply[17] == 0xa1)
-            stick.load(std::span(reply).subspan(18, 9));
-    }
-
-    bool start(switch2::Sticks& sticks) {
-        calibration(sticks.left, 0x80, 0x40);
-        calibration(sticks.right, 0xc0, 0x80);
-        // USB sequence documented by SDL. The roles of 07/01, 11/01 and 01/0c are unknown.
-        return command(7, 1) && command(12, 2, {39, 0, 0, 0}) && command(17, 1) &&
-               command(10, 8, {1, 255, 255, 255, 255, 255, 255, 255, 255, 53, 0, 70, 0, 0, 0, 0, 0, 0, 0, 0}) &&
-               command(12, 4, {39, 0, 0, 0}) && command(1, 12) && command(1, 1) &&
-               command(8, 2, {1, 0, 0, 0}) && command(3, 10, {5, 0, 0, 0}) &&
-               command(3, 13, {1, 0, 255, 255, 255, 255, 255, 255});
+    std::size_t read(std::span<Byte> reply) const {
+        ULONG received = 0;
+        return WinUsb_ReadPipe(usb, in, reply.data(), static_cast<ULONG>(reply.size()), &received, nullptr) ? received : 0;
     }
 };
 
@@ -167,6 +142,7 @@ std::vector<std::shared_ptr<Controller>> Switch2Controllers::look(const std::vec
         auto pad = item.second.lock();
         return !pad || pad->gone();
     });
+    std::erase_if(failed_, [&](const auto& path) { return !std::ranges::count(paths, path); }); // unplugged: it begins anew
     for (const auto& path : paths) {
         if (path.find(L"vid_057e&pid_2069&mi_00") == path.npos || open_.contains(path)) continue;
         const auto device = parent(path, 2);
@@ -182,7 +158,12 @@ std::vector<std::shared_ptr<Controller>> Switch2Controllers::look(const std::vec
             auto hid = open(path), file = open(control);
             Setup setup;
             switch2::Sticks sticks;
-            if (!hid || !file || !setup.connect(file.get()) || !setup.start(sticks)) continue;
+            if (!hid || !file || !setup.connect(file.get())) continue;
+            if (!switch2::start(setup, sticks, failed_.contains(path))) {
+                failed_.insert(path);
+                continue;
+            }
+            failed_.erase(path);
             found.push_back(std::make_shared<Pro>(std::move(hid), sticks, focused_));
             open_[path] = found.back();
             break;

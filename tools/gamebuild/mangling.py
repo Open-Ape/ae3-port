@@ -30,6 +30,12 @@ def is_copy(caller, callee):
                 and STRUCTOR.sub("#", caller, count=1) == STRUCTOR.sub("#", callee, count=1))
 
 
+def forms(name):
+    """The name and those of the other forms of the same constructor or destructor."""
+    kind = STRUCTOR.search(name) if name[:3] == "_ZN" else None
+    return [name] + ([STRUCTOR.sub(f"{kind[0][0]}{number}", name, count=1) for number in "012"] if kind else [])
+
+
 def readable(names):
     """{mangled name: readable name} for all names, from llvm-cxxfilt."""
     names = sorted(names)

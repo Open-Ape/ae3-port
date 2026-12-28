@@ -20,7 +20,7 @@ The other side, the main processor's kernel and its SIF functions, is in `runtim
 | `heap.h`, `modules.h` | Memory (0x80000003) and modules (0x80000006) |
 | `drive.h`, `device_file.h` | The one disc drive that all share, and files that are loaded by their name through it |
 | `disc.h`, `iso.h` | Disc (0x80000592 to 0x8000059C) and the directory of the image |
-| `file3.h`, `file3_index.h`, `file3_streams.cpp`, `file3_task.h` | FILE3, the game's reader of `DATA.BIN` |
+| `file3.h`, `file3_index.h`, `file3_streams.cpp`, `file3_task.h` | FILE3, the game's reader of `DATA.BIN`, and FILE, the older one of the Japanese disc |
 | `pads.h`, `dualshock2.h` | Pads (0x80001300, 0x8000131C, 0x8000131E, 0x8000131F) |
 | `cards.h`, `card_folder.h` | Memory cards (0x80000400) and their folder |
 | `sound_service.h` | The sound driver (0x11223344); see `sound/README.md` |
@@ -46,6 +46,10 @@ The other side, the main processor's kernel and its SIF functions, is in `runtim
 waiting), of the memory card and of the pads (once in a picture). The drive's data rate follows from the DVD standard. The seek
 times, the card's times and the wait of half a turn are round numbers for a drive and card of that kind, not measured on a console.
 `Timing::like_the_console = false` makes everything ready at the earliest moment that the order allows.
+
+`Timing::picture` is the only length that depends on the disc: a 59.94th of a second for the American and the Japanese one, a 50th for the
+European one. The program sets it from the television signal of the disc. The pads report once in it, and FILE3 looks once in it whether
+the game is there. Everything else here is counted in seconds or waits for something, so no service assumes 60 pictures.
 
 What time cannot change is the order within one service. What it does change: what the disc service answers while the drive is busy,
 and how FILE3 cuts a long read into pieces, because it sends what is there when it looks.
@@ -113,8 +117,8 @@ head, "busy", the last error, the kind of disc that may be read, and those who w
 The main processor's library asks for "drive ready" before each of these commands and gives 0 back to the game without calling when it is
 not, so the game normally sees that and no refused command.
 
-**While the disc service works** (any of its commands), FILE3's reads are refused. FILE3 asks again every 10 ms, counted from the first
-time, for as long as it takes. Here its thread sleeps until the drive is free and then looks at the time when the original would.
+**While the disc service works** (any of its commands), FILE3's reads are refused. FILE3 asks again every 10 ms (FILE: 16 ms), counted from the
+first time, for as long as it takes. Here its thread sleeps until the drive is free and then looks at the time when the original would.
 
 In both directions the one who is reading goes on first: a long read is not interrupted between its parts, and FILE3 can start its next
 read before anybody who waits gets a turn. After that they look in the order in which they came.
@@ -136,6 +140,10 @@ A restart of the second processor ends the command and forgets everybody who wai
 ## Disc (`disc.h`, `disc.cpp`): 0x80000592, 593, 595, 597, 59A, 59C
 
 Original: CDVDFSV, with CDVDMAN below it, both from IOPRP300.IMG. CDVDFSV registers these six numbers and no other.
+
+The file is the same on the American and the European disc. The Japanese disc has an earlier one, in which only CDVDMAN, CDVDFSV and
+SIFMAN are different. Both editions of the first two were compared with this code, and the only difference found is the version in the answer
+to the start: the Japanese modules say 0x225. Here it is 0x226 for every disc, because `sceCdInit` only looks at the 2.
 
 | Service | What | Thread of CDVDFSV |
 |---|---|---|
@@ -262,6 +270,8 @@ The service is there from the start of the processor. A restart forgets everythi
 
 ### Time
 
+The program may select individual archive files with `Timing::quick_file`. FILE3 still waits for the drive, reads the same bytes and handles errors the same way. A selected block completes one cycle after the drive accepts it. Other files, memory cards and controller timing retain their usual rules.
+
 All from `timing.h`. A read is `disc_read()` from the head's place for each block of 16 sectors. After it the head stands behind the last sector. The uneven
 end reads a sector again that has already gone by, so it costs a seek in the plain model. There is no number for starting and stopping the motor;
 the longest seek stands in for it.
@@ -323,20 +333,19 @@ Every request begins with 16 bytes:
 
 | Number | Name | Data (offset) | Result | Sent by |
 |---|---|---|---|---|
-| 1 | version | | 0x105 | nobody in the decompilation |
-| 3 | open | 16 mode for ioman, 20 rights for ioman (16 bits), 22 flags (16 bits), 24 begin or list of pieces, 28 end or 0, 32 path | handle 0 to 15, the lowest free one | `func_001DC7BC` |
+| 1 | version | | 0x105 (FILE: 0x103) | nobody in the decompilation |
+| 3 | open | 16 mode for ioman, 20 rights for ioman (16 bits), 22 flags (16 bits), 24 begin or list of pieces, 28 end or 0, 32 path | handle 0 to 15, the lowest free one | `func_001DBD6C` |
 | 4 | close | 16 handle | 0 | `func_001DBEC4` |
 | 5 | cancel | client and id of the request to end | 0; no answer if there is none | `func_001DBF94` |
 | 6 | seek | 16 handle, 20 offset, 24 from: 0 begin, 1 here | new place | `func_001DC044`, `func_001DCBA4` |
 | 7 | read | 16 handle, 20 target, 24 bytes, 28 bit 0: target is in the second processor's memory | 0, then the pieces | `func_001DC134`, `func_001DCC30` |
 | 8 | file number | 16 handle | offset of the file's entry in the directory | nobody in the decompilation. `func_001DC238` sends 8 with the data of a read: what it wants with it is not known |
-| 9 | status | 16 target, only given back, 20 flags, 24 path | 0, and 64 bytes of status | `func_001DC67C` |
-| 10 | list a directory | 16 target, 20 most entries, 24 bytes for names, 28 flags, 32 path | number of entries | `func_001DC70C` |
-| 11 | load | 16 target, 20 offset in the file, 24 bytes, 28 flags (16 bits), 30 bit 0 as in read (16 bits), 32 path | 0, then the pieces | not found in the C sources |
+| 9 | status | 16 target, only given back, 20 flags, 24 path | 0, and 64 bytes of status | `func_001DBB00` |
+| 10 | list a directory | 16 target, 20 most entries, 24 bytes for names, 28 flags, 32 path | number of entries | `func_001DBC28` |
+| 11 | load | 16 target, 20 offset in the file, 24 bytes, 28 flags (16 bits), 30 bit 0 as in read (16 bits), 32 path | 0, then the pieces | `func_001DC33C` |
 | 12 | nothing | | 0 | nobody in the decompilation |
 | 13 | pause | 16 handle, 20: 1 pause, 0 go on | 0 | `func_001DC498` |
 
-The senders of 3, 9 and 10 call functions that are not in the C sources; their numbers follow from their arguments (assumption).
 Numbers 0, 2, 14 and above are skipped without an answer.
 
 Flags: 4 the path is in the archive (else ioman opens it: not here, stops with the path). 1, 2 and 8 are the stream's own bits
@@ -414,6 +423,30 @@ A read takes `Timing::disc_read` from where the drive's head stands. If the driv
 While somebody waits for something that only a new request can bring (a paused stream), the original goes round without end; here
 the thread sleeps until the next request. The answers are the same. When a read of the disc fails, the original tries again for ever; so
 does this, with 10 ms in between.
+
+### FILE, the module of the Japanese disc
+
+The Japanese disc has `file.irx` (19,989 bytes) in place of `file3.irx` (21,333). It is an earlier state of the same program, and the Japanese
+game packs its requests for it. `File3` is both: `Processor::module_started` gives it `Format::file` or `Format::file3` by the name in the
+list of `modules.cpp`, so the module that the game loads decides, and not the disc. What is different:
+
+| | FILE | FILE3 |
+|---|---|---|
+| Version (request 1) | 0x103 | 0x105 |
+| Its own state in front of the ring | 888 bytes | 1080 |
+| Open: rights | 32 bits at 20 | 16 bits at 20 |
+| Open: flags | 32 bits at 24 | 16 bits at 22 |
+| Open: path | at 28 | at 32 |
+| Open: part of a file, list of pieces | not there, always the whole file | at 24 and 28 |
+| Load: flags | 32 bits at 28, only the lowest 8 count | 16 bits at 28 |
+| Load into the second processor's memory | not there, the target is always in the main memory | bit 0 at 30 |
+| Asks a busy drive again | every 16 ms | every 10 ms |
+
+Everything else is the same: the registers, the ring, all other requests, the answers and their order, the numbers for errors, how the buffer is
+shared out, and the quirks above. A read (7) into the second processor's memory exists in both. Both drop the top bit of the size of a load.
+
+A packet of one format makes no sense in the other: FILE3 looks for the path of FILE's "open" four bytes too late. The senders `func_001DBD6C` (open) and
+`func_001DC33C` (load) are different in the Japanese version of the game for the same reason; `VERSION_SCPS_15096` in them shows both packets.
 
 ### The archive's directory
 
@@ -642,11 +675,13 @@ If the current directory (sceMcChdir) is deleted and a new file takes its entry,
 
 The card is in memory; the folder follows at the end of each call that changes something. A file that is open and was written to is left out until close or flush. Until then the folder has the old save, also when the game has already opened it to write from the beginning.
 
+If the host refuses to delete a save for longer than a second, the operation fails before the index is replaced. The next access reloads the folder. A missing file already counts as deleted.
+
 Each file is written as `<name>.new~`, closed, and then it takes the place of the old one. Then removed files are removed, and the index is replaced in the same way, last. If this is cut off, the folder has each file either old or new. The next start removes `*.new~` and corrects what the index says. Only a renamed directory loses its attributes and times if the cut comes between the two steps.
 
 On Windows a save is on the disk itself before it takes the place of the old one (`FlushFileBuffers`), so a power cut after "save successful" costs neither. Elsewhere that depends on the file system.
 
-Other programs open a file for a moment right after it was written (virus scanners, programs that synchronise folders). So what Windows refuses for such a reason is tried again for a second.
+Other programs open a file for a moment right after it was written (virus scanners, programs that synchronise folders). So what Windows refuses for such a reason is tried again for a second: reading, writing and deleting. The game replaces a recording by deleting its files one after the other, and one refusal in the middle would leave half of it.
 
 A file or folder of the computer that the card does not know is never written over: somebody has put it there since the folder was read. Then, and if the computer refuses to write, the call gives -57 and the files of the card are closed; the next question for the card reads the folder again. The number is chosen from those that MCMAN has for errors of the card.
 
@@ -667,8 +702,8 @@ public sources at the moment.
 |---|---|---|
 | `compare_heap` | SYSMEM | the functions themselves, on random calls |
 | `compare_disc` | CDVDFSV and CDVDMAN | a drive of the test's stands in for the hardware |
-| `compare_file3` | `file3.irx` | an archive that the test makes up, requests at any moment |
-| `compare_drive` | CDVDFSV, CDVDMAN and `file3.irx` together | calls to the disc service while FILE3 reads, and the other way round |
+| `compare_file3` | `file3.irx`, or `file.irx` if the folder has that | an archive that the test makes up, requests at any moment |
+| `compare_drive` | CDVDFSV, CDVDMAN and `file3.irx` or `file.irx` together | calls to the disc service while FILE3 reads, and the other way round |
 | `compare_pads` | `sio2man`, `dbcman`, `sio2d`, `ds1o`, `ds2o` | pads that come and go |
 | `compare_cards` | `sio2man`, `mcman`, `mcserv` | a card in memory that the original formats itself |
 | `replay_session` | a recording made with `PS2X_IOP_RECORD` | the whole second processor at once, call by call |
@@ -679,9 +714,9 @@ Results, all without a difference except where it says so:
 |---|---|
 | `replay_session` | Two sessions of the game, see below |
 | `compare_heap` | 2,000,000 calls |
-| `compare_disc` | 72,000 calls, 232,255 copies with 711,508,076 bytes |
-| `compare_file3` | 500 sessions with 65,037 random requests, 12,238 of them in the middle of a read |
-| `compare_drive` | 15,000 calls while FILE3 reads, 2,190 refusals of FILE3 |
+| `compare_disc` | 288,000 calls, 962,579 copies with 2,940,408,844 bytes, with the modules of the American and again with those of the Japanese disc. The version in the answer to the start is left out |
+| `compare_file3` | `file3.irx`: 500 sessions with 65,702 random requests, 11,425 of them in the middle of a read. `file.irx`: 500 sessions with 71,346, 13,352 |
+| `compare_drive` | 15,000 calls while FILE3 reads, 2,190 refusals of FILE3. With the modules of the Japanese disc: 15,000 calls, 1,398 refusals of FILE |
 | `compare_pads` | 144,395 calls, 135,820 reports, 195,452 commands to pads |
 | `compare_cards` | 19,039 calls. Rare random orders of calls still end in one of the two known differences in the chapter on the cards |
 

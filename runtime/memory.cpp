@@ -4,8 +4,10 @@
 // after windows.h
 #include <psapi.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace ae3 {
@@ -24,6 +26,32 @@ constexpr Part parts[] = {
     {entry_range, "the runtime's entry points"},
 };
 
+// Wine, which runs Windows programs on Linux, gives out memory from the lowest free address upwards. Two things follow from that:
+//
+//   - The first stack and other blocks of a new process can lie in the ranges before its first instruction, so starting the program once more
+//     does not help. Then the second program file does, whose header makes Wine keep the low addresses free: tools/for_wine.py says how.
+//   - Later, Wine's memory would grow into places where the game has nothing and an access has to fail. The worst are the hardware
+//     registers: without the exception the timers of the game stand still. So these places are taken as well.
+//
+// On Windows all of this is left out. No code of Wine is used here.
+constexpr Part hardware{{0x10000000, 0x20000000}, "the PS2's hardware"};
+constexpr Range to_keep_empty[] = {{0x00010000, 0x32010000}, {0x80000000, 0xC0000000}}; // the second one: the views of the PS2's kernel
+
+const char *wine_version() // null on Windows
+{
+    static const char *const version = [] {
+        const auto ask = reinterpret_cast<const char *(*)()>(reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version")));
+        return ask ? ask() : nullptr;
+    }();
+    return version;
+}
+
+// Under Wine: what to try, for the end of a sentence that says why the game cannot run. Nothing on Windows.
+std::string advice()
+{
+    return wine_version() ? std::string(" This is Wine ") + wine_version() + ". Please try Proton 10 or newer, or another version of Wine." : "";
+}
+
 // These two came with Windows 10 1803. They can reserve a range as a placeholder that is later exchanged for memory without
 // ever being free in between, in this process and in another one. Asked for by name, so that an older Windows gets a sentence.
 using VirtualAlloc2Type = void *(WINAPI *)(HANDLE, void *, SIZE_T, ULONG, ULONG, MEM_EXTENDED_PARAMETER *, ULONG);
@@ -33,7 +61,7 @@ template <class T> T windows_function(const char *name)
 {
     auto address = GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), name);
     if (!address)
-        throw std::runtime_error(std::string("This program needs Windows 10 version 1803 or newer (") + name + " is missing).");
+        throw std::runtime_error(std::string("This program needs Windows 10 version 1803 or newer (") + name + " is missing)." + advice());
     return reinterpret_cast<T>(reinterpret_cast<void *>(address));
 }
 
@@ -51,7 +79,8 @@ std::string narrow(const std::wstring &text)
 // One sentence: what lies in the range of the process?
 std::string occupant(HANDLE process, const Part &part)
 {
-    char text[160];
+    const std::string system = wine_version() ? "Wine" : "Windows";
+    char text[120];
     for (std::uint64_t a = part.range.start; a < part.range.end;) {
         MEMORY_BASIC_INFORMATION info{};
         if (!VirtualQueryEx(process, address_of(static_cast<Address>(a)), &info, sizeof info))
@@ -61,22 +90,44 @@ std::string occupant(HANDLE process, const Part &part)
             wchar_t name[MAX_PATH];
             if (info.Type != MEM_PRIVATE) {
                 DWORD length = K32GetMappedFileNameW(process, info.BaseAddress, name, MAX_PATH);
-                what = length ? narrow(std::wstring(name, length)) : "a shared memory";
+                const std::wstring path(name, length);
+                what = length ? narrow(path.substr(path.rfind(L'\\') + 1)) : "a shared memory"; // the name says enough without its folders
             }
-            std::snprintf(text, sizeof text, "Windows has put %.60s at 0x%08llX, where %s has to be.", what.c_str(),
-                          static_cast<unsigned long long>(a), part.what);
-            return text;
+            std::snprintf(text, sizeof text, " at 0x%08llX, where %s has to be.", static_cast<unsigned long long>(a), part.what);
+            return system + " has put " + what + text;
         }
         a = reinterpret_cast<std::uint64_t>(info.BaseAddress) + info.RegionSize;
     }
-    std::snprintf(text, sizeof text, "Windows refused 0x%08X, where %s has to be (error %lu).", part.range.start, part.what,
-                  GetLastError());
-    return text;
+    std::snprintf(text, sizeof text, " refused 0x%08X, where %s has to be (error %lu).", part.range.start, part.what, GetLastError());
+    return system + text;
+}
+
+// Reserves a place for good. Not with VirtualAllocEx: that name would stand in the list of Windows functions of ae3-port.exe, where virus
+// scanners know it from programs that hide in other ones. VirtualAlloc2 can do the same, and it is asked for by name anyway.
+bool take(HANDLE process, std::uint64_t start, std::uint64_t size)
+{
+    return windows_function<VirtualAlloc2Type>("VirtualAlloc2")(process, at<void>(start), size, MEM_RESERVE, PAGE_NOACCESS, nullptr, 0);
+}
+
+// Reserves what is still free there. What Wine has there already stays.
+void keep_empty(HANDLE process, Range range)
+{
+    constexpr std::uint64_t step = 0x10000; // a reservation can only start at a multiple of it
+    MEMORY_BASIC_INFORMATION info{};
+    for (std::uint64_t a = range.start; a < range.end && VirtualQueryEx(process, at<void>(a), &info, sizeof info);) {
+        const std::uint64_t next = reinterpret_cast<std::uint64_t>(info.BaseAddress) + info.RegionSize;
+        const std::uint64_t first = (a + step - 1) / step * step, end = std::min<std::uint64_t>(next, range.end);
+        if (info.State == MEM_FREE && first < end)
+            take(process, first, end - first);
+        a = next;
+    }
 }
 
 // Reserves every range in the process. Returns what is in the way, or nothing. Takes nothing if it cannot take all.
 std::string reserve(HANDLE process)
 {
+    if (wine_version() && !take(process, hardware.range.start, hardware.range.size()))
+        return occupant(process, hardware);
     auto allocate = windows_function<VirtualAlloc2Type>("VirtualAlloc2");
     for (size_t i = 0; i < std::size(parts); i++) {
         const Range &r = parts[i].range;
@@ -85,8 +136,13 @@ std::string reserve(HANDLE process)
         std::string problem = occupant(process, parts[i]);
         while (i--)
             VirtualFreeEx(process, address_of(parts[i].range.start), 0, MEM_RELEASE);
+        if (wine_version())
+            VirtualFreeEx(process, address_of(hardware.range.start), 0, MEM_RELEASE);
         return problem;
     }
+    if (wine_version())
+        for (const Range &range : to_keep_empty)
+            keep_empty(process, range);
     return {};
 }
 
@@ -138,6 +194,15 @@ void (*no_space_handler)(const std::string &);
     ExitProcess(2);
 }
 
+constexpr std::wstring_view wine_ending = L"-wine.exe"; // of the file that tools/for_wine.py makes from a program
+
+std::wstring this_program()
+{
+    std::wstring name(32768, L'\0');
+    name.resize(GetModuleFileNameW(nullptr, name.data(), static_cast<DWORD>(name.size())));
+    return name;
+}
+
 DWORD windows_access(Access access)
 {
     switch (access) {
@@ -164,7 +229,10 @@ void protect(Range pages, Access access)
         throw std::runtime_error("Windows did not change the protection of the game's memory.");
 }
 
-Process start_reserved(const std::wstring &command, void *in, void *out, void *error, std::uint32_t priority)
+namespace {
+
+// Starts the command, stopped before its first instruction. program: the file, if it is not the one that the command names
+PROCESS_INFORMATION start_stopped(const std::wstring &program, const std::wstring &command, void *in, void *out, void *error, std::uint32_t priority)
 {
     STARTUPINFOEXW start{};
     start.StartupInfo.cb = sizeof start;
@@ -180,27 +248,45 @@ Process start_reserved(const std::wstring &command, void *in, void *out, void *e
     start.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(room.data());
     if (!InitializeProcThreadAttributeList(start.lpAttributeList, 1, 0, &size) ||
         !UpdateProcThreadAttribute(start.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof job, nullptr, nullptr))
-        throw std::runtime_error("Windows did not prepare another process, error " + std::to_string(GetLastError()) + ".");
+        throw std::runtime_error("Windows did not prepare another process, error " + std::to_string(GetLastError()) + "." + advice());
     PROCESS_INFORMATION made{};
     std::wstring line = command; // CreateProcess writes into it
     SetEnvironmentVariableW(reserved_mark, L"1");
-    BOOL ok = CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | priority,
-                             nullptr, nullptr, &start.StartupInfo, &made);
+    BOOL ok = CreateProcessW(program.empty() ? nullptr : program.c_str(), line.data(), nullptr, nullptr, TRUE,
+                             CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | priority, nullptr, nullptr, &start.StartupInfo, &made);
     DWORD code = GetLastError();
     DeleteProcThreadAttributeList(start.lpAttributeList);
     SetEnvironmentVariableW(reserved_mark, nullptr);
     if (!ok)
-        throw std::runtime_error("Windows did not start the program again, error " + std::to_string(code) + ".");
-    std::string problem = reserve(made.hProcess);
-    if (!problem.empty()) {
+        throw std::runtime_error("Windows did not start the program again, error " + std::to_string(code) + "." + advice());
+    return made;
+}
+
+} // namespace
+
+Process start_reserved(const std::wstring &command, void *in, void *out, void *error, std::uint32_t priority)
+{
+    for (std::wstring program;;) {
+        const PROCESS_INFORMATION made = start_stopped(program, command, in, out, error, priority);
+        std::string problem = reserve(made.hProcess);
+        if (problem.empty()) {
+            ResumeThread(made.hThread);
+            CloseHandle(made.hThread);
+            return {made.hProcess, made.dwProcessId};
+        }
         TerminateProcess(made.hProcess, 2);
         CloseHandle(made.hThread);
         CloseHandle(made.hProcess);
-        throw std::runtime_error(problem + " This was also so in a fresh process, so the game cannot run here.");
+        const std::wstring own = this_program(), second = own.substr(0, own.rfind(L'.')).append(wine_ending);
+        if (own.ends_with(wine_ending)) // somebody has started it by hand
+            throw std::runtime_error("This file is only for Proton on Linux, where the other one starts it by itself. Please start the one without \"-wine\" in its name.");
+        problem += " This was also so in a fresh process, so the game cannot run here.";
+        if (!wine_version() || !program.empty())
+            throw std::runtime_error(problem + advice());
+        if (GetFileAttributesW(second.c_str()) == INVALID_FILE_ATTRIBUTES)
+            throw std::runtime_error(problem + " On Linux the port needs a second file, and it is not there: " + narrow(second));
+        program = second;
     }
-    ResumeThread(made.hThread);
-    CloseHandle(made.hThread);
-    return {made.hProcess, made.dwProcessId};
 }
 
 void on_no_space(void (*handler)(const std::string &)) { no_space_handler = handler; }

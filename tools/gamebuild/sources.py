@@ -9,7 +9,9 @@ kept here, the others steer how the old compiler arranged its instructions, or w
 import os
 import pathlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+
+from .versions import SWITCH
 
 LANGUAGES = {".c": "c", ".cpp": "cpp", ".S": "asm"}
 INCLUDED = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"/]+\.(?:c|cpp))"', re.M)
@@ -20,6 +22,9 @@ DEFINED = re.compile(r"(?<![\w.>:~])(~?[A-Za-z_]\w*(?:\s*::\s*~?[A-Za-z_]\w*)*)\
 OLD_STYLE = re.compile(r"\b([A-Za-z_]\w*)\s*\([\w\s,]*\)\s*(?:[A-Za-z_][\w\s*,\[\]]*;\s*)+\{")
 SECOND_NAME = re.compile(r"\b([A-Za-z_]\w*)\s*\([^;{}]*\)\s*__attribute__\s*\(\(\s*alias\b")
 GIVEN_NAME = re.compile(r'\b(?:__)?asm(?:__)?\s*\(\s*"([A-Za-z_]\w{3,})"\s*\)')
+INCLUDE_LINE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*["<](?:[^">\n]*/)?([^">/\n]+)[">]', re.M)
+GLOBAL_POINTER = "gp"  # this mark is no name of a file
+PINNED_POINTER = re.compile(r'"\$?(?:gp|28)"')
 NO_NAMES = {"if", "while", "for", "switch", "catch", "return", "sizeof", "__attribute__", "asm", "__asm__", "throw", "defined"}
 KEPT_FLAGS = ("-nostdinc++", "-fno-rtti", "-fno-elide-constructors")
 
@@ -48,6 +53,33 @@ def defines(text):
     text = NO_CODE.sub(" ", text)
     found = [name for pattern in (DEFINED, OLD_STYLE, SECOND_NAME, GIVEN_NAME) for name in pattern.findall(text)]
     return sorted({re.sub(r"\s+", "", name) for name in found} - NO_NAMES)
+
+
+def marks(text):
+    """What can make a text another one in another version of the game: a switch, the register gp, and the files that it includes, by the last
+    part of their names."""
+    found = set(INCLUDE_LINE.findall(text))
+    found.update(mark for mark, there in ((SWITCH, SWITCH in text), (GLOBAL_POINTER, PINNED_POINTER.search(text))) if there)
+    return sorted(found)
+
+
+def reaching(files, mark):
+    """The names of the files that have a mark, and of those that include such a file. files: {last part of a name: its marks}"""
+    found = {mark}
+    while more := {name for name, own in files.items() if name not in found and not found.isdisjoint(own)}:
+        found |= more
+    return found
+
+
+def for_version(source, own, reach, version):
+    """The source with the options that it needs in this version. A source that has no switch and reaches none in its headers stays as it is:
+    then the result for the American version is good for all. own: its marks; reach: {mark: what reaching() says about it}, for both."""
+    if version.is_base:
+        return source
+    flags = version.define if not reach[SWITCH].isdisjoint(own) else ()
+    if not reach[GLOBAL_POINTER].isdisjoint(own):
+        flags = (*flags, f"-D__EE_GP=0x{version.global_pointer:08X}")
+    return replace(source, flags=(*source.flags, *flags)) if flags else source
 
 
 def kept_flags(text):

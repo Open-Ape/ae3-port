@@ -177,6 +177,7 @@ std::optional<DiscImage::File> DiscImage::find(std::string_view path)
     while (!path.empty()) {
         const std::string_view name = path.substr(0, path.find('/'));
         path.remove_prefix(std::min(path.size(), name.size() + 1));
+        if (here.size > (1u << 20)) return {};
         std::vector<std::uint8_t> directory((here.size + sector_size - 1) / sector_size * sector_size);
         if (directory.empty() || !read(here.sector, static_cast<std::uint32_t>(directory.size() / sector_size), directory.data()))
             return {};
@@ -187,6 +188,7 @@ std::optional<DiscImage::File> DiscImage::find(std::string_view path)
                 o = (o / sector_size + 1) * sector_size;
                 continue;
             }
+            if (record[0] < 33 + record[32] || record[0] > directory.size() - o) return {};
             std::string_view entry(reinterpret_cast<const char *>(record) + 33, record[32]);
             entry = entry.substr(0, entry.find(';')); // the version of the file
             if (same_name(entry, name)) {
@@ -205,7 +207,7 @@ std::string DiscImage::read_file(std::string_view path)
 {
     const auto file = find(path);
     if (!file)
-        throw std::runtime_error("The disc has no file " + std::string(path) + ". It has to be the American version of Ape Escape 3.");
+        throw std::runtime_error("The image of the disc has no file " + std::string(path) + ". Make it again from your disc.");
     std::string bytes((std::size_t{file->size} + sector_size - 1) / sector_size * sector_size, '\0');
     if (!read(file->sector, static_cast<std::uint32_t>(bytes.size() / sector_size), reinterpret_cast<std::uint8_t *>(bytes.data())))
         throw std::runtime_error("Cannot read " + std::string(path) + " from the disc.");

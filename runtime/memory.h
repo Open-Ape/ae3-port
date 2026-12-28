@@ -31,7 +31,8 @@ template <class T = std::uint8_t> T *at(std::uint64_t address)
 
 // Takes all ranges. If Windows has already put something into one of them, the program is started once more with the ranges
 // reserved before its first instruction; this call then waits for that process and ends with its result. If that fails
-// too, the program ends with one sentence that says what is in the way.
+// too, the program ends with one sentence that says what is in the way. Under Wine (Linux) there is one more try before that sentence,
+// with the program file that tools/for_wine.py has made: <this program>-wine.exe.
 void claim_address_space();
 void on_no_space(void (*handler)(const std::string &sentence)); // before it: gets that sentence too, for a program without a place to print it
 

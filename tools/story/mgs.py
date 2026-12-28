@@ -100,7 +100,7 @@ if __name__ == '__main__':
         yield from go_on(g, 6000, 'the hub')
         unlock(g)
         for t in range(10):
-            if g.scene() != 0x6ADE10:
+            if g.scene() != where(0x6ADE10):
                 break
             if not g.free():
                 yield from go_on(g, 1500, 'the talk at the desk')
@@ -121,14 +121,18 @@ if __name__ == '__main__':
             yield from press(g, 'left', after=40)
             yield from press(g, CROSS, after=200)
         g.say('left the hub: scene %08X' % g.scene())
+        named = []
         if 'area' in o:  # begins in another part: the table of the stages names it
-            for x in (0x6F9190, 0x6F91F0, 0x6FD8C0, 0x701010, 0x7012E0, g.u32(g.u32(0x691FD8) + 0x40 + 0x20)):
+            for x in (where(0x6F9190), where(0x6F91F0), where(0x6FD8C0), where(0x701010), where(0x7012E0), g.u32(g.u32(where(0x691FD8)) + 0x40 + 0x20)):
                 if g.ok(x) and g.text(x) == 'mgs1_a':
                     g.wr(x, o['area'].encode() + b'\0')
+                    named.append(x)
                     g.say('writes', o['area'], 'at %08X' % x)
         f = g.f
         while not (g.in_field() and g.area().startswith('mgs')) and g.f - f < 16000:
             yield from press(g, ('start', CROSS, CROSS)[(g.f // 60) % 3], hold=4, after=56)
+        for x in named:  # the game looks its first part up by this name when the way leads back into it
+            g.wr(x, b'mgs1_a\0')
         g.say('in the game: scene %08X' % g.scene(), g.area())
         yield from walk(g, int(o.get('each', '300')))
 

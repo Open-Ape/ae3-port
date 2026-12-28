@@ -22,7 +22,7 @@ import zlib
 
 from . import build, check_interfaces, facts, fixes, ir, passes, r5900, sources, toolchain
 from .build import Job
-from .data_map import DataMap
+from .data_map import DataMap, file_of
 from .symbols import Symbols
 
 ROWS = (tuple(["a0", "a1", "a2", "a3", "t0", "t1", "t2", "t3"]), tuple(f"f{12 + i}" for i in range(8)))
@@ -87,11 +87,12 @@ def optimised(options, wanted):
     """{PS2 address: passed()} for the functions of the sources that hold one of these addresses."""
     game = json.loads((options.image / "game.json").read_text(encoding="utf-8"))
     settings = argparse.Namespace(decomp=options.decomp, out=options.image, cache=options.cache, arith=game["arithmetic"], link=game["link"], only=None,
-                                  unset="zero", jobs=options.jobs, data_map=None, commit=game["decompilation"], keep=False)
+                                  unset="zero", jobs=options.jobs, data_map=None, commit=game["decompilation"], keep=False,
+                                  version=game["version"])
     run = build.Build(settings)
-    run.symbols, run.data_map = Symbols.load(run.tree), DataMap()
+    run.symbols, run.data_map = Symbols.load(run.tree, version=run.version), DataMap(file_of(run.version.name))
     run.sources, extras = sources.list_sources(run.tree)
-    run.read_sources()
+    run.read_sources(extras)
     run.compile_sources(extras, fixes.place(fixes.load(), run.defined, run.symbols, run.source_text)[0])
     program = facts.Program({name: r["facts"] for name, r in run.modules.items()}, run.symbols)
     functions = collections.defaultdict(list)
@@ -126,7 +127,7 @@ def main():
     here = optimised(options, set(there))
     lines = [("pointer", f"{start:08X}", register, f"{image.name(start)[9:]}: {text}") for start, calls in there.items() if start in here
              for register, text in lines_of(calls, here[start], need, tables, image.declared.get(start, 0))]
-    known = check_interfaces.load_known()
+    known = check_interfaces.load_known(image.version)
     new = [line for line in lines if line[:3] not in known]
     print(f"{sum(map(len, there.values()))} calls through pointers in {len(there)} functions; pointer: {len(lines)}, {len(new)} of them new")
     print("".join(f"{kind} {start} {register}  {text}\n" for kind, start, register, text in new), end="")

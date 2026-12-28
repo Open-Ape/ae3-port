@@ -1,8 +1,8 @@
 name: Whole port
 
 # From a clean clone to the finished port with the one command of docs/BUILDING.md: the program, and the game compiled from the public
-# decompilation. No file of the game is needed. The same sources with the same clang give the same bytes everywhere: the image is made
-# on Windows and on Linux and compared, and anybody can compare it with the one in a download.
+# decompilation, once for the disc of each region. No file of the game is needed. The same sources with the same clang give the same bytes
+# everywhere: the three images are made on Windows and on Linux and compared, and anybody can compare them with those in a download.
 on:
   push:
     branches: [main, public]
@@ -27,7 +27,7 @@ jobs:
       - uses: ./.github/actions/clang
       - run: python build.py --test
       - shell: bash
-        run: cd build/ae3-port && sha256sum ae3-port.exe image/* | tee -a "$GITHUB_STEP_SUMMARY"
+        run: cd build/ae3-port && sha256sum ae3-port.exe image/*/* | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
           name: ae3-port-windows-x64
@@ -38,10 +38,10 @@ jobs:
           name: logs
           path: |
             build/game/*.log
-            build/game/image/reports
+            build/game/image*/reports
 
   linux:
-    name: Game image (Linux)
+    name: Game images (Linux)
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -50,14 +50,17 @@ jobs:
       - run: |
           git clone https://github.com/Open-Ape/ae3-decomp build/ae3-decomp
           commit=$(python3 -c "import json; print(json.load(open('decomp.lock'))['commit'])")
-          cd tools && python3 -m gamebuild.commit --repository ../build/ae3-decomp --commit "$commit" --work ../build/game --jobs 4
-      - run: sha256sum build/game/image/game.elf build/game/image/game.json | tee -a "$GITHUB_STEP_SUMMARY"
+          cd tools
+          for disc in SCUS_975.01 SCES_536.42 SCPS_150.96; do   # one after the other: what is the same for all of them is compiled once
+            python3 -m gamebuild.commit --repository ../build/ae3-decomp --commit "$commit" --version "$disc" --work ../build/game --jobs 4
+            folder=../build/game/image; [ "$disc" = SCUS_975.01 ] || folder="$folder-$disc"
+            mkdir -p "../build/images/$disc" && cp "$folder/game.elf" "$folder/game.json" "../build/images/$disc/"
+          done
+      - run: cd build/images && sha256sum */* | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
-          name: image-linux
-          path: |
-            build/game/image/game.elf
-            build/game/image/game.json
+          name: images-linux
+          path: build/images
 
   same:
     name: The same bytes on both
@@ -66,4 +69,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
       - run: |
-          for file in game.elf game.json; do cmp "ae3-port-windows-x64/image/$file" "image-linux/$file" && echo "$file: the same"; done
+          for disc in SCUS_975.01 SCES_536.42 SCPS_150.96; do for file in game.elf game.json; do
+            cmp "ae3-port-windows-x64/image/$disc/$file" "images-linux/$disc/$file"   # a difference ends the job here
+            echo "$disc/$file: the same"
+          done; done

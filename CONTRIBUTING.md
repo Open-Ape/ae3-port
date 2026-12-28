@@ -5,7 +5,7 @@ something large, so that nobody does the same thing twice. Read [LEGAL.md](LEGAL
 
 ## What helps most
 
-1. **Reports.** We know of four PCs on which the port was played so far. That it works on yours is worth a line, too: processor, graphics card, version of Windows, controller, how far you came. If it stopped,
+1. **Reports.** The European and the Japanese version were played by hand for only half an hour in all so far, so every hour with one of them helps. We know of five PCs on which the port was played so far. That it works on yours is worth a line, too: processor, graphics card, version of Windows, controller, how far you came. If it stopped,
    attach the folder that the message names; with it the same moment can be played again.
 2. **The decompilation.** Readable names and types in [ae3-decomp](https://github.com/Open-Ape/ae3-decomp) end up here with the next commit in `decomp.lock`.
 3. **What the list says.** [Known not to work, and not tried yet](README.md#tried-and-not-tried-yet).
@@ -15,7 +15,7 @@ something large, so that nobody does the same thing twice. Read [LEGAL.md](LEGAL
 
 | What is wrong | Where |
 |---|---|
-| The game's code does something else than the original, or passes too few arguments | In [ae3-decomp](https://github.com/Open-Ape/ae3-decomp), if all versions still match there; otherwise in `game/fixes/sources.txt`, with the reason |
+| The game's code does something else than the original, or passes too few arguments | In [ae3-decomp](https://github.com/Open-Ape/ae3-decomp), if all versions still match there; otherwise in `game/fixes/sources.txt`, with the reason. It counts for all three versions of the game, so compile all three |
 | The compiler for the PC reads a source in another way than the old one | A rule in `tools/gamebuild/`, with a test |
 | Something around the game: picture, sound, disc, controllers, time | The part with that name |
 | The original does it as well | `docs/original-mistakes.md`. The port keeps it |

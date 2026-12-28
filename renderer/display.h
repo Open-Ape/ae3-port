@@ -12,6 +12,7 @@ namespace renderer {
 // one line apart.
 struct DisplayRegisters {
     std::uint64_t pmode = 0, smode2 = 0, dispfb1 = 0, display1 = 0, dispfb2 = 0, display2 = 0;
+    bool pal = false; // for a European television, where the middle lies elsewhere
 };
 
 struct Display {

@@ -18,8 +18,9 @@ import zlib
 from concurrent.futures import ProcessPoolExecutor
 
 from . import eelib, elf, facts, fixes, frontend, ir, link, passes, report, sources, toolchain
-from .data_map import FILE as DATA_MAP, DataMap
-from .symbols import ADDRESS_NAME, END_OF_CODE, Symbols
+from .data_map import DataMap, file_of
+from .symbols import END_OF_CODE, Symbols, has_address
+from .versions import Version
 
 OBJECT_FLAGS = ["--target=x86_64-pc-linux-gnux32", "-msse4.1", "-O2", "-fno-strict-aliasing", "-fwrapv",
                 "-ffp-contract=off", "-fno-exceptions", "-fno-rtti", "-mno-red-zone", "-fno-stack-protector", "-fno-pic",
@@ -28,8 +29,8 @@ HELPERS = [fixes.FOLDER / "support.c", fixes.FOLDER / "assembly.s"]
 PC_VERSIONS = [fixes.FOLDER / "assembly.s", eelib.MOVIES]  # they say themselves how their functions are called
 ASSEMBLY_FUNCTION = re.compile(r"^LEAF\((\w+)\)", re.M)
 RULES_CODE = ("textrules", "folding", "fixes", "frontend", "ir", "facts", "convention", "signatures")
-PASSES_CODE = ("ir", "passes", "members", "order", "wide", "calls", "convention", "signatures", "facts", "symbols", "mangling", "elf",
-               "data", "folding")
+PASSES_CODE = ("ir", "passes", "members", "order", "wide", "calls", "convention", "signatures", "facts", "symbols", "versions", "mangling",
+               "elf", "data", "folding")
 
 
 def digest(*parts):
@@ -134,14 +135,14 @@ class Memory:
             pass  # no last run, or its file is damaged: everything is looked at again
 
     def text(self, tree, name):
-        """(hash of a source's content, names of the sources that it includes, names of the functions that it may define)"""
+        """(hash of a source's content, names of the sources that it includes, names of the functions that it may define, its marks)"""
         path = tree / name
         state = path.stat()
         known = self.old["texts"].get(name)
-        if not known or known[:2] != [state.st_mtime_ns, state.st_size] or len(known) != 5:
+        if not known or known[:2] != [state.st_mtime_ns, state.st_size] or len(known) != 6:
             data = path.read_bytes()
             text = data.decode("utf-8", "replace")
-            known = [state.st_mtime_ns, state.st_size, digest(data), sources.INCLUDED.findall(text), sources.defines(text)]
+            known = [state.st_mtime_ns, state.st_size, digest(data), sources.INCLUDED.findall(text), sources.defines(text), sources.marks(text)]
         self.new["texts"][name] = known
         return known[2:]
 
@@ -168,9 +169,11 @@ class Build:
         self.out = pathlib.Path(options.out).resolve()
         self.cache = pathlib.Path(options.cache).resolve() if options.cache else self.out / "cache"
         self.exact = options.arith == "exact"
+        self.version = Version.load(self.tree, options.version)
         self.start = time.time()
         self.modules, self.objects, self.failed = {}, {}, {}
-        name = f"last-{options.arith}-{digest(options.only or '')[:8]}{'-mark' * (options.unset == 'mark')}.json.z"
+        name = f"last-{options.arith}-{digest(options.only or '')[:8]}{'-mark' * (options.unset == 'mark')}" \
+               f"{'' if self.version.is_base else '-' + self.version.name}.json.z"
         self.memory = Memory(self.cache / name)
 
     def say(self, text):
@@ -182,12 +185,13 @@ class Build:
             yield from pool.map(function, tasks, chunksize=32)
 
     def run(self):
-        self.symbols, self.data_map = Symbols.load(self.tree), DataMap(self.options.data_map or DATA_MAP)
+        self.symbols = Symbols.load(self.tree, version=self.version)
+        self.data_map = DataMap(self.options.data_map or file_of(self.version.name))
         if self.data_map.commit != self.options.commit:
             self.say(f"The map of the data was made for the commit {self.data_map.commit}: strings and tables that are new stay in the "
                      "image. Make it again with data_map.py.")
         self.sources, extras = sources.list_sources(self.tree)
-        self.read_sources()
+        self.read_sources(extras)
         corrections, self.problems = fixes.place(fixes.load(), self.defined, self.symbols, self.source_text)
         if self.options.only:
             self.sources = select(self.sources, self.options.only, self.symbols, self.defined)
@@ -202,7 +206,7 @@ class Build:
             self.problems += without_source(self.symbols, self.known_functions())
         self.link()
         report.write(self)
-        self.say(f"code and data of the image: {link.loaded(self.out / 'game.elf')}")
+        self.say(f"code and data of the image: {link.loaded((self.out / 'game.elf').read_bytes())}")
         self.memory.save()
         self.problems += [f"{name} does not compile: {result['errors'][0]}" for name, result in sorted(self.failed.items())]
         report.save(self.out / "reports" / "problems.txt", "".join(f"{problem}\n" for problem in self.problems))
@@ -216,12 +220,25 @@ class Build:
         path = self.tree / name
         return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
 
-    def read_sources(self):
-        """What the texts say without a compiler: .texts {source: (hash, included sources, functions)} and .defined {name of a
-        function: the sources that may define it}."""
+    def read_sources(self, extras):
+        """What the texts say without a compiler: .texts {source: (hash, included sources, functions, marks)} and .defined {name of a
+        function: the sources that may define it}. Sources that are not the same in every version get the option for this one."""
         self.texts = {s: self.memory.text(self.tree, s.name) for s in self.sources if s.language != "asm"}
+        if not self.version.is_base:
+            files = {}
+            for name in [*(p.relative_to(self.tree).as_posix() for p in (self.tree / "include").rglob("*") if p.is_file()),
+                         *(f"{folder}/{name}" for folder, names in extras.items() for name in names)]:
+                own = files.setdefault(name.rsplit("/", 1)[-1], set())  # two files of one name count as one
+                own.update(sources.marks(self.source_text(name)))
+            for s, (*_, own) in self.texts.items():
+                files.setdefault(s.file, set()).update(own)  # a source can include another one
+            reach = {mark: sources.reaching(files, mark) for mark in (sources.SWITCH, sources.GLOBAL_POINTER)}
+            own_options = {s: sources.for_version(s, known[-1], reach, self.version) for s, known in self.texts.items()}
+            self.sources = [own_options.get(s, s) for s in self.sources]
+            self.texts = {own_options[s]: known for s, known in self.texts.items()}
+            self.say(f"{sum(s != new for s, new in own_options.items())} sources are not the same in every version")
         self.defined = {}
-        for source, (_, _, functions) in self.texts.items():
+        for source, (_, _, functions, _) in self.texts.items():
             for name in functions:
                 self.defined.setdefault(name, []).append(source.name)
 
@@ -244,7 +261,8 @@ class Build:
     def compile_modules(self):
         """Step 3."""
         mark = self.options.unset == "mark"
-        passes_key = digest(toolchain.version(), own_code(PASSES_CODE), OBJECT_FLAGS, self.exact, mark)
+        # An address that only the text of an asm statement names is no part of the view, so the versions share nothing here.
+        passes_key = digest(toolchain.version(), own_code(PASSES_CODE), OBJECT_FLAGS, self.exact, mark, self.version.name)
         built = {s.name: (s.old, s.unchecked, s.no_jumps) for s in self.sources}
         functions = {}
         for address, (source, _) in self.program.owner.items():
@@ -294,12 +312,12 @@ class Build:
                     self.asm[key]["uses"] += entry["uses"]
                 else:
                     self.asm[key] = dict(entry)
-        self.ee_objects, self.ee_notes = eelib.build(self.out, self.asm, self.exact)
+        self.ee_objects, self.ee_notes = eelib.build(self.out, self.asm, self.exact, self.version)
         self.ee_reasons = eelib.reasons(self.out)
         for note in self.ee_notes:
             self.say(note)
-        extra = [*link.compile_helpers(self.out, HELPERS), *self.ee_objects]
-        self.pc_versions = {address: entry for source in PC_VERSIONS for address, entry in link.pc_versions(source).items()}
+        extra = [*link.compile_helpers(self.out, [link.helper(self.out, source, self.version) for source in HELPERS]), *self.ee_objects]
+        self.pc_versions = {address: entry for source in PC_VERSIONS for address, entry in link.pc_versions(source, self.version).items()}
         needed, offered = set(), set()
         for r in self.objects.values():
             needed.update(r["needs"])
@@ -320,16 +338,16 @@ def without_source(symbols, known):
     """Sentences about functions that config/ lists and no source defines. It happens when a name changes in one of the two places only: then the image
     has nothing at that address. known: the addresses of all functions that a source is about. A name such as func_00100000 cannot get lost."""
     lost = sorted((address, name) for name, address in symbols.addresses.items()
-                  if symbols.kinds.get(name) == "func" and address not in known and not ADDRESS_NAME.match(name))
+                  if symbols.kinds.get(name) == "func" and address not in known and not has_address(name))
     return [f"config/ has the function {name} at {address:08X}, and no source defines it" for address, name in lost]
 
 
 def select(listed, only, symbols, defined):
-    """Sources whose name contains the text, or those that define the function of that name or PS2 address."""
+    """Sources whose name contains the text, or those that define the function of that name or American address."""
     chosen = [s for s in listed if only in s.name]
     if chosen:
         return chosen
-    address = symbols.address(only) or (int(only, 16) if re.fullmatch("[0-9A-F]{8}", only) else None)
+    address = symbols.american_address(only) or (int(only, 16) if re.fullmatch("[0-9A-F]{8}", only) else None)
     names = {only, *(symbols.spellings(address) if address else ())}
     wanted = {source for name in names for source in defined.get(name, ())}
     if not wanted:

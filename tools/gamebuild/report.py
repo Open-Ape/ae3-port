@@ -113,7 +113,8 @@ def write(build):
         "remarks about calls": dict(sorted(collections.Counter(remark[3] for remark in remarks).items())),
         "code bytes": sum(f["size"] for f in functions.values()), "image bytes": len(data)}
     game = {
-        "decompilation": build.options.commit, "arithmetic": build.options.arith, "link": build.options.link,
+        "decompilation": build.options.commit, "version": build.version.name, "places": build.version.table(),
+        "arithmetic": build.options.arith, "link": build.options.link,
         "image_base": f"{link.IMAGE_BASE:08X}", "runtime_missing": f"{link.RUNTIME_MISSING:08X}", "totals": totals,
         "functions": functions, "missing": pieces,
         "missing_data": {name: f"{address:08X}" for name, address in build.missing_data.items()},
@@ -121,12 +122,14 @@ def write(build):
         "rules": {name: r["rules"] for name, r in sorted(build.modules.items()) if r["rules"]}}
     save(build.out / "game.json", json.dumps(game, indent=1, sort_keys=True) + "\n")
     lists(build, pieces, kept)
-    items = {"commit": build.options.commit, "sources": {source: r["items"] for source, r in build.objects.items() if r["items"]},
+    items = {"commit": build.options.commit, "version": build.version.name, "sources": {source: r["items"] for source, r in build.objects.items() if r["items"]},
              "first": {source: f"{build.first[source]:08X}" for source, r in build.objects.items() if r["items"] and source in build.first}}
     (build.out / "data").mkdir(exist_ok=True)
     (build.out / "data" / "items.json.z").write_bytes(zlib.compress(json.dumps(items).encode("utf-8"), 6))  # for data_map.py
     modules = {"sources": {s.name: [build.modules[s.name]["key"], s.old] for s in build.sources if s.name in build.modules},
-               "names": {name: f"{address:08X}" for name, address in {**build.program.found, **build.symbols.addresses}.items()}}
+               "names": {name: f"{address:08X}" for name, address in {**build.program.found, **build.symbols.addresses}.items()},
+               "absent": sorted({f[0] for name, r in build.modules.items() for f in r["facts"]["functions"]
+                                 if f[1] == "strong" and build.program.absent(f[0], name)})}
     (build.out / "data" / "modules.json.z").write_bytes(zlib.compress(json.dumps(modules).encode("utf-8"), 6))  # for check_interfaces.py
     save(build.out / "reports" / "calls.txt", calls(remarks))
     save(build.out / "reports" / "unset-variables.txt", "".join(f"{source}  {name}  {kind}\n" for source, name, kind in unset))

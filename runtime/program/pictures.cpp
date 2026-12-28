@@ -1,5 +1,6 @@
 #include "pictures.h"
 
+#include "clock.h"
 #include "graphics.h"
 #include "hardware.h"
 #include "log.h"
@@ -63,7 +64,7 @@ void Pictures::field()
         return;
     const auto &r = hardware.picture_registers(); // PMODE, SMODE1, SMODE2, SRFSH, SYNCH1, SYNCH2, SYNCV, DISPFB1, DISPLAY1, DISPFB2, DISPLAY2
     try {
-        const auto image = renderer::show(parts_->memory, renderer::decode_display({r[0], r[2], r[7], r[8], r[9], r[10]}), now % 2 == 0);
+        const auto image = renderer::show(parts_->memory, renderer::decode_display({r[0], r[2], r[7], r[8], r[9], r[10], PictureClock::standard() == PictureClock::Standard::pal}), now % 2 == 0);
         const auto file = parts_->folder / ("field-" + std::to_string(1'000'000 + now).substr(1) + ".png");
         write_png(file.string(), image);
         tell("Picture %s: %u x %u", file.filename().string().c_str(), image.width, image.height);

@@ -1,4 +1,6 @@
-// usage: compare_file3 <folder with file3.irx> [number of sessions] [first seed]
+// usage: compare_file3 <folder with file3.irx or file.irx> [number of sessions] [first seed]
+//
+// file.irx is the earlier module of the Japanese disc: if the folder has it, it is the one that is compared.
 //
 // The original module in ps2xIOP and services::File3 get the same requests and the same disc; everything that leaves
 // them must be the same: reads of the disc, copies into the main memory, commands, and their order. Requests come while
@@ -27,6 +29,8 @@ namespace {
 using namespace services;
 using services::tests::ArchiveFile;
 using services::tests::MadeArchive;
+using services::tests::load_request;
+using services::tests::open_request;
 using services::tests::request;
 
 constexpr std::uint32_t ring_bytes = 0x2000, answer_number = 1, request_number = 1;
@@ -113,8 +117,9 @@ private:
 
 class Original final : public Side, public ps2x::iop::IopHost {
 public:
-    explicit Original(const std::string& folder) : folder_(folder), iop_(*this) {
-        if (iop_.loadModule("file3.irx").moduleId <= 0) throw std::runtime_error("cannot load file3.irx");
+    Original(const std::string& folder, File3::Format format) : folder_(folder), iop_(*this) {
+        const std::string name = format == File3::Format::file ? "file.irx" : "file3.irx";
+        if (iop_.loadModule(name).moduleId <= 0) throw std::runtime_error("cannot load " + name);
     }
     std::uint32_t allocate(std::uint32_t size) { return iop_.allocateMemory(size, 256); }
     void set_register(std::uint32_t index, std::uint32_t value) override {
@@ -190,8 +195,8 @@ private:
 
 class Ours final : public Side, public ae3::Outside {
 public:
-    explicit Ours(bool like_the_console)
-        : board_(*this, timing(like_the_console)), drive_(board_), file3_(board_, drive_, {}) {}
+    Ours(File3::Format format, bool like_the_console)
+        : board_(*this, timing(like_the_console)), drive_(board_), file3_(board_, drive_, {}, format) {}
 
     void place(std::uint32_t address, std::uint32_t size) {
         if (board_.heap().allocate(Heap::Place::at_address, size,
@@ -256,8 +261,8 @@ private:
 // Requests as the game sends them, and others. It knows the open files from the answers of our side.
 class Player {
 public:
-    Player(const MadeArchive& archive, Ours& side, std::uint32_t region, unsigned seed, bool strange)
-        : archive_(archive), side_(side), region_(region), random_(seed), strange_(strange), anywhere_(seed % 4 == 0) {}
+    Player(File3::Format format, const MadeArchive& archive, Ours& side, std::uint32_t region, unsigned seed, bool strange)
+        : format_(format), archive_(archive), side_(side), region_(region), random_(seed), strange_(strange), anywhere_(seed % 4 == 0) {}
 
     std::vector<Batch> batches;
 
@@ -352,7 +357,7 @@ private:
                 batch.memory.emplace_back(from, list);
             }
             asked_[id] = file.size;
-            out(request(3, client, id, {1, 0x1FFu | 4u << 16, from, end}, path_of(file.path)));
+            out(open_request(format_, client, id, 4, path_of(file.path), from, end));
             break;
         }
         case 3: case 4:
@@ -396,14 +401,15 @@ private:
             const std::uint32_t from = chance(70) ? 0 : below(file.size + 1);
             const std::uint32_t bytes = second ? below(region_for_copies - 0x8000) : chance(80)
                 ? file.size - from : size_for(file.size);
-            out(request(11, client, id, {second ? region_ + below(0x700) * 16 : main, from, bytes,
-                4u | std::uint32_t{second} << 16}, path_of(file.path)));
+            out(load_request(client, id, {second ? region_ + below(0x700) * 16 : main, from, bytes, second}, 4,
+                path_of(file.path)));
             break;
         }
         default: out(request(13, client, id, {handle, chance(40)})); break;
         }
     }
 
+    File3::Format format_;
     const MadeArchive& archive_;
     Ours& side_;
     std::uint32_t region_;
@@ -451,12 +457,12 @@ MadeArchive make_archive(unsigned seed) {
     return MadeArchive(files);
 }
 
-bool session(const std::string& folder, unsigned seed, Totals& totals) {
+bool session(const std::string& folder, File3::Format format, unsigned seed, Totals& totals) {
     const MadeArchive archive = make_archive(seed);
     std::mt19937 random(seed);
     static constexpr std::uint32_t buffers[] = {128, 128, 128, 128, 64, 16, 31, 200, 7, 3};
     const std::uint32_t sectors = buffers[random() % std::size(buffers)];
-    Original original(folder);
+    Original original(folder, format);
     const auto index_bytes = static_cast<std::uint32_t>(archive.index().size());
     const std::uint32_t index = original.allocate(index_bytes), region = original.allocate(region_bytes);
     if (std::getenv("SHOW")) std::printf("seed %u: index %x %x region %x sectors %u\n", seed, index, index_bytes,
@@ -474,13 +480,13 @@ bool session(const std::string& folder, unsigned seed, Totals& totals) {
     const auto clear_buffer = [&](auto& side) { side.write(side.ring + ring_bytes, Bytes(sectors * 4096 + 16)); };
 
     // Ours first: its answers decide what is asked next.
-    Ours ours(false);
+    Ours ours(format, false);
     ours.place(index, index_bytes);
     ours.place(region, region_bytes);
     connect(ours);
     if (!ours.run() || ours.events.size() != 2) throw std::runtime_error("our FILE3 does not begin: " + ours.message);
     clear_buffer(ours);
-    Player player(archive, ours, region, seed, seed % 3 != 0);
+    Player player(format, archive, ours, region, seed, seed % 3 != 0);
     ours.during_read = [&] { if (player.chance(15) && player.ring_has_room()) ours.send(player.batch(false)); };
     const std::size_t steps = 40 + random() % 80;
     bool alive = true;
@@ -564,7 +570,7 @@ bool session(const std::string& folder, unsigned seed, Totals& totals) {
     }
 
     // The same with the console's times.
-    Ours slow(true);
+    Ours slow(format, true);
     slow.place(index, index_bytes);
     slow.place(region, region_bytes);
     connect(slow);
@@ -601,14 +607,16 @@ bool session(const std::string& folder, unsigned seed, Totals& totals) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::fprintf(stderr, "usage: compare_file3 <folder with file3.irx> [number of sessions] [first seed]\n");
+        std::fprintf(stderr, "usage: compare_file3 <folder with file3.irx or file.irx> [number of sessions] [first seed]\n");
         return 2;
     }
     const int count = argc > 2 ? std::atoi(argv[2]) : 50, first = argc > 3 ? std::atoi(argv[3]) : 1;
+    const auto format = std::ifstream(std::string(argv[1]) + "/file.irx") ? File3::Format::file : File3::Format::file3;
+    std::printf("%s\n", format == File3::Format::file ? "file.irx" : "file3.irx");
     Totals totals;
     try {
-        for (int i = 0; i < count && totals.different < 5; ++i) session(argv[1], static_cast<unsigned>(first + i),
-            totals);
+        for (int i = 0; i < count && totals.different < 5; ++i)
+            session(argv[1], format, static_cast<unsigned>(first + i), totals);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "compare_file3: %s\n", e.what());
         return 1;

@@ -150,11 +150,15 @@ declare void @func_00100100(ptr)
             (place / "ir" / "ab").mkdir(parents=True)
             (place / "data").mkdir()
             (place / "ir" / "ab" / "abcd.ll.z").write_bytes(zlib.compress(text.encode()))
-            (place / "data" / "modules.json.z").write_bytes(zlib.compress(json.dumps(
-                {"sources": {"a.c": ["abcd", False]}, "names": {"f": "00100000"}}).encode()))
+            def modules(**absent):
+                (place / "data" / "modules.json.z").write_bytes(zlib.compress(json.dumps(
+                    {"sources": {"a.c": ["abcd", False]}, "names": {"f": "00100000"}, "absent": [], **absent}).encode()))
+            modules()
             far = {START + 0x100: {0: 12}}
             found = [row for row in check_interfaces.variables(place, place, {"writes": far, "reads": {}}, 1)]
             read = [row for row in check_interfaces.variables(place, place, {"writes": {}, "reads": far}, 1)]
+            modules(absent=["f"])  # in the source, and not in this version of the game
+            self.assertEqual([row for row in check_interfaces.variables(place, place, {"writes": far, "reads": far}, 1)], [(None,) * 5 + (0,)])
         self.assertEqual([row[:5] for row in found[:-1]], [("variable", START, "f", "inside", "a0"), ("variable", START, "f", "func_00100100", "a0")])
         self.assertIn("has 8 bytes, inside writes 12", found[0][5])
         self.assertEqual(found[-1][5], 3)

@@ -584,6 +584,53 @@ void software_drawing() {
     CHECK(software.download(area) == picture);
 }
 
+// What the game writes into the registers for a picture (0028469C). Two circuits show the same, the second one a line lower on the television.
+DisplayRegisters shown_by_the_game(bool european, std::uint32_t columns, std::uint32_t lines, int right = 0, int down = 0) {
+    const auto place = [&](int lower) {
+        return std::uint64_t(right * static_cast<int>(2560 / columns) + (european ? 684 : 652)) | std::uint64_t(down + lower + (european ? 66 : 50)) << 12 |
+               std::uint64_t{(columns + 2559) / columns - 1} << 23 | std::uint64_t{2559} << 32 | std::uint64_t{lines - 1} << 44;
+    };
+    const auto from = std::uint64_t{columns / 64} << 9;
+    return {0x8063, 1, from, place(0), from, place(1), european};
+}
+
+void place_on_the_television() {
+    const struct {
+        bool european;
+        std::uint32_t columns, lines;
+    } pictures[]{{false, 512, 448}, {false, 512, 416}, {true, 512, 512}, {true, 640, 512}}; // the two versions' games and films
+    for (const auto& [european, columns, lines] : pictures) {
+        const auto display = decode_display(shown_by_the_game(european, columns, lines));
+        CHECK(display.interlaced && display.picture.width == columns && display.picture.height == lines && display.picture.width64 == columns / 64);
+        CHECK(display.right == 0 && display.down == 0); // in the middle, on either television
+        for (const auto& [right, down] : {std::pair{8, -8}, {-5, 3}, {1, 8}}) { // the option "Screen position"
+            const auto moved = decode_display(shown_by_the_game(european, columns, lines, right, down));
+            CHECK(moved.right == static_cast<float>(right) && moved.down == static_cast<float>(down) && moved.picture == display.picture);
+        }
+    }
+
+    // All 512 lines of a European picture, and in each field its own ones
+    for (const std::uint32_t columns : {512u, 640u}) {
+        Memory memory;
+        const auto colour = [](std::uint32_t x, std::uint32_t y) { return (y & 255) | (y >> 8) << 8 | (x & 255) << 16; };
+        for (std::uint32_t y = 0; y < 512; ++y)
+            for (const std::uint32_t x : {0u, columns - 1}) memory.write(Format::C32, 0, columns / 64, x, y, colour(x, y));
+        auto display = decode_display(shown_by_the_game(true, columns, 512));
+        for (const bool odd : {false, true}) {
+            const auto image = show(memory, display, odd);
+            CHECK(image.width == columns && image.height == 512);
+            for (std::uint32_t y = 0; y < 512; ++y)
+                for (const std::uint32_t x : {0u, columns - 1}) {
+                    const auto* got = &image.rgba[(std::size_t{y} * columns + x) * 4];
+                    CHECK((got[0] | got[1] << 8 | std::uint32_t{got[2]} << 16) == colour(x, (y & ~1u) | std::uint32_t{odd}));
+                }
+        }
+        display.interlaced = false;
+        const auto image = show(memory, display, false);
+        for (std::uint32_t y = 0; y < 512; ++y) CHECK((image.rgba[std::size_t{y} * columns * 4] | image.rgba[std::size_t{y} * columns * 4 + 1] << 8) == static_cast<int>(y));
+    }
+}
+
 // The runs of a draw against their definition: each triangle comes into the first run after all those before it that it covers.
 void layers() {
     std::mt19937 random(7);
@@ -656,6 +703,7 @@ int main() {
                         {"points as a picture", points_as_a_picture},
                         {"pixel layouts", pixel_layouts},
                         {"areas", areas},
+                        {"place on the television", place_on_the_television},
                         {"vertices together", vertices_together},
                         {"runs of a draw", layers},
                         {"software drawing", software_drawing}};

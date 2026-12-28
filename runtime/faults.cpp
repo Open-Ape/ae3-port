@@ -246,6 +246,8 @@ bool use_zeros(CONTEXT &c, std::uint64_t address)
 }
 
 // The smallest number divided by -1. A PC raises an exception, because the result does not fit; the PS2 leaves the number as it is, with the rest 0.
+// For the processor this is the same exception as a division by zero. Windows looks at the divisor and gives the two different codes, Wine does not
+// (dlls/ntdll/unix/signal_x86_64.c). So it is looked at here as well.
 bool divide_by_minus_one(CONTEXT &c)
 {
     const auto *code = at<const std::uint8_t>(c.Rip);
@@ -258,6 +260,17 @@ bool divide_by_minus_one(CONTEXT &c)
         i.start = n + 2; // the divisor is in a register
     else if (!decode(code, i))
         return false;
+    std::uint64_t divisor = 0;
+    if (code[n + 1] >> 6 == 3) {
+        divisor = (&c.Rax)[(code[n + 1] & 7) | (rex & 1) << 3];
+    } else {
+        const std::uint64_t place = address_in(c, i);
+        std::int32_t distance;
+        std::memcpy(&distance, code + n + 2, 4);
+        std::memcpy(&divisor, at(place ? place : c.Rip + i.length() + static_cast<std::uint64_t>(std::int64_t{distance})), rex & 8 ? 8 : 4);
+    }
+    if (!(rex & 8 ? divisor : divisor & 0xFFFFFFFF))
+        return false;
     c.Rax = rex & 8 ? 0x8000000000000000 : 0x80000000;
     c.Rdx = 0;
     c.Rip += i.length();
@@ -267,7 +280,7 @@ bool divide_by_minus_one(CONTEXT &c)
 // An access that the console carries out, or that does no harm. False: it is a fault.
 bool goes_on(CONTEXT &c, const EXCEPTION_RECORD &e)
 {
-    if (e.ExceptionCode == EXCEPTION_INT_OVERFLOW && image_range.contains(c.Rip))
+    if ((e.ExceptionCode == EXCEPTION_INT_OVERFLOW || e.ExceptionCode == EXCEPTION_INT_DIVIDE_BY_ZERO) && image_range.contains(c.Rip))
         return divide_by_minus_one(c);
     if (e.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || e.ExceptionInformation[0] == 8 || !image_range.contains(c.Rip))
         return false;

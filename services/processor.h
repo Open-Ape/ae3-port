@@ -30,11 +30,12 @@ public:
     void restart(const std::string& image) override;
     std::vector<std::int16_t> take_sound() override { return sound_.take(); }
 
+    // What the load of a module of the game switches on. A test, which has no modules, calls it itself.
+    void module_started(std::string_view name, const std::string& arguments);
     [[nodiscard]] ClockBoard& board() { return board_; } // for tests
 
 private:
     void begin(); // what the system offers without a module of the game
-    void module_started(std::string_view name, const std::string& arguments);
     [[nodiscard]] Service* find(std::uint32_t server) const;
 
     ClockBoard board_;

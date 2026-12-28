@@ -25,7 +25,7 @@ using namespace platform;
 namespace {
 
 constexpr double pi = std::numbers::pi;
-constexpr double field = 1001.0 / 60000;
+constexpr double field = 1001.0 / 60000, european = 1.0 / 50; // seconds of sound that the game delivers at once, for one picture
 constexpr double normal = SoundStream::reserve + 0.010; // the target for a card that takes 10 ms at a time
 
 // --- how clean a sine is -----------------------------------------------------------------------------------------------------
@@ -97,6 +97,7 @@ struct Course {
     double stop_at = -1, stop_for = 0;
     double hitch_at = -1, hitch_for = 0;               // nothing comes for so long, and then everything at once
     double card = 48000, hertz = 440;
+    double picture = field;                            // or european
     std::function<double(double)> wave = {};           // another sound than the sine: -1 to 1 for a time in seconds
 };
 struct Outcome {
@@ -112,7 +113,7 @@ struct Outcome {
 };
 
 Outcome run(const Course& c, bool keep = false) {
-    SoundStream stream(c.card);
+    SoundStream stream(c.card, 0.010, c.picture);
     Outcome o;
     std::mt19937 dice(7);
     std::uniform_real_distribution<double> some(0, 1);
@@ -123,9 +124,9 @@ Outcome run(const Course& c, bool keep = false) {
     std::uint64_t sent = 0;
     unsigned waiting = 0;
     double arrives = due;
-    const double game_field = field / (1 + c.drift);
+    const double game_field = c.picture / (1 + c.drift);
     const auto deliver = [&] {
-        owed += 800.8;
+        owed += c.picture * 48000;
         const auto pairs = static_cast<std::size_t>(owed);
         owed -= static_cast<double>(pairs);
         lump.clear();
@@ -177,9 +178,9 @@ void show(const char* what, const Outcome& o) {
 constexpr double part = 16000.0 / 32768;
 const double natural_step = part * 2 * pi * 440 / 48000 * 1.01 + 1e-4, natural_bend = part * std::pow(2 * pi * 440 / 48000, 2) * 1.02 + 2e-4;
 
-void test_hour(double drift) {
+void test_hour(double drift, double picture = field) {
     std::puts("  one hour, the card takes 10 ms at a time:");
-    const auto o = run({.drift = drift, .seconds = 3600});
+    const auto o = run({.drift = drift, .seconds = 3600, .picture = picture});
     show(drift > 0 ? "the game is 0.1 % faster" : "the game is 0.1 % slower", o);
     CHECK(o.gaps == 0 && o.again == 0 && o.leaps == 0 && o.silent < 0.1 && o.apart == 0);
     CHECK(std::abs(o.end - normal) < 0.002 && o.far_low > normal - 0.015 && o.far_high < normal + 0.015);
@@ -214,6 +215,33 @@ void test_screens() {
     CHECK(o.gaps == 0 && o.again > 0 && o.again < 12);
 }
 
+// The European game: 960 pairs for each of its 50 pictures a second, on screens that show them evenly and on others.
+void test_european_screens() {
+    std::puts("  ten minutes of the European version:");
+    const struct {
+        const char* what;
+        Course course;
+    } courses[]{
+        {"no drift", {}},
+        {"screen with 50 Hz, up to 3 ms late", {.refresh = 1 / 50.0, .late = 0.003}},
+        {"screen with 50 Hz, up to 3 ms late, +0.01 %", {.drift = 0.0001, .refresh = 1 / 50.0, .late = 0.003}},
+        {"screen with 50 Hz, up to 3 ms late, -0.01 %", {.drift = -0.0001, .refresh = 1 / 50.0, .late = 0.003}},
+        {"screen with 60 Hz, up to 3 ms late", {.refresh = 1 / 60.0, .late = 0.003}},
+        {"screen with 59.94 Hz, up to 3 ms late", {.refresh = field, .late = 0.003}},
+        {"screen with 144 Hz, up to 3 ms late", {.refresh = 1 / 144.0, .late = 0.003}},
+        {"card with 44,100 Hz, 60 Hz, 3 ms late", {.refresh = 1 / 60.0, .late = 0.003, .card = 44100}},
+        {"one picture in 100 late, then two at once", {.late = 0.002, .pair_up = 0.01}},
+    };
+    for (auto c : courses) {
+        c.course.picture = european;
+        const auto o = run(c.course);
+        show(c.what, o);
+        CHECK(o.gaps == 0 && o.again == 0 && o.leaps == 0 && o.silent < 0.1 && o.apart == 0);
+        CHECK(std::abs(o.end - normal) < 0.009);
+        if (!c.course.drift && !c.course.late) CHECK(o.far_low > normal - 0.0005 && o.far_high < normal + 0.0005); // it has begun at the target: the length of a picture is known
+    }
+}
+
 double loudness(std::span<const float> x) { // of both the quietest and the loudest it is the same thing: the root of the mean square
     double sum = 0;
     for (const float v : x) sum += static_cast<double>(v) * v;
@@ -221,11 +249,11 @@ double loudness(std::span<const float> x) { // of both the quietest and the loud
 }
 
 // A PC that is too slow for the game: the sound is not cut into pieces, it takes longer. The pitch stays.
-void test_slow() {
+void test_slow(double picture = field) {
     std::puts("  a PC that is too slow, twenty seconds:");
     for (const double speed : {0.97, 0.9, 0.8, 0.65, 0.5}) {
         for (const double card : {48000.0, 44100.0}) {
-            const auto o = run({.drift = speed - 1, .seconds = 20, .late = 0.003, .card = card}, true);
+            const auto o = run({.drift = speed - 1, .seconds = 20, .late = 0.003, .card = card, .picture = picture}, true);
             char what[64];
             std::snprintf(what, sizeof what, "%2.0f %% of the speed, card with %5.0f Hz", speed * 100, card);
             show(what, o);
@@ -264,7 +292,7 @@ void test_slow() {
         double level[2][2]{};
         double step[2]{};
         for (const bool slow : {false, true}) {
-            const auto o = run({.drift = slow ? -0.2 : 0, .seconds = 20, .wave = s.wave}, true);
+            const auto o = run({.drift = slow ? -0.2 : 0, .seconds = 20, .picture = picture, .wave = s.wave}, true);
             CHECK(o.gaps == 0 && (o.again > 0) == slow);
             double quiet = 1e9, loud = 0;
             for (std::size_t at = 48000; at + 9600 < o.wave.size(); at += 4800) {
@@ -279,13 +307,13 @@ void test_slow() {
 }
 
 // One picture that comes much too late, with everything after it at once: up to 60 ms nothing is heard of it.
-void test_hitch() {
+void test_hitch(double picture = field) {
     std::puts("  one picture comes late, then the game has caught up:");
     for (const double late : {0.020, 0.040, 0.060, 0.080}) {
         unsigned gaps = 0, again = 0, leaps = 0;
         double silent = 0, step = 0, bend = 0;
         for (int i = 0; i < 40; ++i) { // wherever it happens inside of a piece
-            const auto o = run({.seconds = 4, .hitch_at = 2 + i * 0.00077, .hitch_for = late});
+            const auto o = run({.seconds = 4, .hitch_at = 2 + i * 0.00077, .hitch_for = late, .picture = picture});
             gaps += o.gaps, again += o.again, leaps += o.leaps;
             silent = std::max(silent, o.silent), step = std::max(step, o.step), bend = std::max(bend, o.bend);
         }
@@ -430,9 +458,9 @@ void test_over() { // The game stops shortly after a sound has ended
     CHECK(beat < 1e-3);
 }
 
-void test_pitch_and_dirt_in_the_stream() {
+void test_pitch_and_dirt_in_the_stream(double picture = field) {
     // Everything together: lumps, moving speed. In pieces of 50 ms, because the speed moves slowly on purpose.
-    const auto o = run({.seconds = 60, .refresh = 1 / 60.0, .late = 0.003, .hertz = 1000}, true);
+    const auto o = run({.seconds = 60, .refresh = 1 / 60.0, .late = 0.003, .hertz = 1000, .picture = picture}, true);
     double low = 1e9, high = 0, dirt = -200;
     for (std::size_t at = 48000; at + 2400 < o.wave.size(); at += 2400) {
         const auto f = fit(std::span(o.wave).subspan(at, 2400), 48000, 1000);
@@ -664,6 +692,21 @@ void test_speaker() {
     // A step of the sine alone, plus what the volume does in 10 ms. The end of card 2 was cut: that is what pulling out means.
     for (const auto& heard : s.heard) CHECK(loudest_step(heard) < natural_step * 1.2);
     CHECK(!s.heard[0].empty() && s.heard[0].back() == 0); // faded before the change
+    // The European version: 960 pairs, 50 times a second.
+    Shared e;
+    e.chosen = 0;
+    {
+        Speaker speaker(1, false, [&e](std::function<void()>) { return std::make_unique<Cards>(e); }, european);
+        const std::vector<std::int16_t> lump(2 * 960, 8000);
+        const double begun = seconds_now();
+        for (int i = 0; i < 75; ++i) {
+            while (seconds_now() - begun < i * european) Sleep(1);
+            speaker.push(lump);
+        }
+        const auto state = speaker.state();
+        std::printf("  the European version: %.1f ms from the game to the ear, %u gaps, %u left out\n", state.delay * 1e3, state.gaps, state.leaps);
+        CHECK(state.playing && state.leaps == 0 && state.lost == 0 && state.delay > 0.030 && state.delay < 0.090);
+    }
     // Volume 0 is silence to the last bit.
     Shared z;
     z.chosen = 0;
@@ -685,6 +728,9 @@ int main(int count, char** words) {
     if (which.empty() || which == "faster") test_hour(0.001);
     if (which.empty() || which == "slower") test_hour(-0.001);
     if (which.empty() || which == "screens") test_screens();
+    if (which.empty() || which == "european") test_european_screens(), test_pitch_and_dirt_in_the_stream(european);
+    if (which.empty() || which == "european_slow") test_hitch(european), test_slow(european);
+    if (which.empty() || which == "european_hours") test_hour(0.001, european), test_hour(-0.001, european);
     if (which.empty() || which == "speaker") test_speaker();
     return result("sound");
 }

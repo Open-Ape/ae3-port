@@ -11,7 +11,8 @@ The file holds blocks of this form:
 
 The first line is the PS2 address of a function: the correction is for the source that defines it. The decompilation gives its functions
 and files better names every week, but an address stays. {0029023C} in a text is the name that the function with this address
-has in the commit that is built. Only a header of a library is named by its path.
+has in the commit that is built. Only a header is named by its path. All addresses are those of the American version, and a correction holds
+for every version of the game: a source has the same text in all three.
 
 What does not fit is not guessed: the source is compiled as it is, and the build says which correction found no place (place()).
 """

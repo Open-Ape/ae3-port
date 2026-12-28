@@ -46,7 +46,7 @@ class RegisterTest(unittest.TestCase):
 
     def test_gp_never_changes(self):
         self.assertEqual(textrules.register_pins('void f(void) { register void *gp __asm__("$28"); }'),
-                         "void f(void) { void *gp = (void *)0x00734070; }")
+                         "void f(void) { void *gp = (void *)__EE_GP; }")
 
     def test_outside_of_functions(self):
         self.assertEqual(textrules.register_pins('/* VU constant register */\nregister v4sf z asm("vf0");'),

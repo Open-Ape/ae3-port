@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -147,23 +148,28 @@ void CardLoad::forget()
     parts_->context.Reset();
 }
 
+constexpr double usual_field = 1001.0 / 60000; // seconds
+
+Fineness::Fineness(double field) : too_long_(0.012 * (field / usual_field)), good_(0.009 * (field / usual_field)), second_(static_cast<unsigned>(std::lround(1 / field))) {}
+
 void Fineness::new_card(bool is_weak)
 {
-    *this = {};
+    Fineness fresh;
+    fresh.too_long_ = too_long_, fresh.good_ = good_, fresh.second_ = second_;
+    *this = fresh;
     weak_ = is_weak;
     if (is_weak)
         most_ = 1;
 }
 
 namespace {
-constexpr double too_long = 0.012, good = 0.009; // seconds
-constexpr unsigned proof = 20; // of them
+constexpr unsigned proof = 20; // seconds
 } // namespace
 
 unsigned Fineness::finest_with(double time) const
 {
     unsigned finer = std::min(wanted_, ceiling_);
-    while (finer > scale_ && with(finer, time) >= good)
+    while (finer > scale_ && with(finer, time) >= good_)
         finer--;
     return finer;
 }
@@ -181,7 +187,7 @@ void Fineness::ends(unsigned draws, unsigned wanted, bool seen)
 void Fineness::done(const DrawnField &field)
 {
     const auto [seconds, scale, draws, late, seen] = field;
-    constexpr unsigned second = 60, patience = 3;
+    constexpr unsigned patience = 3; // seconds
     constexpr unsigned most_late = 4, too_often = 9; // late fields: so many count in one second, and so many are too many, if one in each second is forgiven
     constexpr unsigned draws_of_a_scene = 60; // the stages have a hundred and more, a film has a handful in every second field: only a scene shows what the card can do
     constexpr unsigned after_a_change = 30; // fields in which the pictures of the game go to the card once more
@@ -205,21 +211,21 @@ void Fineness::done(const DrawnField &field)
     sum_ += seconds;
     if (of_a_scene)
         scenes_++, scene_sum_ += seconds;
-    if (++fields_ < second)
+    if (++fields_ < second_)
         return;
     const double mean = sum_ / fields_, scene = mean_of_scenes();
     const unsigned late_now = late_, scenes = scenes_, scene_late = scene_late_;
     begin_second();
     trouble_ = std::min(trouble_ + std::min(late_now, most_late), too_often + 1);
     trouble_ -= trouble_ > 0;
-    const bool too_much = mean > too_long, too_late = weak_ && trouble_ >= too_often;
+    const bool too_much = mean > too_long_, too_late = weak_ && trouble_ >= too_often;
     slow_ = too_much ? slow_ + 1 : 0;
     if (too_much || too_late) {
         prove_again();
-        const bool too_fine = slow_ >= patience || mean > 2 * too_long; // a card that saves energy needs a moment to wake up
+        const bool too_fine = slow_ >= patience || mean > 2 * too_long_; // a card that saves energy needs a moment to wake up
         if (scale > 1 && (too_fine || too_late)) {
             most_ = scale - 1;
-            while (most_ > 1 && with(most_, mean) > good)
+            while (most_ > 1 && with(most_, mean) > good_)
                 most_--;
             if (too_fine)
                 ceiling_ = most_;
@@ -242,7 +248,7 @@ void Fineness::done(const DrawnField &field)
         return prove_again();
     // A part of a second can show that a finer picture would be too much, but not that it would do. And a screen that is a little slower than the television
     // leaves one picture out every few seconds.
-    proofs_ += scenes >= second * 3 / 4 && !scene_late;
+    proofs_ += scenes >= second_ * 3 / 4 && !scene_late;
 }
 
 } // namespace ae3

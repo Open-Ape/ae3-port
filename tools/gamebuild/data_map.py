@@ -1,8 +1,8 @@
 """Where the strings, tables and variables that a source spells out lie in the game's data.
 
 The original has one copy of each. Its address is visible while the game runs: it is stored in objects and compared. So the
-image must not bring a copy of its own. The file game/data-map.json.gz says for each source which item lies where. It holds
-addresses and hashes, no contents:
+image must not bring a copy of its own. The file game/data-map.json.gz says for each source which item lies where, and there is
+one more for each other version of the game (file_of()). It holds addresses and hashes, no contents:
 
     {"commit": ..., "sources": {PS2 address of the first function that a source defines: {key of an item: address}}}
 
@@ -15,6 +15,8 @@ there) with the player's executable, and a build of the same commit:
 
     python -m gamebuild.data_map <folder of a build> <compiled tree>
 
+The build knows which version of the game it is for; the tree has to hold the objects and the executable of the same one.
+
 An object of the original compiler has the same instructions as the executable. So where an instruction of the object names
 an item of its own, the one in the executable holds the address of that item. Then the contents have to agree: the source's
 item as clang sees it, byte for byte, with what lies there. Items that only a table leads to are found by following its
@@ -24,14 +26,22 @@ import collections
 import gzip
 import json
 import multiprocessing
+import os
 import pathlib
 import re
 import sys
 import zlib
 
-FILE = pathlib.Path(__file__).resolve().parents[2] / "game" / "data-map.json.gz"
+from . import versions
+
+GAME = pathlib.Path(__file__).resolve().parents[2] / "game"
 LOCAL = re.compile(r"^(?:.*\.)?([A-Za-z_$][\w$]*?)(?:\.\d+)?$")  # "function.table" here, "table.3" there
 STATIC = re.compile(r"^_ZL\d+")                                    # "_ZL5table" here, "table" there
+
+
+def file_of(version):
+    """The map for a version of the game."""
+    return GAME / ("data-map.json.gz" if version == versions.BASE else f"data-map.{version}.json.gz")
 
 
 def plain(name):
@@ -45,7 +55,7 @@ def plain(name):
 class DataMap:
     """The addresses for the build."""
 
-    def __init__(self, path=FILE):
+    def __init__(self, path=file_of(versions.BASE)):
         self.commit, self.sources = None, {}
         if path and pathlib.Path(path).exists():
             text = json.loads(gzip.decompress(pathlib.Path(path).read_bytes()))
@@ -259,21 +269,22 @@ def one(task):
     return source, {n: a for n, a in found.address.items() if found.rows[n][7] is None}, open_ones
 
 
-def prepare(tree):
+def prepare(tree, version):
     """Loads the decompilation's own checker, which knows the formats, in each worker process."""
+    os.environ["VERSION"] = version  # the checker asks for it when it is loaded
     sys.path.insert(0, str(tree / "tools"))
     import compare_obj  # noqa: E402, from the tree
     one.checker, one.retail = compare_obj, compare_obj.Retail(compare_obj.BASEROM)
 
 
 def make(build, tree):
-    """Searches for all items of a build. Returns (the content of the file, lines about what has no address)."""
+    """Searches for all items of a build. Returns (the content of the file, lines about what has no address, the file)."""
     text = json.loads(zlib.decompress((build / "data" / "items.json.z").read_bytes()))
-    first = text["first"]
-    tasks = [(source, rows, tree / "build" / "obj" / (pathlib.PurePosixPath(source).stem + ".o"))
-             for source, rows in sorted(text["sources"].items())]
-    prepare(tree)  # reads the split once; the workers find the result in the tree
-    with multiprocessing.Pool(16, prepare, (tree,)) as pool:
+    first, version = text["first"], text["version"]
+    objects = tree / "build" / ("obj" if version == versions.BASE else f"{version}/obj")
+    tasks = [(source, rows, objects / (pathlib.PurePosixPath(source).stem + ".o")) for source, rows in sorted(text["sources"].items())]
+    prepare(tree, version)  # reads the split once; the workers find the result in the tree
+    with multiprocessing.Pool(16, prepare, (tree, version)) as pool:
         results = pool.map(one, tasks, chunksize=20)
     # Class tables and static members of templates are one item for all sources that have them.
     everywhere, sources, open_ones = collections.defaultdict(set), {}, []
@@ -291,16 +302,16 @@ def make(build, tree):
         elif own:
             refused = {**{name: "the source has no function with an address" for name in found}, **refused}
         open_ones += [f"{source}  {name}  {why}" for name, why in refused.items()]
-    return {"commit": text["commit"], "sources": sources}, open_ones
+    return {"commit": text["commit"], "sources": sources}, open_ones, file_of(version)
 
 
 def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     build, tree = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-    result, open_ones = make(build, tree)
+    result, open_ones, file = make(build, tree)
     data = json.dumps(result, indent=0, sort_keys=True).encode("utf-8")
-    FILE.write_bytes(gzip.compress(data, 9, mtime=0))
+    file.write_bytes(gzip.compress(data, 9, mtime=0))
     (build / "data" / "without-address.txt").write_text("\n".join(open_ones) + "\n", encoding="utf-8")
     print(f"{sum(map(len, result['sources'].values()))} items of {len(result['sources'])} sources have an address, {len(open_ones)} have "
           "none (data/without-address.txt in the build)")

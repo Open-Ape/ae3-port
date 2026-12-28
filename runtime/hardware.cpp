@@ -90,11 +90,11 @@ std::string Hardware::name(Address address)
 
 void Hardware::set_picture_mode(PictureMode mode)
 {
-    constexpr std::uint32_t ntsc = 2;
-    if (mode.standard != ntsc) // the console changes to it. The American game never asks, and its picture goes on here
-        odd("asks for the picture mode " + std::to_string(mode.standard) + ", and only NTSC is there yet");
+    if (mode.standard != static_cast<std::uint32_t>(PictureClock::standard())) // the console changes to it. The game never asks, and its picture goes on here
+        odd("asks for the picture mode " + std::to_string(mode.standard) + ", which is not there yet");
     mode_ = mode;
-    tell("Picture: NTSC, %s, %s", mode.interlaced ? "interlaced" : "not interlaced", mode.whole_frames ? "a picture for each field" : "a picture for two fields");
+    tell("Picture: %s, %s, %s", PictureClock::standard() == PictureClock::Standard::pal ? "PAL" : "NTSC", mode.interlaced ? "interlaced" : "not interlaced",
+         mode.whole_frames ? "a picture for each field" : "a picture for two fields");
 }
 
 void Hardware::happens(std::uint64_t event) // the interrupt comes when the bit is set, not while it is
@@ -133,7 +133,7 @@ void Hardware::run_to(std::uint64_t cycle)
         if (timers[i].run_to(cycle))
             raise(first_timer + i);
     while (true) {
-        const std::uint64_t next = blank_ends_ ? PictureClock::field_start(field_ + 1) : PictureClock::field_start(field_) + PictureClock::blank;
+        const std::uint64_t next = blank_ends_ ? PictureClock::field_start(field_ + 1) : PictureClock::field_start(field_) + PictureClock::blank();
         if (next > cycle)
             break;
         blank_ends_ = !blank_ends_;
@@ -157,7 +157,7 @@ void Hardware::run_to(std::uint64_t cycle)
 
 std::uint64_t Hardware::next_event() const
 {
-    std::uint64_t next = blank_ends_ ? PictureClock::field_start(field_ + 1) : PictureClock::field_start(field_) + PictureClock::blank;
+    std::uint64_t next = blank_ends_ ? PictureClock::field_start(field_ + 1) : PictureClock::field_start(field_) + PictureClock::blank();
     for (const Timer &t : timers)
         next = std::min(next, t.next_event());
     return std::min({next, dma_.next_event(), sif.next_event()});

@@ -433,11 +433,38 @@ void without_a_time()
     }
 }
 
+// A European game has 20 ms for a field and 50 fields in a second: what is too much for an American one can be in time there.
+void european()
+{
+    constexpr double field = 1.0 / 50;
+    const auto after = [](ae3::Fineness f, double seconds, int fields) {
+        f.new_card(false);
+        for (int i = 0; i < fields; i++)
+            tell(f, seconds, 3, 3, 200);
+        return f.most();
+    };
+    CHECK(after(ae3::Fineness(), 0.013, 600) < 3 && after(ae3::Fineness(field), 0.013, 600) >= 3 && after(ae3::Fineness(field), 0.0145, 600) < 3);
+    // An integrated card has to show for 20 seconds that it can do more. The first half second after a change does not count.
+    for (const bool pal : {false, true}) {
+        const int second = pal ? 50 : 60;
+        for (const int missing : {1, 0}) { // fields. The five empty ones at the end count as well
+            ae3::Fineness f = pal ? ae3::Fineness(field) : ae3::Fineness();
+            f.new_card(true);
+            for (int i = 0; i < 30 + 20 * second - 5 - missing; i++)
+                tell(f, 0.0005, 1, 3, 200);
+            for (int i = 0; i < 5; i++)
+                tell(f, 0, 1, 3, 0);
+            CHECK(f.most() == (missing ? 1u : 3u));
+        }
+    }
+}
+
 } // namespace
 
 int main()
 {
     choice();
+    european();
     without_a_time();
     rest();
     limit();

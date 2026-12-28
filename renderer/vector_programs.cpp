@@ -10,6 +10,7 @@
 // Behind the standard headers, and ee.h first: see msvc/vector_types.h.
 #include "ee.h"
 #include "vu1_common.h"
+#include "jacket.h"
 
 namespace renderer {
 namespace {
@@ -91,16 +92,18 @@ void send_packet(void* context, const void* data, std::uint32_t bytes) {
 
 struct VectorPrograms::State {
     vu::Movie movie{};
+    std::unique_ptr<vu::Jacket> jacket;
     Program program = Program::unknown;
     bool changed = true; // the code, since `program` was found
 };
 
-VectorPrograms::VectorPrograms(std::span<const std::uint8_t> code, std::span<std::uint8_t> data, Packets& packets)
+VectorPrograms::VectorPrograms(std::span<const std::uint8_t> code, std::span<std::uint8_t> data, Packets& packets, bool jacket)
     : code_(code.begin(), code.end()), data_(data), packets_(packets), state_(std::make_unique<State>()) {
     if (code.size() > code_size) throw std::runtime_error("vector program: more code than VU1 has memory");
     if (data.size() != sizeof(vu::Memory) || reinterpret_cast<std::uintptr_t>(data.data()) % alignof(vu::Memory))
         throw std::runtime_error("vector program: the data memory must have 16 KB and begin at a multiple of 16");
     code_.resize(code_size);
+    if (jacket) state_->jacket = std::make_unique<vu::Jacket>();
 }
 VectorPrograms::~VectorPrograms() = default;
 
@@ -128,7 +131,7 @@ void VectorPrograms::start(std::uint32_t address, std::uint32_t top, std::uint32
     auto& memory = *reinterpret_cast<vu::Memory*>(data_.data());
     const FloatMode mode;
     Way way{packets_, mode};
-    const vu::Output output{&way, send_packet};
+    const vu::Output output{&way, send_packet, state_->jacket.get()};
     switch (state_->program) {
     case Program::model:
         if (address == 0x0008 || address == 0x0040) return vu::vu1_model(memory, output, top, address == 0x0040);

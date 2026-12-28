@@ -476,8 +476,9 @@ void Kernel::go_on(GameCall &call, bool switches)
         return;
     Thread *next = best();
     const std::uint64_t began = console_time.now();
+    std::uint64_t event = began;
     while (!next && !stopped_) { // all wait: time goes to the next event. There always is one, because the picture's clock goes on.
-        const std::uint64_t event = hardware.next_event();
+        event = std::max(event, hardware.next_event()); // one can be late: a packet has to wait until the handler has taken the one before it
         if (event - began > longest_wait)
             throw std::runtime_error("all threads have waited for ten seconds, and nothing has woken one");
         console_time.go_to(event);

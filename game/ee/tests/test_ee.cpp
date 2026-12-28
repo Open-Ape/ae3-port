@@ -232,13 +232,15 @@ static void console_integer()
     }
     for (const Row &r : read_rows("cpu/ee/muldiv.expected")) {
         if (r.to_zero) continue;
-        if (r.op != "mult") { skipped[r.op]++; continue; }
+        const auto calculates = r.op == "mult" ? ee_mult : r.op == "div" ? ee_div : nullptr;
+        if (!calculates) { skipped[r.op]++; continue; }
         const vector<string> a = split(r.args);
         uint64_t lo = 0, hi = 0;
-        ee_mult(low(parse_operand(a[0], false)), low(parse_operand(a[1], false)), lo, hi);
+        calculates(low(parse_operand(a[0], false)), low(parse_operand(a[1], false)), lo, hi);
         unsigned long long h0, h1, l0, l1;
         sscanf(r.result.substr(r.result.find("H:")).c_str(), "H: %llx %llx L: %llx %llx", &h0, &h1, &l0, &l1);
-        result("mult", true, lo == l0 && hi == h0 && low(parse_quad(r.result)) == lo, r.args + ": " + hex(hi) + " " + hex(lo));
+        const bool arrived = r.op == "div" || low(parse_quad(r.result)) == lo; // mult has a destination as well
+        result(r.op, true, lo == l0 && hi == h0 && arrived, r.args + ": " + hex(hi) + " " + hex(lo));
     }
     // Memory.
     alignas(16) const uint32_t pattern[3][4] = {{0x45678123, 0x9ABCDEF0, 0xDEADBEEF, 0xC0DE1337}, {0x23456789, 0xABCDEF01, 0xBEEFDEAD, 0xC0DEC0DE}, {0x8899AABB, 0xCCDDEEFF, 0x00112233, 0x44556677}};
@@ -544,6 +546,9 @@ static void other_integer()
         ee_mult(a, b, lo, hi);
         const int64_t p = (int64_t)w * v;
         result("mult", false, (int64_t)lo == (int32_t)p && (int64_t)hi == (int32_t)(p >> 32), hex(a));
+        ee_div(a, b, lo, hi);
+        const int64_t quotient = v ? (int64_t)w / v : w < 0 ? 1 : -1;
+        result("div", false, (int64_t)lo == (int32_t)quotient && (int64_t)hi == (int32_t)(w - quotient * v), hex(a) + " / " + hex(b));
     }
     // Every byte offset: lq and sq drop the low four bits, the two halves of an unaligned word meet.
     alignas(16) unsigned char mem[64], copy[64];

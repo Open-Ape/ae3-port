@@ -23,7 +23,7 @@ A download holds the program, the compiled code of the decompilation, and texts 
 sound, movie, dialogue or level. The compiled code is a reconstruction of the game's own program, so the numbers and short names that stand
 in its functions are in it too. What the [notices](https://github.com/Open-Ape/ae3-decomp/blob/main/THIRD_PARTY_NOTICES.md) of ae3-decomp
 say about the rights in this code holds for it as well. Without the image of a disc a download does nothing. A list of what is known about
-the game's data (`game/data-map.json.gz`) has addresses and check sums only.
+the game's data (`game/data-map*.json.gz`, one file for each version of the game) has addresses and check sums only.
 
 Everyone uses their own legally obtained copy of the game. The port reads the disc image where it is, changes nothing in
 it and sends nothing anywhere.

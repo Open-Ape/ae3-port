@@ -6,6 +6,12 @@
 
 #include "ee_macros.h"
 
+/* What the game's start code (src/asm/crt0.S) puts into the register gp; no other code changes it. For another version than the
+   American one the build says its number (gamebuild/sources.py). */
+#ifndef __EE_GP
+#define __EE_GP 0x00734070
+#endif
+
 typedef float __ee_f4 __attribute__((vector_size(16)));
 typedef int __ee_i4 __attribute__((vector_size(16)));
 typedef short __ee_h8 __attribute__((vector_size(16)));

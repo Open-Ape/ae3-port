@@ -63,7 +63,7 @@ bool is_foreign(const fs::directory_entry& entry) {
 }
 
 // Other programs have a file open for a moment, right after it was written: a virus scanner, one that copies the folder
-// to another computer. Windows refuses to read or replace it for that time. So everything is tried again for a second.
+// to another computer. Windows refuses to read, replace or remove it for that time. So everything is tried again for a second.
 class Patience {
 public:
     [[nodiscard]] bool again() const { // after a failure: waits, and says whether to try once more
@@ -175,6 +175,21 @@ bool read_line(const std::string& text, Known& known) {
     line >> std::hex >> known.index >> known.entry.mode >> known.entry.attributes >> known.entry.length >> created
             >> modified;
     return line && read_time(created, known.entry.created) && read_time(modified, known.entry.modified);
+}
+
+// The game overwrites a recording by deleting its files one after the other and writing them again. If one of them is
+// refused, the ones before it are gone already, so this waits as patiently as the writing does.
+std::error_code remove_file(const fs::path& path) {
+    const Patience patience;
+    for (;;) {
+        std::error_code error;
+        fs::remove(path, error); // what is not there counts as removed
+        if (!error) return error;
+#ifdef _WIN32
+        SetLastError(static_cast<DWORD>(error.value()));
+#endif
+        if (!patience.again()) return error;
+    }
 }
 
 // Writes beside the real file first. Only when everything is there, the new file takes the place of the old one. With
@@ -682,9 +697,13 @@ bool CardFolder::save_all(const std::vector<CardPlace>& unfinished) {
                 else only_others = false;
             }
             if (only_others && !error)
-                for (const fs::path& other : others) fs::remove(other, error);
+                for (const fs::path& other : others) (void)remove_file(other);
         }
-        fs::remove(gone, error); // not there any more, or not empty: then it is not ours
+        error = remove_file(gone);
+        // Missing is fine. Leave directories that somebody else has filled, but never
+        // publish an index without a save that Windows refused to remove.
+        if (error && !(old->second.folder && error == std::errc::directory_not_empty))
+            return fails(host_text(gone) + " cannot be removed: " + error.message());
     }
 
     const bool same = !index_is_old_ && tree.size() == saved_.size() &&

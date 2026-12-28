@@ -24,6 +24,7 @@ struct KnownModule {
 
 [[nodiscard]] std::uint64_t module_sum(View image); // FNV-1a, 64 bits
 [[nodiscard]] const KnownModule* find_module(View image);
+[[nodiscard]] const KnownModule* find_module(std::uint64_t sum, std::size_t size);
 // The length of the ELF file that begins here, from its own header, or nothing if it is none.
 [[nodiscard]] std::optional<std::uint32_t> module_size(View memory);
 // The name that a module carries inside, for messages.

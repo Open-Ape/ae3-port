@@ -11,6 +11,7 @@
 // Both modules read unaligned words with LWL and LWR right behind each other. ps2xIOP needs a correction for that (services/README.md),
 // or it loses the first half of the word.
 #include "board.h"
+#include "cdvd_places.h"
 #include "disc.h"
 
 #include "ps2x/iop/iop_host.h"
@@ -140,10 +141,10 @@ public:
         std::uint32_t& result = cpu.gpr[2];
         const std::uint32_t a0 = cpu.gpr[4], a1 = cpu.gpr[5], a2 = cpu.gpr[6], a3 = cpu.gpr[7];
         if (ordinal == state_control && static_cast<std::int32_t>(a0) == -14) {
-            file_server_ = a1 - address_of_state; // CDVDFSV asks once, at its start
+            file_server_ = a1 - cdvd_places->address_of_state; // CDVDFSV asks once, at its start
             return false;
         }
-        if (file_server_ != 0 && !prepared_ && memory_.read32(file_server_ + address_of_state) != 0) prepare();
+        if (file_server_ != 0 && !prepared_ && memory_.read32(file_server_ + cdvd_places->address_of_state) != 0) prepare();
         switch (ordinal) {
         case read_dvd_sectors:
             start(a0, a1, a2, a3, memory_.read32(cpu.gpr[29] + 16));
@@ -162,31 +163,29 @@ private:
         standby = 5, seek = 7, synchronise = 11, stop = 15, pause = 38, position = 44, state_control = 50,
         read_dvd_sectors = 63, read = 114
     };
-    // Places in the two modules.
-    static constexpr std::uint32_t address_of_state = 22376, state = 0x20000 - 20528, media = 0x10000 - 9220;
-
     void prepare() {
         prepared_ = true;
-        manager_ = memory_.read32(file_server_ + address_of_state) - state;
+        const CdvdPlaces& places = *cdvd_places;
+        manager_ = memory_.read32(file_server_ + places.address_of_state) - places.state;
         memory_.write8(0x1F40200F, 0x14); // a DVD for the PlayStation 2 ...
         memory_.write8(0x1F402005, 0x40); // ... in a drive that is ready
         // CDVDMAN takes the kind of disc it may read from the boot information, which ps2xIOP does not have.
-        memory_.write32(manager_ + media, 255);
+        memory_.write32(manager_ + places.media, 255);
         // CDVDMAN's search calls its own read and wait. They lead here now, through CDVDFSV's list of imports.
-        jump(0x801C, file_server_ + 0x4D90);
-        jump(0x94B8, file_server_ + 0x4CC8);
+        jump(places.search_reads, file_server_ + places.import_of_read);
+        jump(places.search_waits, file_server_ + places.import_of_wait);
         // "Are there two layers?": answered with success, and no.
-        memory_.write32(manager_ + 0x44A0, 0x03E00008);
-        memory_.write32(manager_ + 0x44A4, 0x24020001);
-        memory_.write8(manager_ + 0x20000 - 20387, 0);
+        memory_.write32(manager_ + places.two_layers, 0x03E00008);
+        memory_.write32(manager_ + places.two_layers + 4, 0x24020001);
+        memory_.write8(manager_ + places.layers_known, 0);
     }
     void jump(std::uint32_t from, std::uint32_t to) {
         memory_.write32(manager_ + from, 0x08000000 | (to >> 2 & 0x03FFFFFF));
         memory_.write32(manager_ + from + 4, 0);
     }
-    void set_error(std::uint8_t error) { memory_.write8(manager_ + state + 1, error); }
+    void set_error(std::uint8_t error) { memory_.write8(manager_ + cdvd_places->state + 1, error); }
     [[nodiscard]] bool may_read() const {
-        const std::uint32_t type = memory_.read32(manager_ + media);
+        const std::uint32_t type = memory_.read32(manager_ + cdvd_places->media);
         return type == 2 || type == 255;
     }
 
@@ -196,7 +195,7 @@ private:
             std::array<std::uint8_t, sector_size> data{};
             if (!disc_in_drive->read_disc(sector_, 1, data.data())) {
                 set_error(0x30);
-                const std::uint32_t shared = manager_ + state;
+                const std::uint32_t shared = manager_ + cdvd_places->state;
                 if (memory_.read16(shared + 192) != 0 && (retries_ == 0 || retries_ > 4))
                     memory_.write16(shared + 194, 1);
                 left_ = 0;
@@ -368,7 +367,13 @@ public:
         request.receive = {answered_at, answer_size};
         if (!iop_.handleRpc(request).handled) throw std::runtime_error("the original did not take the call");
         const auto answer = host_.memory.begin() + answered_at;
-        return {Bytes(answer, answer + answer_size), host_.copies};
+        Outcome outcome{Bytes(answer, answer + answer_size), host_.copies};
+        // Ours says the version of the newer edition on every disc. The game's library only looks whether it is below 2.
+        if (server == Disc::start_server)
+            for (const std::size_t at : {std::size_t{4}, std::size_t{8}})
+                if (services::word(outcome.answer, at) == cdvd_places->version)
+                    services::put(outcome.answer, at, cdvd_editions[0].version);
+        return outcome;
     }
     std::uint32_t allocate(std::uint32_t size) { return iop_.allocateMemory(size); }
     void clear(std::uint32_t address, std::uint32_t size) { (void)iop_.zeroMemory(address, size); }
@@ -602,6 +607,7 @@ int main(int argc, char** argv) {
     const unsigned seeds = argc > 2 ? static_cast<unsigned>(std::atoi(argv[2])) : 200;
     const int calls = argc > 3 ? std::atoi(argv[3]) : 100;
     Counts counts;
+    find_cdvd_places(argv[1]);
     for (unsigned seed = 1; seed <= seeds; ++seed) {
         try {
             Comparison(argv[1], seed, counts).run(calls);

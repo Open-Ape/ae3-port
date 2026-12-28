@@ -1,5 +1,6 @@
 #include "speed.h"
 
+#include "clock.h"
 #include "graphics.h"
 #include "hardware.h"
 #include "log.h"
@@ -16,8 +17,8 @@ Speed speed;
 
 namespace {
 
-constexpr double field_time = 1001.0 / 60.0; // milliseconds
-constexpr std::uint64_t part_in_log = 1800, part_in_test = 300; // fields
+constexpr std::uint64_t part_in_test = 300; // fields
+std::uint64_t part_in_log() { return PictureClock::fields_in_a_minute() / 2; }
 
 std::int64_t now()
 {
@@ -81,7 +82,13 @@ void Speed::field_starts()
     const std::uint64_t accesses = hardware.accesses();
     const std::int64_t lists = graphics.time();
     if (last) {
-        const double work = milliseconds(ended_ - last), whole = work + show_;
+        const double work = milliseconds(ended_ - last), whole = work + show_, field_time = 1000 * PictureClock::seconds_of_a_field();
+        // Keep individual overruns beside the archive opens in the play log.
+        // Exclude pacing sleeps and keep wall time out of deterministic test logs.
+        if (into_log_ && whole >= field_time && part_.overruns++ < 12) {
+            tell("Slow field %llu: %.2f ms work, %.2f ms submitting lists, %.2f ms presenting, %llu GPU readbacks",
+                 hardware.fields(), work, milliseconds(lists - lists_), show_, read_backs_now_ - read_backs_);
+        }
         recent_ = recent_ == 0 ? whole : recent_ + (whole - recent_) / 40;
         for (Part *p : {&part_, &all_}) {
             p->fields++;
@@ -97,7 +104,7 @@ void Speed::field_starts()
             p->drawing += milliseconds(drawing_now_ - drawing_);
             p->read_backs += read_backs_now_ - read_backs_;
         }
-        if (part_.fields == (into_log_ ? part_in_log : part_in_test))
+        if (part_.fields == (into_log_ ? part_in_log() : part_in_test))
             next_part();
     }
     accesses_ = accesses;

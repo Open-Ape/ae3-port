@@ -1,23 +1,30 @@
 // FILE3 and the ISO 9660 directory without anything from the game's disc: the test makes its own archive and its own
-// image.
+// image. FILE, the earlier module of the Japanese disc, goes through the same tests and has some of its own.
 #include "board.h"
 #include "check.h"
 #include "device_file.h"
 #include "file3.h"
 #include "file3_archive.h"
 #include "iso.h"
+#include "modules.h"
+#include "processor.h"
 
 #include <cstdio>
-#include <functional>
 #include <random>
+#include <tuple>
 #include <utility>
 
 namespace {
 
 using namespace services;
 using tests::ArchiveFile;
+using tests::load_request;
 using tests::MadeArchive;
+using tests::open_request;
 using tests::request;
+using Format = File3::Format;
+
+Format format = Format::file3; // the module that the present test is about
 
 constexpr std::uint32_t ring_bytes = 0x2000, buffer_sectors = 128, answer_number = 1, request_number = 1;
 
@@ -67,7 +74,9 @@ struct Answer {
 class Game {
 public:
     explicit Game(bool like_the_console = false, bool connect = true)
-        : board(disc, timing(like_the_console)), drive(board), file3(std::make_unique<File3>(board, drive, "")),
+        : Game(timing(like_the_console), connect) {}
+    explicit Game(Timing times, bool connect = true)
+        : board(disc, times), drive(board), file3(std::make_unique<File3>(board, drive, "", format)),
           main_memory(16u << 20) {
         index = board.heap().allocate(static_cast<std::uint32_t>(archive().index().size()));
         std::ranges::copy(archive().index(), board.memory(index,
@@ -101,6 +110,14 @@ public:
     std::uint32_t ask(std::uint32_t number, std::initializer_list<std::uint32_t> values, const std::string& path = {},
         std::size_t path_at = 32) {
         put_request(request(number, 0x1000 + ids % 16 * 16, ids + 1, values, path, path_at));
+        return ++ids;
+    }
+    std::uint32_t ask_open(const std::string& path, std::uint32_t from = 0, std::uint32_t end = 0) {
+        put_request(open_request(format, 0x1000 + ids % 16 * 16, ids + 1, 4, path, from, end));
+        return ++ids;
+    }
+    std::uint32_t ask_load(const tests::Loaded& what, const std::string& path) {
+        put_request(load_request(0x1000 + ids % 16 * 16, ids + 1, what, 4, path));
         return ++ids;
     }
     void take() {
@@ -138,7 +155,7 @@ public:
         return found[0].result;
     }
     std::int32_t open(const std::string& path, std::uint32_t from = 0, std::uint32_t end = 0) {
-        const auto id = ask(3, {1, 0x1FFu | 4u << 16, from, end}, path);
+        const auto id = ask_open(path, from, end);
         run();
         return result(id);
     }
@@ -196,7 +213,7 @@ void connects() {
     CHECK(game.order.empty()); // it looks once in a picture
     game.run();
     CHECK(game.order == "rr");
-    CHECK(game.ring % 256 == 1080 % 256); // the original's own state lies in front
+    CHECK(game.ring % 256 == (format == Format::file ? 888u : 1080u) % 256); // the original's own state lies in front
     CHECK(!game.file3->command(2, {}, 0, 0));
 }
 
@@ -213,7 +230,7 @@ void version() {
     Game game;
     const auto id = game.ask(1, {});
     game.run();
-    CHECK(game.result(id) == 0x105);
+    CHECK(game.result(id) == (format == Format::file ? 0x103 : 0x105));
     CHECK(game.answers[0].ring == 32 && game.answers[0].request == 1 && game.answers[0].client == 0x1000);
 }
 
@@ -336,12 +353,49 @@ void into_the_second_memory() {
     Game game;
     const ArchiveFile map = file("stage/a/map.bin");
     const std::uint32_t target = game.board.heap().allocate(0x10000);
-    const auto id = game.ask(11, {target, 0, map.size, 4 | 1u << 16}, map.path);
+    const auto id = game.ask_load({target, 0, map.size, true}, map.path);
     game.order.clear();
     game.run();
     CHECK(game.finished(id) == static_cast<std::int32_t>(map.size));
     CHECK(game.order.find('d') == std::string::npos);
     CHECK(std::ranges::equal(game.board.memory(target, map.size), MadeArchive::content(map, 0, map.size)));
+}
+
+// A read can do it with both modules.
+void reads_into_the_second_memory() {
+    Game game;
+    const ArchiveFile map = file("stage/a/map.bin");
+    const std::uint32_t target = game.board.heap().allocate(0x10000);
+    CHECK(game.open(map.path) == 0);
+    game.order.clear();
+    const auto id = game.ask(7, {0, target, 5000, 1});
+    game.run();
+    CHECK(game.finished(id) == 5000 && game.order.find('d') == std::string::npos);
+    CHECK(std::ranges::equal(game.board.memory(target, 5000), MadeArchive::content(map, 0, 5000)));
+}
+
+// FILE has no such flag in its load, and drops the top bit of the size as FILE3 does.
+void earlier_load_goes_to_the_main_memory() {
+    Game game;
+    const ArchiveFile map = file("stage/a/map.bin");
+    const auto id = game.ask_load({0x100000, 0, map.size, true}, map.path), top = game.ask_load({0x200000, 100, 5000 | 1u << 31}, map.path);
+    game.run();
+    CHECK(game.finished(id) == static_cast<std::int32_t>(map.size) && game.finished(top) == 5000);
+    CHECK(game.holds(0x100000, MadeArchive::content(map, 0, map.size)) && game.holds(0x200000, MadeArchive::content(map, 100, 5000)));
+}
+
+// The packet of FILE has its path where FILE3 has the end of the part, and its flags where FILE3 has the begin.
+void earlier_open_takes_the_whole_file() {
+    Game game;
+    const ArchiveFile song = file("sound/bgm/second.bin");
+    const Bytes packet = open_request(format, 0x1000, 1, 4, song.path);
+    CHECK(word(packet, 24) == 4 && text(packet, 28, 100) == song.path && packet.size() == 64);
+    CHECK(open_request(format, 0x1000, 1, 4, "abc").size() == 32 && open_request(format, 0x1000, 1, 4, "abcd").size() == 48); // as in func_001DBD6C
+    CHECK(game.open(song.path) == 0);
+    const auto id = game.ask(7, {0, 0x100000, song.size + 5, 0});
+    game.run();
+    CHECK(game.finished(id) == static_cast<std::int32_t>(song.size));
+    CHECK(game.holds(0x100000, MadeArchive::content(song, 0, song.size)));
 }
 
 void second_read_waits() {
@@ -433,6 +487,22 @@ void status_and_lists() {
         100) == "list.dat");
 }
 
+void quick_load() {
+    const auto duration = [](const ArchiveFile& item, bool quick) {
+        Timing times;
+        if (quick) times.quick_file = [](std::string_view name) { return name == "map.bin"; };
+        Game game(times);
+        const auto id = game.ask(11, {0x100000, 0, item.size, 4}, item.path);
+        game.run();
+        CHECK(game.finished(id) == static_cast<std::int32_t>(item.size));
+        CHECK(game.holds(0x100000, MadeArchive::content(item, 0, item.size)));
+        return game.answers_to(id).back().cycle;
+    };
+    const ArchiveFile map = file("stage/a/map.bin"), music = file("sound/bgm/first.bin");
+    CHECK(duration(map, true) < duration(map, false));
+    CHECK(duration(music, true) == duration(music, false));
+}
+
 void time_passes() {
     Game fast(false), slow(true);
     for (Game* game : {&fast, &slow}) {
@@ -447,6 +517,56 @@ void time_passes() {
         CHECK(game == &fast ? needed < 100 : needed >= reading && needed < reading + second);
     }
     CHECK(fast.order == slow.order);
+}
+
+// Somebody else has the drive for 25 ms. FILE3 asks again after 10 ms and FILE after 16, counted from the first time.
+void asks_a_busy_drive_again() {
+    Game game(true);
+    const std::uint64_t pause = (format == Format::file ? 16 : 10) * millisecond;
+    game.drive.move(25 * millisecond, 5000, [] {});
+    game.ask_open("sound/bgm/first.bin");
+    const std::uint64_t begin = game.board.now(), reads = begin + (25 * millisecond / pause + 1) * pause;
+    game.board.run_to(reads - 1);
+    CHECK(!game.drive.busy() && game.board.now() > begin + 25 * millisecond);
+    game.board.run_to(reads);
+    CHECK(game.drive.busy());
+}
+
+// The registers are looked at once in a picture, which is longer on a European console.
+void looks_once_in_a_picture() {
+    for (const std::uint64_t picture : {Timing{}.picture, second / 50}) {
+        Timing times;
+        times.picture = picture;
+        Game game(times, false);
+        game.board.run_to(picture + 5 * millisecond);
+        game.tell_registers();
+        CHECK(game.board.next_event() == 2 * picture);
+    }
+}
+
+// Which of the two it is follows from the module that the game loads.
+void the_loaded_module_decides() {
+    CHECK(find_module(0xee3bacadd1acfd56, 19989)->name == "file" && find_module(0x0fae7ace4a6c7289, 21333)->name == "file3");
+    CHECK(!find_module(0xee3bacadd1acfd56, 21333));
+    for (const auto& [name, version, state] : {std::tuple{"file", 0x103u, 888u}, std::tuple{"file3", 0x105u, 1080u}}) {
+        Disc disc;
+        Processor processor(disc, timing(false));
+        CHECK(message_of([&] { processor.command_with_data(request_number, {}, 0, 16); }) != ""); // nobody listens
+        processor.module_started(name, "");
+        const std::uint32_t values[]{MadeArchive::begin, 0, answer_number, request_number, ring_bytes, buffer_sectors, 1};
+        for (std::uint32_t i = 0; i < std::size(values); ++i) processor.command(File3::set_register, words({File3::archive_sector + i, values[i]}));
+        processor.run_to(processor.next_event());
+        const auto connected = processor.take_events();
+        CHECK(connected.size() == 2 && word(connected[0].data, 0) == File3::buffer_sectors);
+        const std::uint32_t ring = word(connected[0].data, 4);
+        CHECK(ring % 256 == state % 256);
+        const Bytes packet = request(1, 0x1000, 1, {});
+        std::ranges::copy(packet, processor.memory().begin() + ring);
+        processor.command_with_data(request_number, {}, ring, static_cast<std::uint32_t>(packet.size()));
+        processor.run_to(processor.next_event());
+        const auto answers = processor.take_events();
+        CHECK(answers.size() == 1 && word(answers[0].data, 16) == version);
+    }
 }
 
 void disc_errors() {
@@ -471,22 +591,25 @@ void goes_around_the_ring() {
 }
 
 void stops_with_a_name() {
-    const auto what = [](std::uint32_t number, std::initializer_list<std::uint32_t> values, const char* path,
-        std::size_t at = 32) {
+    const auto what = [](const Bytes& packet) {
         Game game;
-        return message_of([&] { game.ask(number, values, path, at); game.run(); });
+        return message_of([&] { game.put_request(packet); game.run(); });
     };
-    CHECK(what(3, {1, 0x1FF, 0, 0}, "host0:a.bin") == "FILE3: open outside of the archive: host0:a.bin");
-    CHECK(what(11, {0, 0, 0, 0}, "host0:a.bin") == "FILE3: load from outside of the archive: host0:a.bin");
-    CHECK(what(9, {0, 0}, "host0:a.bin", 24) == "FILE3: status outside of the archive: host0:a.bin");
-    CHECK(what(3, {1, 4u << 16, 0, 0},
-        "readme.txt") == "FILE3: \"readme.txt\" needs a slash in front; the original hangs here");
-    CHECK(what(10, {0, 1, 1000, 0}, "host0:a") == "FILE3: list outside of the archive: host0:a");
+    constexpr std::uint32_t client = 0x1000, id = 1;
+    CHECK(what(open_request(format, client, id, 0, "host0:a.bin")) == "FILE3: open outside of the archive: host0:a.bin");
+    CHECK(what(load_request(client, id, {}, 0, "host0:a.bin")) == "FILE3: load from outside of the archive: host0:a.bin");
+    CHECK(what(request(9, client, id, {0, 0}, "host0:a.bin", 24)) == "FILE3: status outside of the archive: host0:a.bin");
+    CHECK(what(open_request(format, client, id, 4, "readme.txt")) ==
+          "FILE3: \"readme.txt\" needs a slash in front; the original hangs here");
+    CHECK(what(request(10, client, id, {0, 1, 1000, 0}, "host0:a")) == "FILE3: list outside of the archive: host0:a");
+    // The "open" of one module makes no sense to the other: it finds no flag where it looks.
+    const Format other = format == Format::file ? Format::file3 : Format::file;
+    CHECK(what(open_request(other, client, id, 4, "/readme.txt")).starts_with("FILE3: open outside of the archive: "));
 }
 
 void forgotten_while_reading() {
     Game game(true);
-    game.ask(3, {1, 0x1FFu | 4u << 16, 0, 0}, "sound/bgm/first.bin");
+    game.ask_open("sound/bgm/first.bin");
     game.board.run_to(game.board.now() + millisecond);
     CHECK(game.board.next_event() != ~std::uint64_t{0});
     game.file3.reset();
@@ -572,43 +695,60 @@ void a_file_by_its_name_waits_for_the_drive() {
     CHECK(board.now() > millisecond + timing(true).disc_read(5000, 30, 3));
 }
 
+struct Test {
+    const char* name;
+    void (*run)();
+    std::initializer_list<Format> about;
+};
+constexpr auto newer = {Format::file3}, earlier = {Format::file}, both = {Format::file3, Format::file};
+const Test all_tests[] = {
+    {"the two sides find each other", connects, both},
+    {"the registers are looked at once in a picture", looks_once_in_a_picture, both},
+    {"the loaded module decides", the_loaded_module_decides, newer},
+    {"no memory for the buffer", no_memory, both},
+    {"version", version, both},
+    {"a file is read to its end", reads_a_file, both},
+    {"errors", errors, both},
+    {"sixteen files at once", sixteen_files, both},
+    {"any size, several files", any_size, both},
+    {"seek", seeks, both},
+    {"load closes the file", loads_and_closes, both},
+    {"load into the second processor's memory", into_the_second_memory, newer},
+    {"load knows only the main memory", earlier_load_goes_to_the_main_memory, earlier},
+    {"read into the second processor's memory", reads_into_the_second_memory, both},
+    {"a second read waits for the first", second_read_waits, both},
+    {"pause", pauses, both},
+    {"cancel", cancels, both},
+    {"list of pieces", reads_pieces, newer},
+    {"a part of a file", opens_a_part, newer},
+    {"open takes the whole file", earlier_open_takes_the_whole_file, earlier},
+    {"status and lists", status_and_lists, both},
+    {"only the chosen file loads sooner", quick_load, both},
+    {"time changes no order", time_passes, both},
+    {"a busy drive is asked again", asks_a_busy_drive_again, both},
+    {"errors of the disc", disc_errors, both},
+    {"around the ring", goes_around_the_ring, both},
+    {"what is not there stops with a name", stops_with_a_name, both},
+    {"forgotten while the drive reads", forgotten_while_reading, both},
+    {"ISO 9660 directory", finds_files_on_a_disc, newer},
+    {"a file by its name waits for the drive", a_file_by_its_name_waits_for_the_drive, newer},
+};
+
 } // namespace
 
 int main() {
-    const std::pair<const char*, std::function<void()>> tests[] = {
-        {"the two sides find each other", connects},
-        {"no memory for the buffer", no_memory},
-        {"version", version},
-        {"a file is read to its end", reads_a_file},
-        {"errors", errors},
-        {"sixteen files at once", sixteen_files},
-        {"any size, several files", any_size},
-        {"seek", seeks},
-        {"load closes the file", loads_and_closes},
-        {"load into the second processor's memory", into_the_second_memory},
-        {"a second read waits for the first", second_read_waits},
-        {"pause", pauses},
-        {"cancel", cancels},
-        {"list of pieces", reads_pieces},
-        {"a part of a file", opens_a_part},
-        {"status and lists", status_and_lists},
-        {"time changes no order", time_passes},
-        {"errors of the disc", disc_errors},
-        {"around the ring", goes_around_the_ring},
-        {"what is not there stops with a name", stops_with_a_name},
-        {"forgotten while the drive reads", forgotten_while_reading},
-        {"ISO 9660 directory", finds_files_on_a_disc},
-        {"a file by its name waits for the drive", a_file_by_its_name_waits_for_the_drive},
-    };
-    int failed = 0;
-    for (const auto& [name, test] : tests) {
-        try {
-            test();
-        } catch (const std::exception& e) {
-            ++failed;
-            std::printf("FAILED %s: %s\n", name, e.what());
+    int done = 0, failed = 0;
+    for (const Test& test : all_tests)
+        for (const Format about : test.about) {
+            format = about;
+            ++done;
+            try {
+                test.run();
+            } catch (const std::exception& e) {
+                ++failed;
+                std::printf("FAILED %s, %s: %s\n", about == Format::file ? "FILE" : "FILE3", test.name, e.what());
+            }
         }
-    }
-    std::printf("%zu tests, %d failed\n", std::size(tests), failed);
+    std::printf("%d tests, %d failed\n", done, failed);
     return failed != 0;
 }

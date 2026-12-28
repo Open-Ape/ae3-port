@@ -578,6 +578,42 @@ void short_lock_is_waited_for() {
     CHECK(ps2.info() == -11); // it cannot be read either
 }
 
+// To overwrite a recording the game deletes its files one by one. A short look at the second one must not stop it there.
+void short_lock_does_not_stop_the_deleting() {
+    if (!Lock::possible) return;
+    const Folder folder;
+    Console ps2(folder);
+    CHECK(ps2.format() == 0);
+    ps2.save("TAPE", "a recording");
+    ps2.save("TIME", "when it was made");
+    auto lock = std::make_unique<Lock>(folder.path / "TIME");
+    std::thread other([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        lock.reset();
+    });
+    const std::int32_t first = ps2.by_name(15, "/TAPE"), second = ps2.by_name(15, "/TIME");
+    other.join();
+    CHECK(first == 0 && second == 0);
+    CHECK(!fs::exists(folder.path / "TAPE") && !fs::exists(folder.path / "TIME"));
+    CHECK(ps2.world.notes.empty());
+}
+
+void locked_save_cannot_be_deleted() {
+    if (!Lock::possible) return;
+    const Folder folder;
+    Console ps2(folder);
+    CHECK(ps2.format() == 0);
+    ps2.save("SAVE", "old");
+    {
+        const Lock lock(folder.path / "SAVE");
+        CHECK(ps2.by_name(15, "/SAVE") == -57);
+    }
+    CHECK(ps2.info() == -1);
+    CHECK(ps2.load("SAVE") == "old");
+    CHECK(ps2.by_name(15, "/SAVE") == 0);
+    CHECK(!fs::exists(folder.path / "SAVE"));
+}
+
 // Somebody copies saves into the folder while the game runs.
 void saves_that_come_while_the_game_runs() {
     const Folder folder;
@@ -793,6 +829,8 @@ int main() {
         {"a folder that cannot be written", folder_that_cannot_be_written},
         {"a failed write does not cost the old save", failed_write_does_not_cost_the_old_save},
         {"a save that cannot be read", unreadable_save_is_no_card},
+        {"a locked save cannot be deleted", locked_save_cannot_be_deleted},
+        {"a save that is locked for a moment is deleted", short_lock_does_not_stop_the_deleting},
         {"a file that is locked for a moment", short_lock_is_waited_for},
         {"saves that come while the game runs", saves_that_come_while_the_game_runs},
         {"a drive that is away", drive_that_is_away},

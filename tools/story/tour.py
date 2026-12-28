@@ -84,7 +84,9 @@ def out(g, most=6000, two=False):
             yield from wait(g, 30)
             if g.free():
                 return True
-        k = ('triangle', 'triangle', 'cross', 'triangle', 'start', 'triangle', 'cross', 'down', 'cross')[(g.f - f) // 45 % 9]
+        ways = ('triangle', 'triangle', 'cross', 'triangle', 'start', 'triangle', 'cross', 'down', 'cross'), ('triangle', 'left', 'cross')  # some questions begin at "No"
+        way = ways[(g.f - f) // 1500 % 2]
+        k = way[(g.f - f) // 45 % len(way)]
         for i in range(4):
             yield pad(k)
         for i in range(41):
@@ -139,7 +141,7 @@ def place(g, name, each, two):
     yield from yes()
     while g.f - f < each:
         yield from press_any(
-            g, 240, two, quiet=name in QUIET, start=5 if g.scene() == 0x6A5A08 else 0
+            g, 240, two, quiet=name in QUIET, start=5 if g.scene() == where(0x6A5A08) else 0
         )  # START ends the typing of a name in the film studio
         if g.stage() == 'travel' and g.free() and g.f - f < each - 300:  # it was left: in again
             r = g.find('RangeSwitch', sw)
@@ -203,7 +205,7 @@ def tour_all(g, places, each, two, rich):
         if (
             n == 'studio'
         ):  # the studio opens with the first film that was found; the name of another value that the game stores by itself is changed into that one's
-            g.wr(0x6E53C0, b'cinema_phase'.ljust(16, b'\0'))
+            g.wr(where(0x6E53C0), b'cinema_phase'.ljust(16, b'\0'))
             yield from place(g, 'record', 300, two)
             g.say('cinema_phase is', g.value('saved', 'cinema_phase'))
             unlock(g)

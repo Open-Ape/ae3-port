@@ -18,14 +18,28 @@ struct Settings {
     std::string logs = "logs";
     unsigned keep = 50; // logs of so many starts
 
+    bool quick_station = false, quick_transitions = false; // less waiting for the disc than on the console
+    bool steady_intro = false;                             // no hurry of the camera at the start of a stage
+    // What the American game takes from an image of another disc: us is its own, jp comes from the Japanese disc and all others from the European one.
+    std::string pal_disc, jp_disc;
+    bool jp_costumes = false;
+    std::string ratchet = "us", tape30 = "us", dialogue = "us", voices = "us", monkey_text = "us";
+
     unsigned volume = 80; // 0 to 100
     bool mute = false;
 
     unsigned width = 960, height = 720; // of the picture in the window
     bool full_screen = false;
     unsigned scale = 0; // times the resolution of the game; 0: as many as the window needs
+    bool kei_jacket = false; // lifts its front with his knees
     bool show_speed = false;
     std::string card; // a part of the name of the graphics card that draws; empty: the fastest
+
+    // The choices as one word, for the log; empty if nothing comes from another disc.
+    [[nodiscard]] std::string regional_selection() const {
+        if (!jp_costumes && ratchet == "us" && tape30 == "us" && dialogue == "us" && voices == "us" && monkey_text == "us") return {};
+        return ratchet + (jp_costumes ? "+jp" : "") + "/" + tape30 + "/" + dialogue + "/" + monkey_text + (voices == "us" ? "" : "/" + voices);
+    }
 
     KeyMap keys;
     bool controllers_in_background = false;

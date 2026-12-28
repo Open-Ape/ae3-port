@@ -1,7 +1,7 @@
 // The game's sound on its way to a sound card with another clock. No device and no clock in here: only samples.
 //
-// The game delivers a lump of 801 pairs of samples for each picture, the card takes small pieces at its own rate. What lies in
-// between is kept near a target by playing up to 0.5 percent faster or slower (8 hundredths of a semitone); nothing is dropped or repeated
+// The game delivers a lump of 801 pairs of samples for each picture, or of 960 if it is the European version. The card takes small pieces at its own rate.
+// What lies in between is kept near a target by playing up to 0.5 percent faster or slower (8 hundredths of a semitone); nothing is dropped or repeated
 // as long as the game keeps its time. If it is late, a hundredth of a second or two is played once more, so that there is no silence.
 #pragma once
 
@@ -37,8 +37,8 @@ public:
     static constexpr double fade_time = 0.0027; // of a fade; so much is kept back, to have something to fade out with
     static constexpr double most_again = 0.055; // no more than this is played again: if still nothing new has come, the game stands still, and silence follows
 
-    // `piece`: seconds of sound that the device usually takes at once.
-    explicit SoundStream(double output_rate, double piece = 0.010);
+    // `piece`: seconds of sound that the device usually takes at once. `lump`: seconds that the game delivers at once.
+    explicit SoundStream(double output_rate, double piece = 0.010, double lump = 1001.0 / 60000);
 
     void push(std::span<const std::int16_t> pairs);
     void render(std::span<float> out); // the next piece, in pairs
@@ -65,7 +65,9 @@ private:
     [[nodiscard]] float ramp(std::size_t i, std::size_t of) const;
     void produce(std::span<float> out);
 
-    double output_rate_, base_; // base_: the target without growth
+    double output_rate_;
+    double half_lump_; // seconds; right after a push so much more waits than on average
+    double base_;      // the target without growth
     std::size_t fade_;
     Interpolator filter_;
     std::vector<float> queue_; // pairs; the first ones are the past that the filter and once_more() need

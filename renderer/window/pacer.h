@@ -8,12 +8,13 @@ namespace renderer {
 
 class Pacer {
 public:
-    static constexpr double field = 1001.0 / 60000.0; // seconds; 59.94 fields a second
+    static constexpr double field = 1001.0 / 60000.0; // seconds; 59.94 fields a second on an American or a Japanese television
+    // `field`: seconds. A European television shows 50 of them in a second.
+    explicit Pacer(double field = Pacer::field) : field_(field) {}
 
     // Call it once for each refresh of the screen, with the time in seconds and the time between two refreshes. Returns how
     // many fields to run now: 0 (the last picture stays), 1, or more if the screen is slower than the television or a refresh
-    // was missed. Over time it is exactly 59.94 a second. After a stop of a tenth of a second
-    // it does not catch up: a PC that is too slow would only fall behind further.
+    // was missed. Over time it is exactly the television's rate. After a stop of a tenth of a second it does not catch up: a PC that is too slow would only fall behind further.
     [[nodiscard]] unsigned due(double now, double refresh);
     // Whether a field gets a picture, if `more` fields are due behind it. Ask for each field, when the game is done with it. `waits`: the picture before
     // is not on its way to the screen yet, so this one would hold the game up until the next refresh. Then it is left out, and the game gets ahead by
@@ -26,6 +27,7 @@ public:
 
 private:
     static constexpr double longest = 0.1;
+    const double field_;
     bool running_ = false;
     bool early_ = false;  // the last field was shown before its time
     bool behind_ = false; // the next one was already due then

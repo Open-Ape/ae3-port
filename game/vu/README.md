@@ -1,7 +1,8 @@
 # The vector programs (`game/vu`)
 
 The PlayStation 2 has two vector units with small programs of their own. The game loads four of them. Here they are as C++
-functions that work on the same data as the originals.
+functions that work on the same data as the originals. The American, the European and the Japanese version load the same programs into VU1; the recorded runs
+below come from the American one.
 
 | File | Unit | What it does |
 |---|---|---|
@@ -10,6 +11,7 @@ functions that work on the same data as the originals.
 | `vu1_particles.cpp` | VU1 | Rain, snow, dust |
 | `vu1_movie.cpp` | VU1 | Movie pictures to RGB |
 | `vu.h` | | The interface of all four |
+| `jacket.h` | | An option of the port, see [Kei's jacket](#keis-jacket). Not a part of the original programs |
 | `vu_math.h` | | The arithmetic. The only place that decides how it is done |
 | `vu1_common.h`, `vu_common.cpp` | | Access to the data memory, sending packets, the error message |
 | `tests/` | | See the end of this page |
@@ -19,7 +21,7 @@ last section of those, "Drawing it yourself", says which parts are not needed th
 
 Contents: [Words and buffers](#words-and-buffers) - [The data memory](#the-data-memory) - [How a model arrives](#how-a-model-arrives) -
 [The commands](#the-commands) - [Calculations](#calculations) - [Packets](#packets) - [Drawing it yourself](#drawing-it-yourself) -
-[Particles](#particles) - [Movie](#movie) - [VU0](#vu0) - [Arithmetic](#arithmetic) - [Tests](#tests)
+[Particles](#particles) - [Movie](#movie) - [VU0](#vu0) - [Kei's jacket](#keis-jacket) - [Arithmetic](#arithmetic) - [Tests](#tests)
 
 ## Words and buffers
 
@@ -312,6 +314,19 @@ status flags). The game's code does not read them.
 
 Part of the program, never started by the game, and not here: the routines at 0x258, 0x6E0, 0x7D0, 0xA50, 0xAF0, 0xB90 and 0xC30. `vu0_call` stops with a message for every address
 that is not in the table.
+
+## Kei's jacket
+
+In his normal outfit the front of Kei's jacket hangs through his thigh when he raises a knee. With `kei_jacket = yes` in the settings `vu1_model` moves it out of the way, in the
+outgoing picture only: the data memory stays as it is, and so does everything that the game computes. Without the option `Output::jacket` is empty, and nothing here is changed.
+
+The outfit is found by the order of its 48 triangle strips. The two cuffs, the waistband on both sides and the collar (strips 0, 8, 17, 19 and 31) say where the knees, the hips and the back
+are, and each of these five has to have the expected corners. The last 16 are the panels in front and their piping: they are moved, each one only if its first corner is the expected one. The
+strips between them are only counted. One too many or too few there is noticed at the next strip that is looked at; another one in the place of one is not. As soon as something does not fit,
+no more is moved until the next outfit begins.
+
+From hip to knee goes a plane above the raised thigh. What lies in it or behind it comes forward, most at the lower edge in front and nothing at the seams; the texture coordinates say
+where on the jacket a corner is. The test is `renderer/tests/jacket.cpp`, with made-up poses and strips.
 
 ## Arithmetic
 

@@ -202,8 +202,13 @@ def step(m, op, a):
         p = sx(lo(reg(x))) * sx(lo(reg(y)))
         m.lo[0], m.hi[0] = sx(p) & M64, sx(p >> 32) & M64
         return
-    if op == 'mflo':
-        return m.set_low(reg(a[0]), m.lo[0])
+    if op == 'div':
+        x, y = (sx(lo(reg(t))) for t in a[-2:])
+        q = (abs(x) // abs(y)) * (1 if (x < 0) == (y < 0) else -1) if y else 1 if x < 0 else -1
+        m.lo[0], m.hi[0] = sx(q) & M64, sx(x - q * y) & M64
+        return
+    if op in ('mflo', 'mfhi'):
+        return m.set_low(reg(a[0]), (m.lo if op == 'mflo' else m.hi)[0])
     loads = {'lb': (1, 1), 'lbu': (1, 0), 'lh': (2, 1), 'lhu': (2, 0), 'lw': (4, 1), 'lwu': (4, 0), 'ld': (8, 0)}
     if op in loads:
         n, signed = loads[op]

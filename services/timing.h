@@ -5,12 +5,15 @@
 #include "service.h"
 
 #include <algorithm>
+#include <string_view>
 
 namespace services {
 
 struct Timing {
     // False: everything is done at the earliest cycle that the original's order allows. For tests and fast loading.
     bool like_the_console = true;
+    // Selected archive files can be ready without waiting for a virtual DVD seek.
+    bool (*quick_file)(std::string_view name) = nullptr;
 
     // DVD. ECMA-267 gives 26,156,250 channel bits a second and 38,688 of them for a sector at 1x: 676 sectors. The
     // PlayStation 2's drive reads data DVDs at 4x.
@@ -21,7 +24,9 @@ struct Timing {
     std::uint32_t sectors_without_seek = 16;            // this far ahead the drive just reads on
     std::uint32_t whole_disc = 2'295'104;               // sectors of a DVD-5
 
-    std::uint64_t picture = second * 1001 / 60000; // the pads are asked once in this time
+    // The pads are asked once in this time, and FILE3 looks for its registers. This is a field of an American or Japanese
+    // console; for a European one the program puts a fiftieth of a second here.
+    std::uint64_t picture = second * 1001 / 60000;
     std::uint64_t card_sector = 3 * millisecond;   // 512 bytes with their check bytes, there and back
     std::uint64_t card_command = millisecond;
 

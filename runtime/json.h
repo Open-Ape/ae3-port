@@ -19,6 +19,8 @@ public:
     const std::vector<Json> &items() const { return items_; }
     std::string_view text() const { return text_; }
     std::uint64_t number() const;      // decimal
+    std::int64_t signed_number() const;
+    bool is_null() const { return text_ == "null"; }
     std::uint64_t hex() const;         // a string of hexadecimal digits, at most 16
 
 private:

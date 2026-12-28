@@ -351,11 +351,11 @@ void choice_of_card(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
 }
 
 // Ten minutes on screens of many rates, with a thread that wakes up to a millisecond late and now and then misses a refresh.
-void pacing(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
+void pace(double field) {
     std::mt19937 random(1);
-    for (const double rate : {24.0, 29.97, 30.0, 50.0, 59.0, 59.94, 60000 / 1001.0, 59.951, 60.0, 75.0, 100.0, 119.88, 120.0, 143.86, 144.0, 165.0, 240.0, 360.0})
+    for (const double rate : {24.0, 25.0, 29.97, 30.0, 50.0, 59.0, 59.94, 60000 / 1001.0, 59.951, 60.0, 75.0, 100.0, 119.88, 120.0, 143.86, 144.0, 165.0, 240.0, 360.0})
         for (const bool misses : {false, true}) {
-            Pacer pacer;
+            Pacer pacer(field);
             const auto refreshes = static_cast<std::uint64_t>(rate * 600);
             std::uint64_t fields = 0, several = 0, twos = 0, last = 0, shown = 0;
             std::map<std::uint64_t, int> gaps;
@@ -366,25 +366,74 @@ void pacing(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
                 if (n && shown++) ++gaps[i - last];
                 if (n) last = i;
             }
-            const double expected = static_cast<double>(refreshes - 1) / rate / Pacer::field + 1; // the first is due at once
+            const double expected = static_cast<double>(refreshes - 1) / rate / field + 1; // the first is due at once
             CHECK(std::abs(static_cast<double>(fields) - expected) <= 3);
             if (misses) continue;
-            const double ratio = rate * Pacer::field;
+            const double ratio = rate * field;
             std::string text;
             for (const auto& [gap, times] : gaps) text += ' ' + std::to_string(gap) + ':' + std::to_string(times);
             std::printf("  %7.3f Hz: refreshes for each picture%s, two fields at once %llu\n", rate, text.c_str(), static_cast<unsigned long long>(several));
             // Only the two whole numbers beside the ratio. Near a whole number, the other one comes as rarely as it can.
             const auto low = static_cast<std::uint64_t>(std::max(1.0, std::floor(ratio - 0.01)));
-            CHECK(gaps.begin()->first >= low && gaps.rbegin()->first <= low + 2);
+            const std::uint64_t less = rate > 300; // there a millisecond is too large a part of a refresh
+            CHECK(gaps.begin()->first + less >= low && gaps.rbegin()->first <= low + 2);
             const auto whole = std::max(1.0, std::round(ratio));
             if (std::abs(ratio - whole) < 0.01 && rate < 300) { // above, a millisecond is too large a part of a refresh
                 const auto usual = gaps[static_cast<std::uint64_t>(whole)];
                 CHECK(static_cast<double>(shown) - 1 - usual <= std::abs(ratio - whole) * expected + 3);
             }
             // A screen slower than the television: the fields for each picture tremble no more than the rates ask for.
-            if (rate < 31 && rate > 29) CHECK(static_cast<double>(refreshes - twos) <= std::abs(1 / ratio - 2) * static_cast<double>(refreshes) + 3);
-            if (rate >= 59.9) CHECK(several <= std::max(0.0, 1 / ratio - 1) * expected + 1);
+            if (std::abs(1 / ratio - 2) < 0.07) CHECK(static_cast<double>(refreshes - twos) <= std::abs(1 / ratio - 2) * static_cast<double>(refreshes) + 3);
+            if (ratio > 0.999) CHECK(several <= std::max(0.0, 1 / ratio - 1) * expected + 1);
         }
+}
+
+void pacing(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) { pace(Pacer::field); }
+
+constexpr double european = 1.0 / 50; // seconds of a field
+
+// The European version. On a screen with 60 Hz one of five pictures has to stay for two refreshes. It is every fifth one then, and not two close together, and in an
+// hour the game gets neither ahead nor behind.
+void european_pacing(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
+    pace(european);
+    std::mt19937 random(5);
+    for (const double rate : {50.0, 49.95, 50.05, 59.94, 60.0, 60.02, 75.0, 100.0, 144.0}) {
+        Pacer pacer(european);
+        const auto refreshes = static_cast<std::uint64_t>(rate * 3600);
+        const double said = 1 / std::round(rate);
+        std::uint64_t fields = 0, last = 0, behind_long = 0;
+        std::map<std::uint64_t, std::uint64_t> stays, distances; // refreshes for a picture; and pictures from one that stays longer to the next
+        double early = 0, late = 0;
+        for (std::uint64_t i = 0; i < refreshes; ++i) {
+            const double now = static_cast<double>(i) / rate;
+            const auto due = pacer.due(now + random() % 500 * 1e-6, said);
+            if (!due) continue;
+            if (fields) {
+                const auto stayed = i - last;
+                ++stays[stayed], ++behind_long;
+                if (stayed > static_cast<std::uint64_t>(rate / 50 + 0.01)) ++distances[std::exchange(behind_long, 0)];
+            }
+            fields += due, last = i;
+            const double off = now - static_cast<double>(fields - 1) * european; // of the newest one, from its own time
+            early = std::min(early, off), late = std::max(late, off);
+        }
+        const double seconds = static_cast<double>(refreshes - 1) / rate;
+        std::string text, rhythm;
+        for (const auto& [stay, times] : stays) text += ' ' + std::to_string(stay) + ':' + std::to_string(times);
+        for (const auto& [distance, times] : distances)
+            if (distances.size() < 9) rhythm += ' ' + std::to_string(distance) + ':' + std::to_string(times);
+        std::printf("  %6.2f Hz, an hour of 50: refreshes for each picture%s; pictures from one long one to the next%s; %.1f ms early to %.1f late\n", rate, text.c_str(), rhythm.c_str(),
+                    -early * 1e3, late * 1e3);
+        CHECK(std::abs(static_cast<double>(fields) - seconds / european - 1) <= 1.5);
+        // Always the nearest refresh, with the distance that keeps it calm. A screen that is slower lets the game fall behind by up to one field more, and then shows the newer of two.
+        CHECK(early > -0.7 / rate && late < (rate < 50 ? 1.7 * european : 0.7 / rate));
+        if (rate > 59 && rate < 61) {
+            CHECK(stays.size() == 2 && stays.contains(1) && stays.contains(2));
+            // Where the times of screen and game slide past each other, a long one comes one picture sooner or later now and then.
+            CHECK(distances.begin()->first >= 4 && distances.rbegin()->first <= 6);
+            CHECK(static_cast<double>(distances[5]) > (rate == 60 ? 0.999 : 0.9) * static_cast<double>(stays[2]));
+        }
+    }
 }
 
 // The clock stops for a while, or jumps back: afterwards the film goes on at once with its own speed.
@@ -516,13 +565,14 @@ struct PlayedAt {
     bool simply = false; // each field ends with a wait for the next refresh, and only the last of those that are due is shown
     int late = 50; // one of so many wakes comes late. 0: none does
     double late_by = 0.004;
+    double field = Pacer::field;
 };
 Played play(const PlayedAt& at, int fields, int first, const std::function<Needs(int)>& needs) { // counted from the field `first` on
     const double length = 1 / at.rate, refresh = 1 / at.said, start = 1000 + at.phase;
     const auto next = [&](double time) { return start + (std::floor((time - start) / length + 1e-6) + 1) * length; };
     std::mt19937 random(7);
     Refreshes refreshes;
-    Pacer pacer;
+    Pacer pacer(at.field);
     Reserve reserve;
     double time = 1000, due_since = 0;
     double lists = 0, drawing = 0, before = 0, last = 0, taken = 0; // when the threads are done; `before`, `last`: with the last two pictures. taken: the last one is on the screen
@@ -568,7 +618,7 @@ Played play(const PlayedAt& at, int fields, int first, const std::function<Needs
         before = last, last = drawing;
         time = std::max(time, before);
     }
-    return {(fields - first) * Pacer::field / (time - counted_from), shown / (time - counted_from), ages / shown, fields - first - shown};
+    return {(fields - first) * at.field / (time - counted_from), shown / (time - counted_from), ages / shown, fields - first - shown};
 }
 
 // A PC that needs longer for some fields than the screen gives it, or for all of them.
@@ -687,6 +737,25 @@ void after_a_stop(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
         good &= now.left_out <= before.left_out + 3;
     }
     CHECK(good);
+}
+
+// The European version on a PC that is fast enough, and on one that is not: it runs with 50 pictures a second, all of them are seen where the screen has room for
+// them, and they are no older than on the way that waits for the next refresh each time.
+void european_pc(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool) {
+    for (const auto& [rate, said] : {std::pair{50.0, 50.0}, {59.94, 59.0}, {59.94, 60.0}, {60.0, 60.0}, {75.0, 75.0}, {100.0, 100.0}, {144.0, 144.0}}) {
+        std::printf("  %6.2f Hz, called %.0f:", rate, said);
+        for (const double game : {0.004, 0.012, 0.025}) {
+            const auto needs = [&](int) { return Needs{game, 0.001, 0.001}; };
+            PlayedAt at{rate, said}, simply{rate, said, 0, true};
+            at.field = simply.field = european;
+            const Played now = play(at, 6000, 300, needs), before = play(simply, 6000, 300, needs);
+            std::printf(" %.0f ms: speed %.3f, %.1f pictures (%.1f), %.1f ms old (%.1f);", game * 1e3, now.speed, now.pictures, before.pictures, now.age * 1e3, before.age * 1e3);
+            const double can = std::min(1.0, european / game);
+            CHECK(std::abs(now.speed - can) < 0.003 && now.pictures > can * 50 - 0.5);
+            CHECK(now.age < before.age + 0.002 || now.pictures > before.pictures + 1);
+        }
+        std::printf(" in brackets: if it waited for the next refresh each time\n");
+    }
 }
 
 // Direct3D 11 ignores the calls for a lost device. The layer over Direct3D 12 that the tests below use crashes in Flush
@@ -1114,8 +1183,8 @@ int main(int count, char** arguments) try {
         const char* what;
         void (*test)(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool);
         bool hidden;
-    } all[]{{"borders", borders, true}, {"choice of the card", choice_of_card, true}, {"times of the fields", pacing, true}, {"window and player", window_and_player, true},
-            {"irregular clock", irregular_clock, true}, {"waiting for refreshes", waiting_for_refreshes, true}, {"rules for pictures", rules, true}, {"busy pc", busy_pc, true}, {"quick pc", quick_pc, true}, {"slower screen", slower_screen, true}, {"after a stop", after_a_stop, true},
+    } all[]{{"borders", borders, true}, {"choice of the card", choice_of_card, true}, {"times of the fields", pacing, true}, {"times of the European fields", european_pacing, true}, {"window and player", window_and_player, true},
+            {"irregular clock", irregular_clock, true}, {"waiting for refreshes", waiting_for_refreshes, true}, {"rules for pictures", rules, true}, {"busy pc", busy_pc, true}, {"quick pc", quick_pc, true}, {"slower screen", slower_screen, true}, {"after a stop", after_a_stop, true}, {"European version", european_pc, true},
             {"end of a source", end_of_a_source, true}, {"removed device", removed_device, true}, {"minimized", minimized, true},
             {"odd sizes", odd_sizes, true}, {"density after full screen", density_after_full_screen, true}, {"changed form", changed_form, true},
             {"lost signal", lost_signal, true}, {"work before a wait", work_before_a_wait, true},

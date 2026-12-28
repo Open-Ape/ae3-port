@@ -6,11 +6,15 @@
     {
       "id": "game",
       "role": "game",
-      "label": "Your own disc image (.iso) of Ape Escape 3, American version (SCUS-97501)",
-      "help": "The European and the Japanese version do not run yet.",
+      "label": "Your own disc image (.iso) of Ape Escape 3: American (SCUS-97501), European (SCES-53642) or Japanese (SCPS-15096)",
+      "help": "One image is enough. It decides which version of the game you play, and in which languages.",
       "formats": [{ "type": "file", "extensions": ["iso"] }],
-      "check": { "iso9660": "SCUS_975.01", "ids": ["SCUS-97501"] },
-      "dumps": [{ "name": "USA", "size": 2174091264, "crc32": "171127e2" }]
+      "check": { "ids": ["SCUS-97501", "SCES-53642", "SCPS-15096"] },
+      "dumps": [
+        { "name": "USA", "size": 2174091264, "crc32": "171127e2" },
+        { "name": "Europe", "size": 3947397120, "crc32": "c40e770a" },
+        { "name": "Japan", "size": 2221244416, "crc32": "f6796ec6" }
+      ]
     }
   ],
   "start": {
@@ -75,6 +79,6 @@
       "os": "Windows 11, or Windows 10 from version 1909 on, 64-bit",
       "gpu": "A graphics card with Direct3D 11"
     },
-    "notes": "An early test version. A player has finished the game with it, on Windows 11. On Intel's built-in graphics a script has tried it. Not tried yet: Windows 10 and AMD graphics cards. TESTED.txt in the game's folder says what has been tried in the game, what has not, and what is known not to work. The program has no signature: where Smart App Control is on, Windows 11 does not run it."
+    "notes": "An early test version. Two people have finished the American version on Windows 11. A script has played the European and the Japanese one to the end, a person has played them for three quarters of an hour. On Linux it starts with Proton 10 or newer, which was tried in a virtual PC only; nobody has played it there yet. On Intel's built-in graphics a script has tried the American one. Not tried yet: Windows 10 and AMD graphics cards. TESTED.txt in the game's folder says what has been tried in the game, what has not, and what is known not to work. The program has no signature: where Smart App Control is on, Windows 11 does not run it."
   }
 }

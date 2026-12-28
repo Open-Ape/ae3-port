@@ -11,7 +11,7 @@ import json
 import pathlib
 import sys
 
-from . import toolchain
+from . import link, toolchain
 
 FOLDER = pathlib.Path(__file__).resolve().parents[2] / "game" / "ee"
 NAMES = FOLDER.parent / "fixes" / "ee_names.cpp"
@@ -24,7 +24,7 @@ FLAGS = ["--target=x86_64-pc-linux-gnux32", "-msse4.1", "-O2", "-ffreestanding",
 CPP = ["-std=c++17", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]
 
 
-def build(out, statements, exact):
+def build(out, statements, exact, version):
     """statements: the descriptions from passes.asm_statements. Returns (objects, messages)."""
     if not (FOLDER / "asm2cpp.py").exists():
         return [], ["game/ee/ is not there: PS2 instructions are missing pieces"]
@@ -32,7 +32,7 @@ def build(out, statements, exact):
     folder.mkdir(parents=True, exist_ok=True)
     signatures = json.dumps([statements[key] for key in sorted(statements)], indent=1) + "\n"
     # Everything that goes in: if it is the same as last time, so are the results.
-    total = hashlib.sha256(repr((signatures, exact, FLAGS, CPP, toolchain.version())).encode("utf-8"))
+    total = hashlib.sha256(repr((signatures, exact, FLAGS, CPP, toolchain.version(), version.name, version.table())).encode("utf-8"))
     for path in [pathlib.Path(__file__), NAMES, MOVIES, *PROGRAMS, *sorted(VECTOR.glob("*.h")),
                  *sorted(p for f in (FOLDER, HEADERS) for p in f.rglob("*") if p.is_file())]:
         if path.suffix != ".pyc":
@@ -42,21 +42,21 @@ def build(out, statements, exact):
         last = json.loads(done.read_text(encoding="utf-8"))
         if last["key"] == total.hexdigest() and all(pathlib.Path(o).exists() for o in last["objects"]):
             return last["objects"], last["notes"]
-    objects, notes = make(folder, signatures, exact)
+    objects, notes = make(folder, signatures, exact, version)
     done.write_text(json.dumps({"key": total.hexdigest(), "objects": objects, "notes": notes}), encoding="utf-8")
     return objects, notes
 
 
-def make(folder, signatures, exact):
+def make(folder, signatures, exact, version):
     """Translates and compiles. Returns (objects, messages)."""
     (folder / "signatures.json").write_text(signatures, encoding="utf-8", newline="\n")
     translated = folder / "asm.cpp"
     code, text, messages = toolchain.run([sys.executable, str(FOLDER / "asm2cpp.py"), str(folder / "signatures.json"),
-                                          "-o", str(translated), "-r", str(folder / "asm.json")])
+                                          "-o", str(translated), "-r", str(folder / "asm.json"), "--gp", f"0x{version.global_pointer:08X}"])
     if code:
         return [], [f"asm2cpp.py stopped with code {code}: {(messages or text).strip()[-300:]}"]
     objects, notes = [], [" ".join(line.split()) for line in text.splitlines()]
-    files = [translated, NAMES, MOVIES, *PROGRAMS, *sorted(FOLDER.glob("*.cpp"))]
+    files = [translated, *(link.helper(folder.parent, path, version) for path in (NAMES, MOVIES)), *PROGRAMS, *sorted(FOLDER.glob("*.cpp"))]
     for path in files:
         target = folder / (path.stem + ".o")
         language = CPP if path.suffix == ".cpp" else []

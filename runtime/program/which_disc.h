@@ -1,12 +1,25 @@
 #pragma once
-// Which disc an image is of. The port runs one version of the game; every other file that a player may choose gets a sentence that says what it is.
+// Which disc an image is of.
+#include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 namespace ae3 {
 
-// Empty if this is the image that the port needs, as far as its size and the program on it tell: that takes a few hundredths of a second, and the whole
-// file would take minutes. Otherwise what it is instead, and what to do.
-std::string why_not_this_disc(const std::filesystem::path &file);
+// The three releases of the game. The port runs with the disc of any of them, and has a game image for each.
+struct Release {
+    const char *program;    // its file on the disc. The folder with its game image has the same name
+    const char *name;       // "the American version of Ape Escape 3"
+    bool pal;               // for European televisions
+    std::uint64_t size;     // of an image of the disc
+    const char *sum;        // SHA-1 of the program. A European version from before the release has the same number on it
+};
+inline constexpr std::string_view american = "SCUS_975.01", european = "SCES_536.42", japanese = "SCPS_150.96";
+const Release *release_of(std::string_view program); // null: another program
+
+// Empty if this is an image that the port can use, as far as its size and the program on it tell: that takes a few hundredths of a second, and the whole
+// file would take minutes. Then `program` says which release it is. Otherwise what it is instead, and what to do.
+std::string why_not_this_disc(const std::filesystem::path &file, std::string *program = nullptr);
 
 } // namespace ae3

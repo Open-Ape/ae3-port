@@ -15,8 +15,9 @@ namespace platform {
 
 class Speaker {
 public:
-    // `volume`: 0 to 1, as on a slider: half of it sounds about half as loud.
-    explicit Speaker(double volume = 1, bool mute = false, MakeSoundSystem make = make_windows_sound);
+    // `volume`: 0 to 1, as on a slider: half of it sounds about half as loud. `lump`: seconds of sound that the game pushes at once, for one picture:
+    // a fiftieth of a second with the European version.
+    explicit Speaker(double volume = 1, bool mute = false, MakeSoundSystem make = make_windows_sound, double lump = 1001.0 / 60000);
     ~Speaker();
     Speaker(const Speaker&) = delete;
     Speaker& operator=(const Speaker&) = delete;
@@ -62,6 +63,7 @@ private:
         std::atomic<std::size_t> written_{0}, read_{0};
     } pipe_;
 
+    const double lump_;
     std::atomic<double> volume_, delay_{0};
     std::atomic<bool> mute_;
     std::atomic<std::uint64_t> lost_{0};

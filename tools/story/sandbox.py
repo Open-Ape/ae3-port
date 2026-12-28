@@ -154,7 +154,7 @@ def sandbox(g, stages, each, parts, who):
         if who is not None:
             g.wu32(g.STATUS, who)
         own_all(g)
-        names = [g.text(0x73FF50 + i * 0x40) for i in range(28)]
+        names = [g.text(where(0x73FF50) + i * 0x40) for i in range(28)]
         if first:
             value(g, 'saved', 'stage_progress', 'space', True)
             first = False
@@ -293,7 +293,7 @@ def leave(g):
     yield from leave_vehicle(g)
     if not g.free():
         yield from go_on(g, 2500, 'something before leaving')
-    g.wr(0x772030, b'quitStage'.ljust(32, b'\0'))
+    g.wr(where(0x772030), b'quitStage'.ljust(32, b'\0'))
     g.say('leaves the stage as the pause menu does')
     yield from until(g, lambda: g.stage() == 'travel', 3000, every=60)
     yield from go_on(g, 4000, 'the hub')

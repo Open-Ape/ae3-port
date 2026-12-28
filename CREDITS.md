@@ -7,12 +7,13 @@ them.
 
 - The matching decompilation [ae3-decomp](https://github.com/Open-Ape/ae3-decomp) and everyone named in its README and
   [notices](https://github.com/Open-Ape/ae3-decomp/blob/main/THIRD_PARTY_NOTICES.md). Its sources are not here. The build takes them from there, and
-  the compiled game (`image/game.elf` in a download) is made from them.
-- So the compiled game also contains the libraries that the game itself uses, each under its own license, see those notices: zlib by Jean-loup Gailly and
+  the compiled games (`game.elf` in each folder of `image` in a download) are made from them.
+- So they also contain the libraries that the game itself uses, each under its own license, see those notices: zlib 1.2.1 by Jean-loup Gailly and
   Mark Adler, Lua by Tecgraf, PUC-Rio, expat by the Thai Open Source Software Center, Clark Cooper and the expat maintainers, newlib, and
   the runtime libraries of GCC by the Free Software Foundation.
 - The way the port is organised follows what [OpenGOAL](https://github.com/open-goal/jak-project) and
-  [OpenRAC](https://github.com/OpenRAC/OpenRAC) have shown to work. No code is taken from them.
+  [OpenRAC](https://github.com/OpenRAC/OpenRAC) have shown to work. To ship one compiled game for each version of the disc, and to load the one that fits the player's disc, is OpenRAC's idea. No code is
+  taken from them.
 - [LLVM](https://llvm.org/) (Apache-2.0 with LLVM exceptions): clang and lld build the game image and the program. They are not included.
 
 ## Code of others in this repository
@@ -25,6 +26,11 @@ them.
 - `runtime/tests/ps2autotests/`: what a real console printed for sixteen tests of threads, interrupts and transfers, from
   [ps2autotests](https://github.com/unknownbrackets/ps2autotests) (ISC, license in the folder). `runtime/tests/console_game.c` has these
   tests in short form.
+
+## Code of others that is not in this repository, but in a download
+
+- [zlib 1.3.2](https://github.com/madler/zlib/tree/v1.3.2) by Jean-loup Gailly and Mark Adler ([zlib license](https://github.com/madler/zlib/blob/v1.3.2/LICENSE)), unmodified. `ae3-port.exe` unpacks and
+  packs texts of the game with it when the American game takes monkeys from another disc (`runtime/program/regional_disc.cpp`). The build loads its source, for `runtime/` and for `host/`.
 
 ## What was learned from others
 
@@ -49,6 +55,8 @@ No code was taken for any of this.
   [reape3](https://github.com/Open-Ape/reape3), built on [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j
   (GPL-3.0). Neither the modules nor that processor are included.
 - `runtime/`: what kernel calls return is described in the PS2SDK. The files for recorded buttons have the format of reape3.
+- `tools/for_wine.py` and `runtime/memory.cpp`: that the port did not start with Proton on Linux was found and reported by lurkser ([issue 2](https://github.com/Open-Ape/ae3-port/issues/2)). Which addresses
+  Wine uses for itself, and which it keeps free, was read in the source of [Wine](https://gitlab.winehq.org/wine/wine) and of [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom).
 - `platform/switch2*`, written by [getchuman](https://github.com/getchuman): the USB protocol, stick calibration and HD rumble format and limits were learned from
   [SDL 3.4.22's Switch 2 driver](https://github.com/libsdl-org/SDL/blob/release-3.4.22/src/joystick/hidapi/SDL_hidapi_switch2.c)
   (Sam Lantinga and contributors, [zlib license](https://github.com/libsdl-org/SDL/blob/release-3.4.22/LICENSE.txt)).
@@ -56,7 +64,7 @@ No code was taken for any of this.
 - `platform/`: the reports of Sony's controllers are described in the Linux driver `hid-playstation.c` and in
   [SDL](https://www.libsdl.org/). That the controller somebody uses is the right one, and not the first in the list, is an idea from reape3. That the sticks of a
   DualShock 2 reach the corners is known from the settings of PCSX2 and [DuckStation](https://github.com/stenzek/duckstation).
-- `host/` names its sources in [host/CREDITS.md](host/CREDITS.md). [zlib](https://github.com/madler/zlib), which it uses, is not included; the build gets it.
+- `host/` names its sources in [host/CREDITS.md](host/CREDITS.md).
 - `tools/gamebuild/`: two of its checks for developers use [rabbitizer](https://github.com/Decompollaborate/rabbitizer) (MIT). It is not included.
 
 Every part that comes from another project is listed here when it is added, with its author, its license and how it was

@@ -1,7 +1,7 @@
 # Building the port
 
 From an empty PC with Windows 11, or Windows 10 from version 1909 on, to the finished port. No file of the game is needed for it. Only for
-playing you need the image of your own disc, the American version (SCUS-97501).
+playing you need the image of your own disc: the American (SCUS-97501), the European (SCES-53642) or the Japanese version (SCPS-15096).
 
 ## 1. Tools
 
@@ -32,14 +32,20 @@ python build.py
 
 In a folder with letters that the language of your Windows does not have, the port builds and runs, but its tests do not find their files.
 
-The program takes about a minute, the game a quarter of an hour: 17 minutes with six compilers at a time (`--jobs 6`), 16 minutes on GitHub's machine with four processors. A second
-time only what has changed is built. Everything lies in `build/` and needs about 1 GB; `build/game/` holds 128,000 small files and can be deleted afterwards. The result is
-`build/ae3-port/`:
+The build loads two things from GitHub: the sources of the decompilation, and those of zlib 1.3.2, whose check sum it compares.
+
+The game is compiled once for the disc of each region. If you want it only for your own disc, name that one, for example `python build.py --disc SCES_536.42` for the European one; the other two are
+`SCUS_975.01` (American) and `SCPS_150.96` (Japanese).
+
+The program takes about a minute, the game for all three discs about half an hour: with six compilers at a time (`--jobs 6`) 17 minutes for the first disc, and four to six for each of the other
+two, because most of it is the same. A second time only what has changed is built. Everything lies in `build/` and needs about 1.5 GB; `build/game/` holds more than 200,000 small files and
+can be deleted afterwards. The result is `build/ae3-port/`:
 
 | | |
 |---|---|
 | `ae3-port.exe` | The program, from this repository |
-| `image/game.elf`, `image/game.json` | The compiled game and its map, from the sources of [ae3-decomp](https://github.com/Open-Ape/ae3-decomp) |
+| `ae3-port-wine.exe` | The same program with another header, made by `tools/for_wine.py`. `ae3-port.exe` starts it by itself where Proton on Linux needs it |
+| `image/SCUS_975.01/`, `image/SCES_536.42/`, `image/SCPS_150.96/` | The compiled game for each disc, `game.elf`, and its map, `game.json`, from the sources of [ae3-decomp](https://github.com/Open-Ape/ae3-decomp) |
 
 ## 3. Play
 
@@ -59,6 +65,9 @@ cmake --build build/runtime
 ctest --test-dir build/runtime --output-on-failure
 ```
 
+Without a way to the internet, unpack [zlib 1.3.2](https://github.com/madler/zlib/releases/tag/v1.3.2) somewhere and add `-DFETCHCONTENT_SOURCE_DIR_ZLIB=<that folder>` to the first `cmake` line. This
+works for `host` too.
+
 **The compiled game.** `decomp.lock` names the commit of the decompilation that belongs to this state of the repository. Other commits need other corrections,
 see [tools/gamebuild/README.md](../tools/gamebuild/README.md).
 
@@ -69,16 +78,20 @@ python -m gamebuild.commit --repository ../build/ae3-decomp --commit (Get-Conten
 cd ..
 ```
 
-The result is `build/game/image/`. The program looks for a folder `image` beside itself, or takes one with `--image`.
+This is the game for the American disc, and the result is `build/game/image/`. With `--version SCES_536.42` or `--version SCPS_150.96` behind it, it is the one for the European or the Japanese disc,
+in `build/game/image-SCES_536.42/` or `build/game/image-SCPS_150.96/`. What is the same for all of them is compiled only once.
+
+The program looks for a folder `image` beside itself, or takes one with `--image`. It can hold a folder for each disc with the name of the program on it, as `build.py` makes them, or `game.elf` and
+`game.json` for one disc.
 
 **Is it the same as in a download?** The same sources with clang 23.1.5 give the same bytes, on Windows and on Linux. Each release has a `.json` file
 beside the archive with the SHA-256 of every file in it. Compare:
 
 ```powershell
-Get-FileHash build/ae3-port/image/game.elf
+Get-FileHash build/ae3-port/image/*/game.elf
 ```
 
-[GitHub makes the whole port too](https://github.com/Open-Ape/ae3-port/actions/workflows/port.yml), with the same command, and prints the same sum for the game. For `ae3-port.exe` this does not
+[GitHub makes the whole port too](https://github.com/Open-Ape/ae3-port/actions/workflows/port.yml), with the same command, and prints the same sums for the game. For `ae3-port.exe` this does not
 hold: the time at which it was made stands in it, and its bytes depend on the version of Visual Studio.
 
 ## The parts on their own, and all tests

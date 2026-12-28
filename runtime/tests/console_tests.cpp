@@ -149,11 +149,11 @@ const std::map<std::string, Case> cases = {
     {"delete", {0x00100100, 1}},    {"exit", {0x00100110, 1}},   {"resume", {0x00100120, 1}},     {"suspend", {0x00100130, 1}},
     {"terminate", {0x00100140, 1}}, {"wakeup", {0x00100150, 1}}, {"sleep", {0x00100160, 1}},      {"stat", {0x00100170, 1}},
     {"dmac_order", {0x00100180, 1}}, {"intc_order", {0x00100190, 3}}, {"order", {0x001001A0, 0}}, {"no_signal", {0x001001C0, 0}},
-    {"loops_and_timers", {0x001001D0, 2}}, {"second_processor", {0x001001F0, 0}},
+    {"loops_and_timers", {0x001001D0, 2}}, {"second_processor", {0x001001F0, 0}}, {"late_packet", {0x00100370, 0}},
     {"registers", {0x00100220, 0}},   {"long_jumps", {0x00100240, 0}},
     {"scratchpad", {0x00100250, 1}},  {"scratchpad_chain", {0x00100258, 1}}, {"scratchpad_parts", {0x00100260, 1}}, {"tag_interrupt", {0x00100268, 1}},
     {"signal", {0x00100270, 1}},      {"label", {0x00100278, 1}},    {"list_interrupts", {0x00100280, 0}},
-    {"storm", {0x001002B0, 0}},       {"loop_place", {0x001002B8, 0}}, {"handler_suspends", {0x00100300, 0}}, {"many_waits", {0x00100320, 0}}, {"text_line", {0x00100330, 0}},
+    {"polls", {0x00100360, 0}},      {"storm", {0x001002B0, 0}},       {"loop_place", {0x001002B8, 0}}, {"handler_suspends", {0x00100300, 0}}, {"many_waits", {0x00100320, 0}}, {"text_line", {0x00100330, 0}},
     // These have to stop with a sentence
     {"all_wait", {0x001002C8, 0}},    {"register_waits", {0x001002D0, 0}}, {"loop_waits", {0x001002D8, 0}},
     {"handler_waits", {0x001002E0, 0}}, {"handler_loops", {0x001002F0, 0}},
@@ -169,7 +169,12 @@ const std::map<std::string, Case> cases = {
 int main(int count, char **words)
 try {
     CHECK(count == 4 || count == 5); // name of the test, the game, folder of the recordings, file for the count of the functions
-    const std::string name = words[1];
+    std::string name = words[1];
+    const std::string_view european = "european_";
+    const auto standard = name.starts_with(european) ? PictureClock::Standard::pal : PictureClock::Standard::ntsc;
+    if (standard == PictureClock::Standard::pal) // the same test on a console with 50 fields a second
+        name.erase(0, european.size());
+    PictureClock::set(standard);
     const Case &wanted = cases.at(name);
     const char *coverage = count == 5 ? words[4] : nullptr;
     start(words[2], coverage);
@@ -180,6 +185,8 @@ try {
     sif.connect(adder);
     const auto began = std::chrono::steady_clock::now();
     const bool ended = kernel.run({{0x00100210, {wanted.test, wanted.how}, "", false}}, 0x40000);
+    if (standard == PictureClock::Standard::pal) // 4,000 waits, each until the next field begins. The first one ends in field 0
+        CHECK(hardware.fields() == 3999 && console_time.now() / (Clock::cycles_per_second / 50) == 3999);
     std::string expected;
     if (wanted.how & 1) {
         expected = read_file(std::filesystem::path(words[3]) / (name + ".expected"));

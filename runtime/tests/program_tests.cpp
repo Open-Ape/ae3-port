@@ -1,13 +1,19 @@
 // Tests of the parts of the program that need no game: program_tests <case>
 #include "check.h"
+#include "clock.h"
+#include "hardware.h"
 #include "log.h"
+#include "timers.h"
 
+#include "program/patches.h"
 #include "program/player.h"
+#include "program/stage_entry.h"
 #include "program/waiting.h"
 
 #include <windows.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -311,11 +317,111 @@ void rejected()
     CHECK(said && is_free());
 }
 
+void stage_entry()
+{
+    CHECK(ae3::quick_read("space_b.hd", true, false) && ae3::quick_read("space_j.bd", true, true));
+    CHECK(!ae3::quick_read("space_b.hd", false, true) && !ae3::quick_read("space_a.bd", true, true));
+    CHECK(!ae3::quick_read("seaside.bd", true, false) && ae3::quick_read("seaside.bd", false, true));
+    CHECK(ae3::quick_read("ui_travel.pck.sz", false, true) && !ae3::quick_read("s_0_retake.str", true, true));
+    CHECK(!ae3::quick_read("seaside.bd", false, false) && !ae3::quick_read("bg.pck.sz", true, true));
+    ae3::StageEntry entry;
+    // A normal stall, including one several pictures into a stage, must not change the simulation.
+    CHECK(!entry.display(0) && !entry.display(19'000'000));
+    entry.begin();
+    CHECK(!entry.display(20'000'000) && !entry.display(25'000'000) && !entry.display(44'000'000));
+    entry.begin();
+    CHECK(!entry.display(50'000'000));
+    CHECK(entry.display(68'431'000)); // the 62.5 ms wait at the start of seaside_a
+    CHECK(!entry.display(88'000'000));
+    entry.begin();
+    CHECK(!entry.display(90'000'000));
+    entry.begin();
+    CHECK(!entry.display(110'000'000) && !entry.display(115'000'000));
+}
+
+// The time of the picture, of an American or Japanese console and of a European one, after any number of hours.
+void picture_clock()
+{
+    using Standard = PictureClock::Standard;
+    constexpr std::uint64_t second = Clock::cycles_per_second, hour = 3600 * second;
+    struct Kind {
+        Standard standard;
+        std::uint64_t fields, seconds; // so many fields last exactly so many seconds
+        std::uint64_t lines;           // in ten fields
+        std::uint64_t blank;           // lines of them that are not visible
+    };
+    CHECK(PictureClock::standard() == Standard::ntsc); // without a word
+    for (const auto &[standard, fields, seconds, lines, blank] : {Kind{Standard::ntsc, 60'000, 1'001, 2625, 225}, Kind{Standard::pal, 50, 1, 3125, 245}}) {
+        PictureClock::set(standard);
+        CHECK(PictureClock::standard() == standard && PictureClock::field_start(0) == 0 && PictureClock::field_at(0) == 0);
+        CHECK(PictureClock::field_start(fields) == seconds * second);
+        const std::uint64_t whole = 100 * hour / (seconds * second); // a hundred hours, without a cycle too much
+        CHECK(PictureClock::field_start(whole * fields) == whole * seconds * second);
+        for (const std::uint64_t from : {std::uint64_t{0}, fields - 5, whole * fields - 5}) {
+            for (std::uint64_t field = from; field < from + 1000; field++) {
+                const std::uint64_t start = PictureClock::field_start(field), next = PictureClock::field_start(field + 1);
+                CHECK(PictureClock::field_at(start) == field && PictureClock::field_at(next - 1) == field);
+                CHECK(next - start == seconds * second / fields || next - start == seconds * second / fields + 1); // a cycle is the smallest step
+            }
+        }
+        CHECK(std::abs(PictureClock::seconds_of_a_field() * static_cast<double>(fields) / static_cast<double>(seconds) - 1) < 1e-12);
+        CHECK(PictureClock::cycles_of_ten_fields() == PictureClock::field_start(10) && PictureClock::lines_of_ten_fields() == lines);
+        CHECK(PictureClock::blank() == PictureClock::cycles_of_ten_fields() * blank / (lines * 10));
+        CHECK(PictureClock::fields_in_a_minute() == (standard == Standard::pal ? 3000u : 3600u));
+
+        // A timer that counts lines gives as many of them, also after hours
+        for (const std::uint64_t begin : {std::uint64_t{0}, whole * seconds * second}) {
+            Timer timer;
+            timer.write(1, Timer::counts | 3, begin);
+            timer.write(0, 0, begin);
+            timer.run_to(begin + PictureClock::cycles_of_ten_fields());
+            CHECK(timer.read(0) == lines);
+            timer.run_to(begin + PictureClock::cycles_of_ten_fields() * 10);
+            CHECK(timer.read(0) == lines * 10);
+        }
+    }
+    CHECK(ae3::StageEntry().display(0) == false);
+    StageEntry entry; // two fields of 20 ms: what is late for an American game is not late here
+    entry.begin();
+    CHECK(!entry.display(0) && !entry.display(2 * second * 1001 / 60000));
+    entry.begin();
+    CHECK(!entry.display(0) && entry.display(2 * second / 50));
+
+    std::uint64_t counted = 0;
+    hardware.on_field([&] { counted++; });
+    for (std::uint64_t now = 0; now < 10 * second; now += 1'000'003)
+        hardware.run_to(now);
+    hardware.run_to(10 * second);
+    CHECK(hardware.fields() == 500 && counted == 500);
+    hardware.on_field({});
+}
+
+// Corrections are made for one release of the game. In front of another one they stay where they are.
+void patches()
+{
+    const auto folder = std::filesystem::temp_directory_path() / ("ae3-patches-" + std::to_string(GetCurrentProcessId()));
+    std::filesystem::create_directories(folder);
+    const auto fits = [&](const char *release) {
+        GameMap map;
+        map.places.release = release;
+        return patch(map, folder);
+    };
+    const auto names = [&](const std::string &text) { std::ofstream(folder / "release.txt", std::ios::binary) << text; };
+    std::ofstream(folder / "names.txt") << "ee_asm_nothing 00100000\n"; // a piece that the image does not have
+    CHECK(fits("SCUS_975.01") && !fits("SCES_536.42") && !fits("SCPS_150.96"));
+    names("SCES_536.42\r\n");
+    CHECK(!fits("SCUS_975.01") && fits("SCES_536.42"));
+    names("");
+    CHECK(fits("SCUS_975.01")); // as without the file
+    std::filesystem::remove_all(folder);
+}
+
 } // namespace
 
 int main(int count, char **words)
 {
-    const std::map<std::string, std::function<void()>> cases = {{"stillness", stillness}, {"disc", [] { disc(), rejected(); }}, {"expected", expected}, {"slow_drive", slow_drive}};
+    const std::map<std::string, std::function<void()>> cases = {{"stillness", stillness}, {"disc", [] { disc(), rejected(); }}, {"expected", expected},
+                                                               {"slow_drive", slow_drive}, {"stage_entry", stage_entry}, {"picture_clock", picture_clock}, {"patches", patches}};
     CHECK(count == 2 && cases.contains(words[1]));
     cases.at(words[1])();
 }

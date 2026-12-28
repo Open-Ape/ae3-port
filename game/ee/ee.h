@@ -555,6 +555,14 @@ EE_FN void ee_mult(uint64_t rs, uint64_t rt, uint64_t &lo, uint64_t &hi)
     lo = ee_sx32((uint32_t)p);
     hi = ee_sx32((uint32_t)((uint64_t)p >> 32));
 }
+// Division by zero does not stop the console: the remainder is the first number, the quotient 1 or -1 with the other sign.
+EE_FN void ee_div(uint64_t rs, uint64_t rt, uint64_t &lo, uint64_t &hi)
+{
+    const int32_t a = (int32_t)rs, b = (int32_t)rt;
+    const int64_t quotient = b ? (int64_t)a / b : a < 0 ? 1 : -1;
+    lo = ee_sx32((uint32_t)quotient);
+    hi = ee_sx32((uint32_t)(b ? (int64_t)a % b : a));
+}
 
 // ---------------------------------------------------------------- memory
 // Addresses are the numbers in the registers. lq and sq ignore the low 4 bits.

@@ -17,7 +17,7 @@ unsigned Pacer::due(double now, double refresh) {
     early_ = late < 0;
     unsigned fields = 1;
     // On a screen slower than the television, the same distance keeps the number of fields for each picture from trembling.
-    for (next_ += field; now - next_ > (behind_ ? 0.65 : 0.35) * field; next_ += field) ++fields;
+    for (next_ += field_; now - next_ > (behind_ ? 0.65 : 0.35) * field_; next_ += field_) ++fields;
     behind_ = now > next_;
     return fields;
 }
@@ -25,7 +25,7 @@ unsigned Pacer::due(double now, double refresh) {
 bool Pacer::shows(unsigned more, double refresh, bool waits, double since, double took) {
     // A game often does most of its work in every second field. So the next one takes as long as the one before this did.
     const double next = std::exchange(before_, took);
-    return !more || !(waits || since + next < refresh) || refresh < 0.6 * field;
+    return !more || !(waits || since + next < refresh) || refresh < 0.6 * field_;
 }
 
 double Refreshes::missing(double now, bool waited, double refresh) {

@@ -1,6 +1,6 @@
-"""What a release may have in common with the game's disc, and why. release.py stops at everything else.
+"""What a release may have in common with the game's discs, and why. release.py stops at everything else.
 
-Tables are calculated here or read from the source of the port, so it is visible that they do not come from the disc. A run may also have zeros
+Tables are calculated here or read from the source of the port, so it is visible that they do not come from a disc. A run may also have zeros
 in front of it and behind it: what lies beside a table differs from build to build.
 """
 import re
@@ -47,6 +47,92 @@ def room_effects():
     return b''.join(struct.pack(f'<{len(n)}H', *n) for n in ([int(x, 16) for x in re.findall(r'0x[0-9A-Fa-f]+', row)] for row in rows) if n)
 
 
+def zlib_pieces():
+    """What zlib 1.2.1 in the game and zlib 1.3.2 in the program both hold: the tables, calculated by the rules of RFC 1951 in the form that zlib's source
+    gives them, and its messages."""
+    def series(first, codes):  # (extra bits, first value) for each code of lengths or distances: so many codes with no extra bit, so many with one ...
+        result, value = [], first
+        for extra, count in codes:
+            for _ in range(count):
+                result.append((extra, value))
+                value += 1 << extra
+        return result
+
+    def backwards(code, length):
+        return int(f'{code:0{length}b}'[::-1], 2)
+
+    def quick_table(codes, bits):
+        """inffixed.h: for each possible look at the next bits what it is (op), how many of them belong to it, and its value."""
+        table = [b''] * (1 << bits)
+        for code, length, op, value in codes:
+            for rest in range(1 << bits - length):
+                table[rest << length | backwards(code, length)] = struct.pack('<BBH', op, length, value)
+        return b''.join(table)
+
+    lengths = series(3, [(0, 8), (1, 4), (2, 4), (3, 4), (4, 4), (5, 4)]) + [(0, 258)]
+    distances = series(1, [(0, 4), *((extra, 2) for extra in range(1, 14))])
+    fixed = [(48 + n, 8) if n < 144 else (400 + n - 144, 9) if n < 256 else (n - 256, 7) if n < 280 else (192 + n - 280, 8) for n in range(288)]
+    meaning = [(0, n) for n in range(256)] + [(96, 0)] + [(16 + extra, value) for extra, value in lengths] + [(64, 0)] * 2
+    order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+    crc = []
+    for value in range(256):
+        for _ in range(8):
+            value = value >> 1 ^ (0xEDB88320 if value & 1 else 0)
+        crc.append(value)
+
+    def code_of(value, table):
+        return max(n for n, (_, first) in enumerate(table) if first <= value)
+
+    def numbers(form, values):
+        return struct.pack(f'<{len(values)}{form}', *values)
+
+    tables = [
+        numbers('I', crc),
+        numbers('H', order), numbers('B', order),
+        numbers('H', [value for _, value in lengths]), numbers('H', [16 + extra for extra, _ in lengths]),
+        numbers('H', [value for _, value in distances]), numbers('H', [16 + extra for extra, _ in distances] + [64, 64]),
+        quick_table([(*code, *what) for code, what in zip(fixed, meaning)], 9),
+        quick_table([(n, 5, 16 + extra, value) for n, (extra, value) in enumerate(distances)] + [(30, 5, 64, 0), (31, 5, 64, 0)], 5),
+        b''.join(struct.pack('<2H', backwards(*code), code[1]) for code in fixed),
+        b''.join(struct.pack('<2H', backwards(n, 5), 5) for n in range(30)),
+        numbers('B', [code_of(d + 1, distances) for d in range(256)] + [0, 0] + [code_of((d << 7) + 1, distances) for d in range(2, 256)]),
+        numbers('B', [code_of(n + 3, lengths) for n in range(256)]),
+        numbers('I', [value - 3 for _, value in lengths[:-1]]), numbers('I', [value - 1 for _, value in distances]),
+        numbers('I', [extra for extra, _ in lengths]), numbers('I', [extra for extra, _ in distances]), numbers('I', [0] * 16 + [2, 3, 7]),
+    ]
+    messages = ['need dictionary', 'stream end', 'file error', 'stream error', 'data error', 'insufficient memory', 'buffer error', 'incompatible version',
+                'incorrect header check', 'unknown compression method', 'invalid window size', 'unknown header flags set', 'header crc mismatch', 'invalid block type',
+                'invalid stored block lengths', 'too many length or distance symbols', 'invalid code lengths set', 'invalid bit length repeat',
+                'invalid literal/lengths set', 'invalid distances set', 'invalid literal/length code', 'invalid distance code', 'invalid distance too far back',
+                'incorrect data check', 'incorrect length check']
+    authors = [' deflate 1.2.1 Copyright 1995-2003 Jean-loup Gailly ', ' inflate 1.2.1 Copyright 1995-2003 Mark Adler ',
+               ' deflate 1.3.2 Copyright 1995-2026 Jean-loup Gailly and Mark Adler ', ' inflate 1.3.2 Copyright 1995-2026 Mark Adler ']
+    return [piece.strip(b'\0') for piece in tables + [text.encode() for text in messages + authors]]
+
+
+def made_of(data, pieces):
+    """Whether these bytes are such pieces one after the other, with any number of zeros between them. The first and the last may be cut off."""
+    whole = [piece for piece in pieces if len(piece) >= 8]
+    if any(data.strip(b'\0') in piece for piece in pieces):
+        return True
+    open_places = {n for piece in pieces for n in range(1, min(len(piece), len(data)) + 1) if piece.endswith(data[:n])} | {0}
+    done = set()
+    while open_places:
+        at = open_places.pop()
+        done.add(at)
+        while at < len(data) and not data[at]:
+            at += 1
+        rest = data[at:]
+        if any(piece.startswith(rest) for piece in pieces):  # also if nothing is left
+            return True
+        open_places |= {at + len(piece) for piece in whole if rest.startswith(piece)} - done
+    return False
+
+
+ZLIB = 'tables (calculated) and messages of zlib: the game has version 1.2.1 in it, and the program around it version 1.3.2'
+ZLIB_PIECES = zlib_pieces()
+
 TABLES = [  # (what it is and where it comes from, the bytes)
     ('table for the check sum CRC-16, the same in every program that uses it (calculated)', crc16_table()),
     ('days of a year before each month, from the C library (calculated)', days_of_year()),
@@ -59,13 +145,13 @@ TEXTS = [  # (what it is and where it comes from, the texts). A run is explained
                                                        'September October November December Sun Mon Tue Wed Thu Fri Sat Jan Feb Mar Apr Jun Jul Aug Sep Oct Nov Dec'.split()),
     ('first line of an XML file', ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', '<?xml version="1.0" encoding="UTF-8"?>']),
     ('the notice of Lua 5.0 in its source', ['$Lua: Lua 5.0 Copyright (C) 1994-2003 Tecgraf, PUC-Rio $', '$Authors: R. Ierusalimschy, L. H. de Figueiredo & W. Celes $', '$URL: www.lua.org $']),
-    ('the notices of zlib 1.2.1 in its source', [' deflate 1.2.1 Copyright 1995-2003 Jean-loup Gailly ', ' inflate 1.2.1 Copyright 1995-2003 Mark Adler ']),
     ('names of classes of the standard C++ library, as every compiler writes them', [
         f'N10__cxxabiv1{len(name)}{name}E' for name in ('__class_type_info', '__si_class_type_info', '__vmi_class_type_info')] + [
         f'St{len(name)}{name}Ic{more}EE' for name, more in [(n, 'St11char_traitsIcE') for n in ('basic_streambuf', 'basic_filebuf', 'istreambuf_iterator', 'ostreambuf_iterator')]
         + [('basic_stringbuf', 'St11char_traitsIcESaIcE')]
         + [(n, f'St19{way}buf_iteratorIcSt11char_traitsIcEE') for n in ('num_get', 'num_put', 'time_get', 'time_put', 'money_get', 'money_put') for way in ('istream', 'ostream')]]),
     ("names of two functions of the PlayStation's movie library, as the source of ae3-decomp has them", ['_pictureSpatialScalableExtension', '_pictureTemporalScalableExtension']),
+    ('the name of a file of the game that the port opens (runtime/program/regional_disc.cpp)', ['etc/monkeybook/monkeytext.bin.sz']),
     ('names of two pictures of the fortune teller, as the source of ae3-decomp has them', ['fortune_12signs', 'fortune_synastry']),
 ]
 
@@ -87,4 +173,4 @@ def explanation(data):
             known = any(t.endswith(words[0]) for t in texts) and all(word in texts for word in words[1:-1]) and any(t.startswith(words[-1]) for t in texts)
         if known:
             return name
-    return None
+    return ZLIB if made_of(data, ZLIB_PIECES) else None

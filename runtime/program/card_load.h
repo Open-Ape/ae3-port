@@ -40,10 +40,11 @@ private:
 };
 
 // How fine the picture may be, in times the resolution of the game, so that the card needs less than 12 ms for it: 16.7 are there, and other programs want some as
-// well. It is told about each field, twice. Knows neither card nor clock.
+// well. A European game has 20 ms for a field, and every time here is longer by as much. It is told about each field, twice. Knows neither card nor clock.
 class Fineness {
 public:
     static constexpr unsigned finest = 8;
+    explicit Fineness(double field = 1001.0 / 60000); // seconds that a field lasts
 
     // An integrated card begins with the resolution of the game. When it has shown for some time that it can do more, the picture becomes as fine as that allows.
     // This takes as long as some fields, so it happens in one step, and while the game draws nothing. Such a card shares its memory, and in a laptop its power, with
@@ -63,6 +64,8 @@ private:
     void begin_second() { sum_ = scene_sum_ = 0, fields_ = late_ = scenes_ = scene_late_ = 0; }
     void prove_again() { proofs_ = 0, hardest_ = 0; }
 
+    double too_long_, good_; // seconds: more than the first is too much, and with less than the second it may be finer
+    unsigned second_;        // fields in one
     unsigned most_ = finest, ceiling_ = finest; // ceiling: more was too much for this card once
     bool weak_ = false;
     unsigned scale_ = 0, wanted_ = 1; // scale: of the last field that is done

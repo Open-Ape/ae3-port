@@ -628,6 +628,34 @@ void f_001001F0(void)
     CHECK(answer[8] == 0x8000000C && *(u32 *)0x00500700 == 0x11223344);
 }
 
+// Two packets come at the same time, and the second one ends the wait of the thread. As long as the handler has the first, the second has to stay outside: so it is late already when
+// nobody can run any more.
+static int both_there;
+int f_00100378(int channel)
+{
+    f_001001F8(channel);
+    if (count % 2 == 0) iSignalSema(both_there);
+    return 0;
+}
+void f_00100370(void)
+{
+    both_there = semaphore(0);
+    AddDmacHandler(5, 0x00100378, 0);
+    EnableDmac(5);
+    sceSifSetDChain();
+    u32 *packet = (u32 *)0x00500200, transfers[8] = {0x00500200, sceSifGetReg(2), 20, 0x44, 0x00500200, sceSifGetReg(2), 20, 0x44};
+    packet[0] = 20; packet[1] = 0; packet[2] = 0x80000002; packet[3] = 0; packet[4] = 0x00500100;
+    sceSifSetDma(transfers, 1);
+    packet[3] = 1; // the part for calls is ready: there is an answer to each of these after a tenth of a millisecond
+    reg(0x10001010) = 0x80; // a timer counts all the time, as in the real game
+    for (int calls = 0; calls < 100; calls++) { // the thread waits from long before that on, from right then, and from long behind it
+        sceSifSetDma(transfers, 2);
+        for (int i = 0; i < calls; i++) GetThreadId();
+        WaitSema(both_there);
+        CHECK(count == 2 * (u32)calls + 2);
+    }
+}
+
 // ---- The DMA controller. The five tests with a recorded result are those of ps2autotests (dma/spr, dma/dmac, gs), in short form.
 enum { from_scratchpad = 0x1000D000, to_scratchpad = 0x1000D400, to_gs = 0x1000A000, madr = 0x10, qwc = 0x20, tadr = 0x30, sadr = 0x80 };
 #define memory ((volatile u32 *)0x00600000)
@@ -1010,6 +1038,20 @@ void f_00100320(void)
     AddIntcHandler(3, 0x00100328, -1); EnableIntc(3);
     for (int i = 0; i < 4000; i++) {
         while (!ready)
+            ;
+        ready = 0;
+    }
+}
+
+// Most of this wait is spent on the way into a tiny function, through the jump at its PS2 address.
+extern int c_00100368(void);
+#define isReady c_00100368
+int f_00100368(void) { return ready; }
+void f_00100360(void)
+{
+    AddIntcHandler(3, 0x00100328, -1); EnableIntc(3);
+    for (int i = 0; i < 300; i++) {
+        while (!isReady())
             ;
         ready = 0;
     }

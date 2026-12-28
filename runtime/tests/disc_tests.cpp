@@ -74,11 +74,27 @@ int main()
     CHECK(says(file_with("FILE \"game.bin\" BINARY\r\n"), "CUE") && says(file_with(std::string(100000, 'x'), "game.nrg"), ".nrg file"));
     CHECK(says(file_with(image({})), "no PlayStation 2 game") && says(file_with(image({{"SYSTEM.CNF;1", "BOOT = cdrom:\\SLUS_000.01;1"}})), "no PlayStation 2 game"));
     CHECK(says(file_with(game("SLUS_123.45")), "another game (SLUS-12345)") && says(file_with(game("MAIN.ELF")), "another game."));
-    CHECK(says(file_with(game("SCES_536.42")), "European version of Ape Escape 3 (SCES-53642). The port does not run it yet"));
-    CHECK(says(file_with(game("SCPS_150.96")), "Japanese version") && says(file_with(game("SCUS_975.48")), "American demo of Ape Escape 3 (SCUS-97548). That is not the game"));
-    CHECK(says(file_with(game("SCUS_975.01")), "damaged or has been changed"));
-    CHECK(says(file_with(game("SCUS_975.01", 1061568)), "it has 0 of 2073 MB") && says(file_with(game("SCES_536.42", 1927440)), "European"));
-    CHECK(says(file_with(image({}, 5000)), "it has 0 of 2073 MB"));
+    CHECK(says(file_with(game("SCUS_975.48")), "American demo of Ape Escape 3 (SCUS-97548). That is not the game") && says(file_with(game("PCPX_966.57")), "Japanese demo"));
+    // The three versions that the port runs: another program under the right name, half an image, and one that does not say itself how long it should be
+    struct Version {
+        std::string_view program;
+        const char *name, *megabytes;
+        std::uint32_t sectors;
+        bool pal;
+    };
+    for (const auto &[program, name, megabytes, sectors, pal] : {Version{ae3::american, "American", "2073", 1061568, false}, Version{ae3::european, "European", "3764", 1927440, true},
+                                                                 Version{ae3::japanese, "Japanese", "2118", 1084592, false}}) {
+        const std::string words = "the " + std::string(name) + " version of Ape Escape 3", own(program);
+        CHECK(says(file_with(game(own)), words + ", but its program is damaged or has been changed"));
+        CHECK(says(file_with(game(own, sectors)), "The image is not complete: it has 0 of " + std::string(megabytes) + " MB"));
+        CHECK(says(file_with(game(own, 100)), "it has 0 of " + std::string(megabytes) + " MB")); // it says itself that it is much smaller than the disc
+        const ae3::Release *const release = ae3::release_of(program);
+        CHECK(release && release->program == program && release->name == words && release->pal == pal && release->size == std::uint64_t{sectors} * 2048);
+    }
+    CHECK(!ae3::release_of("SCUS_975.48") && !ae3::release_of("") && !ae3::release_of("SCUS_975.011"));
+    CHECK(says(file_with(image({}, 5000)), "it has 0 of 9 MB"));
+    std::string program = "as before";
+    CHECK(!ae3::why_not_this_disc(file_with(game("SCES_536.42")), &program).empty() && program == "as before"); // only an image that can be used changes it
 
     // Damaged images: always a sentence, never a crash.
     std::mt19937 dice(1);

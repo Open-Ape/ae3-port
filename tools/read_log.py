@@ -1,4 +1,5 @@
 """Reads the log that a player has sent: says which release it is from, and turns places in the program into lines of its source.
+The second program file, ae3-port-wine.exe, has the same places as ae3-port.exe (tools/for_wine.py).
 
     python tools/read_log.py <ae3-port.log> --keep <private folder of release.py>
 
@@ -10,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-PLACE = re.compile(r'(?:ae3-port\.exe|its code at )\+0x([0-9A-Fa-f]+)')
+PLACE = re.compile(r'(?:ae3-port(?:-wine)?\.exe|its code at )\+0x([0-9A-Fa-f]+)')
 
 
 def lines_of(program, places):

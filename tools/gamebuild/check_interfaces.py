@@ -27,8 +27,9 @@ import re
 import sys
 import zlib
 
-from . import convention, data, ir, r5900, signatures
+from . import convention, data, ir, r5900, signatures, versions
 from .r5900 import CHANGED_BY_CALLS, HIGH, both, flt, spelled
+from .symbols import Symbols
 
 KNOWN = pathlib.Path(__file__).parent / "known-interfaces.txt"
 RESULTS = {"v0": both(2) & 0xFFFFFFFF, "f0": flt(0), "v0:high": 1 << 2 + HIGH, "v1": 1 << 3}  # what is looked at
@@ -38,15 +39,18 @@ TEXTS = ("strlen", "strcpy", "strcat", "strcmp", "strncmp", "strncpy", "strncat"
 FINDING = re.compile(r"^(argument|result|leftover|variable|beside|pointer) ([0-9A-F]{8}) (\S+)")
 
 
-def load_known(path=KNOWN):
-    """{(kind, address, place)} of the lines of the list; the rest of a line is the reason."""
-    return {m.groups() for line in path.read_text(encoding="utf-8").splitlines() if (m := FINDING.match(line))}
+def load_known(version, path=KNOWN):
+    """{(kind, address, place)} of the lines of the list, with the addresses of this version; the rest of a line is the reason. What the
+    version does not have is left out."""
+    found = [m.groups() for line in path.read_text(encoding="utf-8").splitlines() if (m := FINDING.match(line))]
+    return {(kind, f"{here:08X}", place) for kind, address, place in found if (here := version.here(int(address, 16))) is not None}
 
 
 class Image:
     """game.json: what the image declares."""
 
     def __init__(self, game):
+        self.version = versions.Version.of_image(game)
         self.functions = {int(address, 16): entry for address, entry in game["functions"].items()}
         self.declared = {address: sum(r5900.register_set(place) for place in set(p.split(":")[0] for p in entry["in"]))
                          for address, entry in self.functions.items()}
@@ -229,10 +233,15 @@ def of_module(task):
     return source, found
 
 
-def variables(image_folder, ir_folder, extents, jobs):
+def variables(image_folder, ir_folder, extents, jobs, version=versions.Version()):
     """Yields (kind, address or name of the function, called function, place, text). extents: {"writes" and "reads": r5900.extents()}."""
     build = json.loads(zlib.decompress((image_folder / "data" / "modules.json.z").read_bytes()))
-    names = {name: int(address, 16) for name, address in build["names"].items()}
+    names, spelled_out = {name: int(address, 16) for name, address in build["names"].items()}, Symbols({}, {}, version)
+    absent = set(build["absent"])  # the IR of a source also has the functions that this version of the game lacks; the image has none of them
+
+    def address_of(name):
+        return names[name] if name in names else spelled_out.address(name)
+
     tasks = [(source, str(ir_folder / "ir" / key[:2] / f"{key}.ll.z"), old) for source, (key, old) in build["sources"].items()]
     checked = 0
     with multiprocessing.Pool(jobs) as pool:
@@ -240,7 +249,7 @@ def variables(image_folder, ir_folder, extents, jobs):
 
             def reached(does, called, place, above=()):
                 """How far the called function writes or reads behind this argument; through functions that only exist in this source too."""
-                address = r5900_address(called, names)
+                address = address_of(called)
                 if address is not None:
                     row = {f"a{i}" if i < 4 else f"t{i - 4}": size for i, size in extents[does].get(address, {}).items()}
                     return row.get(place, 0)
@@ -251,20 +260,15 @@ def variables(image_folder, ir_folder, extents, jobs):
                             and (size := reached(does, callee, to, (*above, called)))), default=0)
 
             for name, (_, _, passed) in functions.items():
-                for called, place, what, distance, room in passed:
+                for called, place, what, distance, room in passed if name not in absent else ():
                     if room is None or called in SIZED:
                         continue
                     checked += 1
                     for does, kind in (("writes", "variable"), ("reads", "beside")):
                         size = reached(does, called, place)
                         if size > room[0] - distance:
-                            yield kind, r5900_address(name, names), name, called, place, f"{source}: {room[1]} has {room[0] - distance} bytes, {called} {does} {size}"
+                            yield kind, address_of(name), name, called, place, f"{source}: {room[1]} has {room[0] - distance} bytes, {called} {does} {size}"
     yield None, None, None, None, None, checked
-
-
-def r5900_address(name, names):
-    match = re.match(r"func_([0-9A-F]{8})$", name)
-    return int(match[1], 16) if match else names.get(name)
 
 
 def main():
@@ -291,12 +295,12 @@ def main():
         extents = {"writes": r5900.extents(program, starts, [known[name] for name in SIZED if name in known]),
                    "reads": r5900.extents(program, starts, [known[name] for name in SIZED[:2] if name in known], reads=True,
                                             without={known[name] for name in TEXTS if name in known})}
-        for kind, at, name, called, place, text in variables(o.image, o.ir, extents, o.jobs):
+        for kind, at, name, called, place, text in variables(o.image, o.ir, extents, o.jobs, image.version):
             if name is None:
                 print(f"{text} pointers to variables handed to another function")
             else:
                 lines.append((kind, f"{at:08X}" if at is not None else name, place, text))
-    accepted = load_known(o.known)
+    accepted = load_known(image.version, o.known)
     new = [line for line in lines if line[:3] not in accepted]
     gone = {k for k in accepted if k[0] != "pointer" and (o.ir or k[0] not in ("variable", "beside"))} - {line[:3] for line in lines}
     for kind, count in sorted(collections.Counter(line[0] for line in lines).items()):

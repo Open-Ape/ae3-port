@@ -35,7 +35,12 @@ public:
         ready = 31
     };
 
-    File3(Board& board, Drive& drive, std::string arguments); // the module's arguments mean nothing to it
+    // The Japanese disc has an earlier module, FILE. Its "open" and "load" can do less and "open" is packed differently; what
+    // else is different is in README.md.
+    enum class Format { file, file3 };
+
+    // The module's arguments mean nothing to either of them.
+    File3(Board& board, Drive& drive, std::string arguments, Format format = Format::file3);
 
     bool command(std::uint32_t command, View packet, std::uint32_t data, std::uint32_t size) override;
 
@@ -123,7 +128,7 @@ private:
     Task<std::int32_t> fill(Stream& stream, std::uint32_t part, std::int32_t sectors, std::uint32_t offset);
     Task<std::int32_t> fill_pieces(Stream& stream, std::uint32_t part, std::int32_t sectors, std::uint32_t offset);
     Task<void> wait_for_drive();
-    Task<std::int32_t> read_file(std::uint32_t to, ArchiveIndex::Place file, std::uint32_t offset, std::int32_t bytes);
+    Task<std::int32_t> read_file(std::uint32_t to, ArchiveIndex::Place file, std::uint32_t offset, std::int32_t bytes, bool quick);
     void deliver(Stream& stream, std::uint32_t part, std::int32_t ready);
     void deliver_piece(const Stream& stream, std::uint32_t from, std::uint32_t target, std::uint32_t bytes);
 
@@ -132,6 +137,7 @@ private:
 
     Board& board_;
     Drive& drive_;
+    bool earlier_; // Format::file
     std::array<std::uint32_t, 32> registers_{};
     bool listening_ = false; // the handler for announcements is there
 

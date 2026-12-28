@@ -20,7 +20,8 @@ namespace fs = std::filesystem;
 
 constexpr const char *usage =
     "ae3-port [--settings <file>] reads ae3-port.ini beside the program and starts the game. Instead of what stands there:\n"
-    "  --disc <image of the disc>   --image <folder with game.elf and game.json>   --patches <folder with corrected functions>\n"
+    "  --disc <image of the disc>   --image <folder with game.elf and game.json, or with such a folder for each release of the game>\n"
+    "  --patches <folder with corrected functions for one release of the game: release.txt in it says which, the American one without it>\n"
     "  --cards <folder for memory cards>   --date \"2026-12-22 19:30:00\"   --log <file>\n"
     "  --card <a part of the name of the graphics card that draws>\n"
     "  --again <the folder of an earlier start in logs: goes through it once more and then on>\n"
@@ -178,8 +179,11 @@ Options read_options()
     o.date = from_line("--date") ? *from_line("--date") : o.settings.date;
     if (const std::string *card = from_line("--card"))
         o.settings.card = *card;
-    if (const std::string *folder = from_line("--again"))
+    if (const std::string *folder = from_line("--again")) {
         o.again = fs::absolute(path_from(*folder));
+        if (!o.again.has_filename()) // a slash at its end: the next start looks for the name of this folder in the log
+            o.again = o.again.parent_path();
+    }
     if (const std::string *log = from_line("--log"))
         o.log = path_from(*log);
     else if (!reads)

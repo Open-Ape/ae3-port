@@ -1,19 +1,20 @@
 # gamebuild
 
-Makes the game image `game.elf` and its map `game.json` from the sources of the decompilation. No file of the game is
-needed. [ARCHITECTURE.md](../../docs/ARCHITECTURE.md), section 4, explains the design.
+Makes the game image `game.elf` and its map `game.json` from the sources of the decompilation, for each of the three versions of the game. No file of the
+game is needed. [ARCHITECTURE.md](../../docs/ARCHITECTURE.md), section 4, explains the design.
 
     cd tools
-    python -m gamebuild --decomp <tree of the commit in decomp.lock> --out <folder outside of the repository>
+    python -m gamebuild --decomp <tree of the commit in decomp.lock> --version SCES_536.42 --out <folder outside of the repository>
 
 | Option | Meaning |
 |---|---|
+| `--version <program>` | The version of the game, by the name of the program on its disc: `SCUS_975.01` (American, without this option), `SCES_536.42` (European), `SCPS_150.96` (Japanese) |
 | `--arith fast` / `exact` | Float arithmetic of the PC, or bit for bit that of the PS2 |
 | `--link game` / `board` | Calls go straight to the functions, or over the jumps at the PS2 addresses, for the test board |
 | `--unset zero` / `mark` | What a variable holds that no source sets: 0, or the bytes 7D. The test board recognises the mark, so an image for it is built with `--link board --unset mark` |
 | `--only <text>` | Only sources whose name contains the text, or one function by its name or PS2 address |
-| `--cache <folder>` | Intermediate results, `<out>/cache` by default. The fast and the exact build can share one |
-| `--data-map <file>` | Where the game's data lies, `game/data-map.json.gz` by default |
+| `--cache <folder>` | Intermediate results, `<out>/cache` by default. The fast and the exact build can share one, and so can the three versions |
+| `--data-map <file>` | Where the game's data lies, by default the file in `game/` for this version |
 | `--keep` | Keeps the changed IR next to each object in `<cache>/obj/`, for reading |
 | `--jobs <n>` | Compilers at the same time, 12 by default. They run with low priority |
 
@@ -23,16 +24,41 @@ Needs Python 3.12 and LLVM (clang, lld, llvm-cxxfilt; `GAMEBUILD_LLVM` names the
 The build always writes an image if it can. It ends with 1 if it has not found everything that it looked for: a source that does not compile, a
 correction that fits nowhere, data that a source no longer has, a function that `config/` lists and no source defines, a call that leads nowhere. `reports/problems.txt` says what.
 
+## Three versions of the game
+
+The port has one image for each disc and loads the one that fits. All three come from the same sources: what is not the same everywhere stands behind a switch there
+(`VERSION_SCES_53642`, `VERSION_SCPS_15096`; nothing for the American version). About 1,050 of the 21,000 sources can see such a switch, themselves or in a header.
+They are compiled again for the version; the first step takes the others from the cache.
+
+**Names carry American addresses.** `func_00159B68` lies at 00159C8C on the European disc, and somewhere else again on the Japanese one. `versions.py` reads
+from the decompilation's `config/<version>.map.txt` and `config/<version>.symbol_addrs.txt` where. From there on the build only knows addresses of the version that it is for: `f_XXXXXXXX`,
+the keys of `game.json`, the reports and the messages of the checks. What people write by hand stays American everywhere, once for all versions, and is moved:
+`game/fixes/`, `known-interfaces.txt`, `--only`, and the addresses that the runtime and the scripts for playing know. For those two `game.json` holds the same tables:
+
+| `places` in `game.json` | |
+|---|---|
+| `text`, `data` | `[["00122F58", 288], ...]`: from this American address on, everything lies so many bytes further on. `null`: these functions have no equal |
+| `single` | `{"American address": "address here"}` for what does not lie where the first two say. It is looked at first |
+
+They are empty in the American image. `Version.of_image()` reads them again.
+
+**What a version does not have.** 211 functions of the American version are not in the Japanese one, although their sources are. `passes.of_this_version` leaves them out
+before anything else happens. If something called one of them, it would show as a missing piece and in `reports/problems.txt`. Functions that only the Japanese version has
+are called `func_JP_XXXXXXXX`, with the address there.
+
+**`gp`** holds another number in each version. The sources that ask for the register get it as `__EE_GP` (`game/shim/ee_shim.h`), `game/ee/asm2cpp.py` as `--gp`.
+
 ## A new commit of the decompilation
 
-    python -m gamebuild.commit --repository <clone> --commit <hash> --work <folder> --objects <compiled tree> --program <SCUS_975.01>
+    python -m gamebuild.commit --repository <clone> --commit <hash> --work <folder> --version <program> --objects <compiled tree> --program <file of that name>
 
-takes the sources of the commit out of the clone, builds the image, makes `game/data-map.json.gz` again, builds what that changes, and checks the result. The
+takes the sources of the commit out of the clone, builds the image for this version, makes its data map again, builds what that changes, and checks the result. Run it once for each
+version with the same `--work`: the images are `image/`, `image-SCES_536.42/` and `image-SCPS_150.96/` in it, the logs have the same endings, and most of the first step is done only once. The
 last two options need private files and may be left out:
 
-- `--objects` is the same commit compiled with the original compilers (`tools/build.sh` or `tools/prepush.sh` there), with the player's executable in its
-  `baserom/`. Without it the present map is used. If a commit only gives names to things, the map still fits; what does not is counted.
-- `--program` is the executable. `check_interfaces.py` compares with it how all functions are called.
+- `--objects` is the same commit compiled with the original compilers for this version (`tools/build.sh` there, with `VERSION=<program>` for the European and the Japanese one), with the
+  player's executable in its `baserom/`. Without it the present map is used. If a commit only gives names to things, the map still fits; what does not is counted.
+- `--program` is the executable from the disc of this version. The three checks compare the image with it.
 
 **Nothing here depends on the names that the decompilation gives to functions, files, variables or classes**, because they get better every week.
 Corrections name a source by the PS2 address of a function in it, the data map knows addresses and hashes, and names in the texts of corrections are
@@ -45,11 +71,31 @@ the text of its type description (`_ZTS`) lies in the image; `game.json` then st
 **Is it right?** In this order, because each step finds less and costs more:
 
 1. `reports/problems.txt` is empty, and `reports/calls.txt` has no more lines than before.
-2. `check_interfaces.py` and `check_pointers.py`: no line that is not in `known-interfaces.txt`.
+2. `check_interfaces.py` and `check_pointers.py`: no line that is not in `known-interfaces.txt`. Its addresses are American and are moved for the other two versions.
 3. `check_code.py`: no function that only calls itself, no new line about the order of calls.
 4. The [test board](../../testboard/README.md) with recordings of the original.
 5. The game itself: the same recorded buttons (`--input`) with the old and the new image. The log has to name the same files at the same times, up to a place where
    something is right now that was wrong before. `--pictures` shows what.
+
+For the commit in `decomp.lock` this is what they say:
+
+| | American | European | Japanese |
+|---|---|---|---|
+| Hash of the image | `e88f77ea53437cc8` | `d8ca1b82221c6815` | `a2c52350c9c0ebec` |
+| Functions of the original, and those that are missing in the image | 27,163, 5 | 27,163, 5 | 26,985, 5 |
+| `reports/problems.txt`, sources that do not compile | none | none | none |
+| Calls that do not fit | 1 | 1 | 5 |
+| `check_interfaces.py`: lines, new ones | 12, 0 | 12, 0 | 12, 0 |
+| `check_pointers.py`: lines, new ones | 64, 0 | 64, 0 | 63, 0 |
+| `check_code.py`: only call themselves / other calls / other order / constant beside the original's | 0 / 395 / 15 / 4 | 0 / 395 / 15 / 3 | 0 / 389 / 15 / 3 |
+
+The four Japanese calls that do not fit were compared with the machine code by hand; the game does the same in all of them:
+
+- `0035DC24` passes nothing in a2 and a3 to `00252D40`. Nor does the original. That function hands them on to one that has two parameters fewer in the Japanese version and never looks at them.
+- `001E9670`, `001EB6E4` and `001EB740` hand on the result of a function that has none. Each has one caller, and none of the three callers looks at it.
+
+`check_code.py` names two functions there that the American version does not have in its list, both harmless: `001E3270` has the old compiler's
+helpers for numbers of 64 bits in the original, where the PC has instructions of its own, and `0020359C` (Japanese address) copies 20 bytes with a call of memcpy.
 
 ## Steps and modules
 
@@ -61,6 +107,7 @@ the text of its type description (`_ZTS`) lies in the image; `game.json` then st
 | clang without optimisation, second try with more rules if clang names a known problem. The front end runs for 32-bit SPARC, because that keeps structures visible; the code is still made for x86-64. A second look at every source with derived classes: the old compiler puts members into the gap at the end of a plain base structure, clang does not | `frontend.py` |
 | Arithmetic with float constants, rounded like the old compiler's | `folding.py` |
 | Names and PS2 addresses | `symbols.py`, `mangling.py` |
+| Where the same things lie in the other two versions, and which sources are different there | `versions.py`, `sources.for_version` |
 | Reading and writing IR | `ir.py` |
 | What the whole program knows: who defines what | `facts.py` |
 | Where the PS2's compilers put arguments and results | `convention.py` |
@@ -82,11 +129,11 @@ Tools for developers that read private files and are no part of the build:
 
 | Tool | What it says |
 |---|---|
-| `data_map.py` | Makes `game/data-map.json.gz`, see below |
+| `data_map.py` | Makes the data map of a version, see below |
 | `check_interfaces.py`, `r5900.py` | Which registers every function of the original reads, returns and writes through, from its machine code alone and through all calls, and where the image says something else. Needs `rabbitizer` |
 | `check_pointers.py` | Calls through pointers that lack an argument which the original has in its register. Needs `rabbitizer` |
 | `check_code.py` | The calls, their order and the float constants of every function, against the original's machine code |
-| `check_coverage.py` | Which functions of the original are missing: 5, see below |
+| `check_coverage.py` | Which functions of the original are missing: 5 in each version, see below |
 
 The checks have found mistakes that no message had shown, so run them after a new commit of the decompilation and after every change that has to do with
 names, constants, order or calls.
@@ -99,7 +146,7 @@ name it, because the cache key of a module is made from the view.
 
 | Name | Meaning |
 |---|---|
-| `f_XXXXXXXX` | The function with the PS2 address X |
+| `f_XXXXXXXX` | The function with the PS2 address X in this version |
 | `c_XXXXXXXX` | Where calls to it go: `f_X`, or X itself with `--link board` |
 | `ps2` | Address 0. All data of the game is written as `ps2` + address, never as a variable of its own: two names may lie side by side or overlap, and the optimizer must see that |
 | `ee_asm_<key>` | One asm statement. The key is made of its text and types |
@@ -134,13 +181,15 @@ Functions, tables and strings without a PS2 address stay inside their module, be
 for different things. `reports/data-without-address.txt` lists the data.
 
 **Data that the sources spell out.** Strings, constant tables, class tables and static variables exist in the game's data as well, and the
-game compares and stores their addresses. So the image takes them from there: `game/data-map.json.gz` says for each source which
-item lies at which address. A source is the address of its first function, an item is a hash of what it holds; there are no names and no
-contents. `commit.py` makes the file, or by hand:
+game compares and stores their addresses. So the image takes them from there. A data map says for each source which item lies at which address: `game/data-map.json.gz` for the
+American version, `game/data-map.SCES_536.42.json.gz` and `game/data-map.SCPS_150.96.json.gz` for the others. A source is the address of its first function, an item is a hash of what it
+holds, and all addresses are those of the version; there are no names and no contents. `commit.py` makes the file, or by hand:
 
-    python -m gamebuild --decomp <tree> --out <build>              (writes <build>/data/items.json.z)
-    python -m gamebuild.data_map <build> <tree compiled with the original compilers>
+    python -m gamebuild --decomp <tree> --version <program> --out <build> --data-map none              (writes <build>/data/items.json.z)
+    python -m gamebuild.data_map <build> <tree compiled with the original compilers for this version>
 
+The compiled tree needs `tools/`, `config/`, the executable in `baserom/<program>`, and the objects in `build/obj/`, or in `build/<program>/obj/` for the European and the Japanese version. Only the
+sources that have items need an object, 549 of some 21,000 (569 in the Japanese version): `<build>/data/items.json.z` names them. An object that is not there costs the addresses of its source and nothing else.
 The second line writes the file and lists what has no address (`<build>/data/without-address.txt`). Then build again. What stays in the image is
 never seen by the game: first values of variables that the old compiler wrote in another way, texts in dead code. The only variables in the
 image are the registers of the vector unit (`ee_state`).

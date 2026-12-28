@@ -2,6 +2,7 @@
 // are read.
 #pragma once
 
+#include "file3.h"
 #include "service.h"
 
 #include <algorithm>
@@ -162,6 +163,22 @@ inline Bytes request(std::uint32_t number, std::uint32_t client, std::uint32_t i
     }
     std::ranges::copy(path, packet.begin() + static_cast<std::ptrdiff_t>(path.empty() ? 0 : path_at));
     return packet;
+}
+
+// FILE, the module of the Japanese disc, has another form of "open".
+inline Bytes open_request(File3::Format format, std::uint32_t client, std::uint32_t id, std::uint32_t flags, const std::string& path,
+                          std::uint32_t from = 0, std::uint32_t end = 0) { // only FILE3 knows the last two
+    constexpr std::uint32_t mode = 1, rights = 0x1FF; // for ioman: read, everybody may
+    if (format == File3::Format::file) return request(3, client, id, {mode, rights, flags}, path, 28);
+    return request(3, client, id, {mode, rights | flags << 16, from, end}, path);
+}
+struct Loaded {
+    std::uint32_t target = 0, offset = 0, bytes = 0;
+    bool to_second_processor = false; // FILE takes no notice of it
+};
+inline Bytes load_request(std::uint32_t client, std::uint32_t id, const Loaded& what, std::uint32_t flags,
+                          const std::string& path) {
+    return request(11, client, id, {what.target, what.offset, what.bytes, flags | std::uint32_t{what.to_second_processor} << 16}, path);
 }
 
 } // namespace services::tests

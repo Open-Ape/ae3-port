@@ -9,10 +9,12 @@ namespace vu {
 // Data memory of VU1: 1,024 words of 128 bits. An address is a number of such a word and wraps around.
 struct Memory { ee_v4 word[1024]; };
 
+struct Jacket; // jacket.h
 // Where a program puts its packets for the graphics chip. `data` is valid only during the call.
 struct Output {
     void *context;
     void (*packet)(void *context, const void *data, uint32_t bytes);
+    Jacket *jacket = nullptr;
 };
 
 // ---- VU0, called by the game's own code with "vcallms". Input and output are the registers in ee_state.

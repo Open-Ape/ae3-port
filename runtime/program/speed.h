@@ -25,6 +25,7 @@ private:
         std::uint64_t first = 0, fields = 0, late = 0, left_out = 0, accesses = 0;
         double work = 0, show = 0, longest = 0, lists = 0, beside = 0, drawing = 0; // beside: lists on their own thread
         std::uint64_t read_backs = 0;
+        unsigned overruns = 0;
         std::uint64_t cycles = 0; // of the processor, that the thread really had: less than `work` when other programs take turns with it
     };
     void next_part();

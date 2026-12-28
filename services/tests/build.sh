@@ -2,17 +2,17 @@
 # Builds the services, their tests and the comparisons with the original modules.
 # usage: build.sh <ps2xIOP with the recorder> <build folder> [compiler]
 # ps2xIOP must let LWR directly behind LWL see what LWL has loaded: mcman, sio2d, CDVDMAN and CDVDFSV rely on it.
-# Expects sound/, runtime/ and recorder/ next to services/; other places: SOUND, RUNTIME, RECORDER.
+# Expects sound/, runtime/, common/ and recorder/ next to services/; other places: SOUND, RUNTIME, COMMON, RECORDER.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 iop=$(cd "$1" && pwd)
-sound=${SOUND:-$root/sound} runtime=${RUNTIME:-$root/runtime} recorder=${RECORDER:-$root/recorder}
+sound=${SOUND:-$root/sound} runtime=${RUNTIME:-$root/runtime} common=${COMMON:-$root/common} recorder=${RECORDER:-$root/recorder}
 mkdir -p "$2" && cd "$2"
 cxx=${3:-g++}
 # The last one: the C library of Windows calls getenv and gmtime deprecated.
 strict="-std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror -D_CRT_SECURE_NO_WARNINGS"
-includes="-I$here -I$here/.. -I$runtime -I$sound -I$recorder"
+includes="-I$here -I$here/.. -I$runtime -I$common -I$sound -I$recorder"
 
 # The interpreter is not ours to clean up here: no -Werror for it.
 if [ ! -f libps2_iop.a ]; then

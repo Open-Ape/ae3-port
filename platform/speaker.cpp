@@ -35,8 +35,8 @@ void Speaker::Pipe::take(std::vector<std::int16_t>& to) {
     read_.store(end, std::memory_order_release);
 }
 
-Speaker::Speaker(double volume, bool mute, MakeSoundSystem make)
-    : volume_(volume), mute_(mute), stop_(CreateEventW(nullptr, TRUE, FALSE, nullptr)), changed_(CreateEventW(nullptr, FALSE, FALSE, nullptr)),
+Speaker::Speaker(double volume, bool mute, MakeSoundSystem make, double lump)
+    : lump_(lump), volume_(volume), mute_(mute), stop_(CreateEventW(nullptr, TRUE, FALSE, nullptr)), changed_(CreateEventW(nullptr, FALSE, FALSE, nullptr)),
       thread_([this, make = std::move(make)] { run(make); }) {}
 
 Speaker::~Speaker() {
@@ -95,7 +95,7 @@ void Speaker::run(const MakeSoundSystem& make) {
 }
 
 void Speaker::play(SoundSystem& system, SoundDevice& device) {
-    SoundStream stream(device.rate(), device.period());
+    SoundStream stream(device.rate(), device.period(), lump_);
     std::vector<std::int16_t> fresh;
     std::vector<float> out;
     fresh.reserve(1 << 16);

@@ -7,19 +7,19 @@
 namespace ae3 {
 
 static constexpr std::uint64_t dividers[3] = {1 * Clock::per_bus_cycle, 16 * Clock::per_bus_cycle, 256 * Clock::per_bus_cycle};
-// Source 3 counts the lines of the picture: 262.5 in a field
-static constexpr std::uint64_t lines = 2625, cycles_of_lines = PictureClock::five_fields * 2;
 
 std::uint64_t Timer::ticks(std::uint64_t cycle) const
 {
     const std::uint32_t from = mode_ & source;
-    return from == 3 ? cycle * lines / cycles_of_lines : cycle / dividers[from];
+    // Source 3 counts the lines of the picture
+    return from == 3 ? cycle * PictureClock::lines_of_ten_fields() / PictureClock::cycles_of_ten_fields() : cycle / dividers[from];
 }
 
 std::uint64_t Timer::cycle_of(std::uint64_t tick) const
 {
     const std::uint32_t from = mode_ & source;
-    return from == 3 ? (tick * cycles_of_lines + lines - 1) / lines : tick * dividers[from];
+    const std::uint64_t lines = PictureClock::lines_of_ten_fields();
+    return from == 3 ? (tick * PictureClock::cycles_of_ten_fields() + lines - 1) / lines : tick * dividers[from];
 }
 
 std::uint32_t Timer::read(std::uint32_t part) const

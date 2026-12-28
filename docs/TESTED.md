@@ -1,6 +1,7 @@
 # What was tried in the game, and what was not
 
-State of 25 December 2026, American version of the game.
+State of 27 December 2026. Unless it says otherwise, this page is about the American version of the game. The European and the Japanese one have
+[a section of their own](#the-european-and-the-japanese-version).
 
 **A player has finished the game as Yumi, on a PC of their own, and it never stopped.** They went from a new game through both ends and caught every monkey of the stages and
 bosses, with those of the second round and the eight secret ones: 449 of the 449 in the game's own list. (Its save screen shows 442 for them.) That was on 23 December, 6 hours
@@ -60,6 +61,57 @@ Three words are used on this page:
 - **No**: nobody and nothing has tried it in the port.
 
 If something on this page is wrong or something is missing, please tell us: that is what the page is for.
+
+## The European and the Japanese version
+
+They are new in 0.1.3. **A person has played both, for three quarters of an hour in all, but nobody has played either of them from a new game to the end yet.** It was the person who
+has finished the story as Kei, on 27 December, on the same PC and with builds of 0.1.3, each version with its own disc. Three times they went on from a finished save that the script
+had made, and once they began a new game:
+
+- **European, 22 minutes, in English:** Tomoki City as a time attack, to its end; a look into the four shops; 14 minutes of Airplane Squadron in free play, left before its end; saved in the hub.
+- **European, 3 minutes, in English, from a new game:** the first lesson, and Seaside Resort to its end; saved, then the first steps into Hide-N-Seek Forest.
+- **Japanese, 8 minutes:** Tomoki City in free play, left before its end. Nothing was saved.
+- **Japanese, 12 minutes:** Tomoki City and Bootown, both to their ends, and saved.
+
+By the logs the game never stopped, and at most one picture in 9,000 came late. Of the new settings the steady camera at the start of a stage was on in all four sessions, the shorter
+waits in the hub and at the seaside in the two later ones, and the shorter waits in the space station, where none of these sessions went.
+
+The script has played each of them three times from a new game with an empty memory card: all 21 stages, all eight boss fights,
+both ends, and then into the survival mode. The first time was as Yumi with all films, the other two without films: as Kei, and in the European version once more as Yumi. The American
+version did the same as Yumi and as Kei, for comparison.
+
+| | American | European | Japanese |
+|---|---|---|---|
+| Time in the game, as Yumi with films | 91 minutes | 94 minutes | 106 minutes |
+| Time in the game, as Kei without films | 82 minutes | 86 minutes | 91 and 97 minutes |
+| Time in the game, as Yumi without films | - | 98 minutes | - |
+| Stages and fights in the same order | yes | yes | yes |
+| Monkeys at the end, by the game's own count | 441 | 441 | 441 |
+| Stopped before its end | no | no | no |
+
+The script presses its buttons at random, so the runs are not equally long. It counts most monkeys as caught by itself, see below. (One more run of the European version ended in Tomoki
+City by a mistake of the script, which wrote to a wrong place in the memory. The script is corrected; its next run went through.)
+
+- **Films:** the long film after Monkey White Battle! ran for its 162 seconds in both. The first film of the story was skipped.
+- **Pictures** were taken every ten or twelve seconds. Not all of them were looked at. In those that were, the texts could be read, the Japanese ones too.
+- **Languages:** the script went through the European version in English. The choice of the language is there and French was chosen in a trial; nobody has gone through the game in French,
+  German, Spanish or Italian.
+- **Saves:** each version writes into a folder of its own, and saved and loaded there. With an earlier build of 0.1.3 all three used the same card, and none changed a save of another.
+- **Beside the story, both versions:** each gadget and costume in three stages, the vehicles in two, 19 stages of the second round, time attack and free play in one stage
+  each, and a controller that is pulled out and comes back. In the hub, each for a minute or two: the four shops, with goods bought and sold out, the gallery, the home theater,
+  the fortune teller, and the throwing and the fighting game with one and with two players. Not reached: Simian Cinema with a film, and the film studio behind it.
+- In Mesal Gear Solid the script played in the second of its ten parts, entered directly, with all three, and with the European version also on the way back into the first one.
+- **Sound:** a person has played both with sound, see above. By the logs the sound had two gaps in the 22 minutes of the European version, and one in the 8 minutes of the Japanese one.
+
+## New in 0.1.3 for the American version
+
+| | Person | Script and tests |
+|---|---|---|
+| All new settings off | no | the story from a new game through both ends, see above. The three sessions that a person has played with 0.1.0, 0.1.1 and 0.1.2, four hours and a quarter together, were repeated button by button: each time the saves at the end were the ones of that person, byte for byte. With an earlier build of 0.1.3 the first eight minutes of one of them gave the same sound and the same 48 pictures as 0.1.2 |
+| Voices, conversations, monkeys and texts from another disc | no | only the tests of the program, which read the real files of all three discs, and short runs |
+| Steady camera at the start of a stage (`steady_intro`) | no | short runs |
+| Shorter waits (`quick_station`, `quick_transitions`) | no | short runs: on the way into the TV Station the same picture stood for 10 fields instead of 18, at the seaside for 3 instead of 5. Nobody has gone through the story with them |
+| Kei's jacket (`kei_jacket`) | no | tests: switched off, the models are the same to the last bit; the Japanese version has another model and is left alone |
 
 ## The story
 
@@ -163,7 +215,7 @@ If something on this page is wrong or something is missing, please tell us: that
 | DualSense, keyboard | yes | no |
 | PS4 controller | yes, over Bluetooth, with 0.1.1 | no |
 | Xbox controllers | no | no; only the parts' own tests |
-| Nintendo Switch 2 Pro Controller, by USB | not in a download yet. The person who has added it has tried it with a real one on Windows 11, in the game too | only the parts' own tests |
+| Nintendo Switch 2 Pro Controller, by USB | new in 0.1.3. The person who has added it has tried it with a real one on Windows 11, in the game too | only the parts' own tests |
 | Other controllers | no | no |
 | Vibration | with the download nobody has said yet that it was felt. With the Switch 2 Pro Controller it was checked by the person who has added that one | the game's side of it runs |
 | Pulling the controller out during the game | no | yes, without a real one: the game goes on, the player stands still, and moves again when the controller is back |
@@ -172,6 +224,7 @@ If something on this page is wrong or something is missing, please tell us: that
 | Intel graphics | 0.1.1 on a Core i5 of the 10th generation: playable, with stutter in cutscenes and menus; on HD Graphics 620: far too slow. 0.1.2 not yet | 0.1.2 on the UHD Graphics of a Core i7 of the 11th generation and on a Core Ultra 5: see above |
 | AMD cards | no | no |
 | Windows 10 | no | no |
+| Linux | no | 0.1.3 in a virtual PC, without a graphics card and without a controller. With GE-Proton11-19 all three discs reach their title screens, and a recorded session of 39 minutes ended with the same saves as on Windows. It also starts with GE-Proton 10-34 and 11-20, with builds of Proton 9.0-4, 10.0-4 and 11.0-3 and with Wine 9.0, 10.0 and 11.23, and through umu-run. Speed, sound, controllers, full screen, a Steam Deck: nothing is known yet |
 
 ## What is known not to work
 
@@ -179,7 +232,8 @@ If something on this page is wrong or something is missing, please tell us: that
   below the resolution of the console. With 4 of its 16 processors and a third of their time the Core i7 above still kept 99.6 % of the game's speed in the first eight minutes, without a gap in the sound; 487 of 28,391 pictures never reached the screen.
 - **Small things in the picture.** Flat pictures can lie up to one point of the game's own resolution too far to the left or too high. The rain in
   one part of Bootown has hard edges. The picture behind some menus is less sharp than the rest.
-- Nothing else is known. In all runs of the script that drew a picture, and in the more than ten hours that the first two people have played since 0.1.0, the program did not stop by itself.
+- **Some versions of Wine on Linux.** Proton 8 and Wine 11.20 cannot start the port, which says so in one sentence, and after its source Wine 11.18 to 11.21 cannot either. Proton 9, 10 and 11 can.
+- Nothing else is known. In all runs of the script with the American version that drew a picture, and in the more than ten hours that the first two people have played since 0.1.0, the program did not stop by itself.
   Apart from the sky of Toytown (see below), no other picture that was looked at was wrong. That says little about what is marked "no" above.
 
 ## What was wrong, and is repaired

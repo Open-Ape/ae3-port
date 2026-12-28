@@ -1,12 +1,16 @@
 """Names and addresses, the facts of the whole program, sources, corrections, and the missing pieces."""
+import gzip
+import importlib.util
+import json
 import pathlib
 import re
 import struct
 import tempfile
 import unittest
 
-from gamebuild import build, check_code, facts, fixes, ir, link, mangling, report, sources
+from gamebuild import build, check_code, check_interfaces, data_map, facts, fixes, ir, link, mangling, passes, report, sources, versions
 from gamebuild.symbols import Symbols
+from gamebuild.versions import Version
 
 
 def module(functions=(), variables=(), uses=(), uses_data=(), equations=()):
@@ -32,6 +36,156 @@ class SymbolTest(unittest.TestCase):
         self.assertEqual(symbols.addresses, {"entry": 0x100134, "free": 0x100200, "_ZN1AD1Ev": 0x100300,
                                              "vz": 0x630000})
         self.assertEqual(symbols.kinds["free"], "func")
+
+
+class VersionTest(unittest.TestCase):
+    MAP = """# a comment
+gp 0x00734470
+text 0x00100000 +0x0
+text 0x0012250C none
+text 0x00122F58 +0x120
+data 0x00628260 +0x350
+data 0x0062BBF0 +0x440
+"""
+    NAMES = """func_0012250C = 0x0012250C; // type:func
+_ZN1AD1Ev = 0x001232A0; // type:func
+D_006E3850 = 0x006E3BF0; // type:data
+D_PAL_006F7860 = 0x006F7860; // type:data
+"""
+
+    def setUp(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = pathlib.Path(folder) / "config"
+            config.mkdir()
+            (config / "symbol_addrs.txt").write_text("main = 0x001037E0; // type:func\nadd = 0x00123000; // type:func\nlost = 0x00122600; // type:func\n")
+            (config / "cpp_symbols.txt").write_text("_ZN1AD1Ev = 0x00123100; // type:func\n_ZN1AD2Ev = 0x00123100; // type:func\n_ZN1BD1Ev = 0x00122700; // type:func\n")
+            (config / "more.txt").write_text("")
+            (config / "SCES_536.42.map.txt").write_text(self.MAP)
+            (config / "SCES_536.42.symbol_addrs.txt").write_text(self.NAMES)
+            self.version = Version.load(folder, "SCES_536.42")
+            self.symbols = Symbols.load(folder, config / "more.txt", self.version)
+
+    def test_names(self):
+        for name, address in {
+                "main": 0x1037E0, "add": 0x123120, "lost": None,  # a function that differs, without a line of its own
+                "func_0012250C": 0x12250C, "func_00123000": 0x123120, "D_0062BBF0": 0x62C030, "D_0062BBF0+0x20": 0x62C050,
+                "_ZN1AD1Ev": 0x1232A0, "_ZN1AD2Ev": 0x1232A0, "func_00123100": 0x1232A0,  # all names of a place move together
+                "D_006E3850 + 4": 0x6E3BF4, "D_PAL_006F7860": 0x6F7860, "D_PAL_006F7860+0x10": 0x6F7870, "D_JP_006F7860": None,
+                "_ZTV10C_00630000": 0x630440, "unknown": None}.items():
+            self.assertEqual(self.symbols.address(name), address, name)
+
+    def test_what_people_write_stays_american(self):
+        self.assertEqual(self.symbols.plain_name(0x123000), "add")
+        self.assertEqual(self.symbols.american_address("add"), 0x123000)
+        self.assertEqual(self.symbols.addresses["add"], 0x123120)
+        self.assertNotIn("lost", self.symbols.addresses)
+
+    def test_functions_that_are_not_there(self):
+        """The deleting form of a destructor stands in no table; it is there when the others are."""
+        program = facts.Program({"a.cpp": module([[name, "strong", "void ()"] for name in ("add", "lost", "helper", "_ZN1BD0Ev")])}, self.symbols)
+        absent = [name for name in ("add", "lost", "helper", "_ZN1AD0Ev", "_ZN1AD1Ev", "_ZN1BD0Ev", "_ZN1BD1Ev", "_ZN1BD2Ev") if program.absent(name, "a.cpp")]
+        self.assertEqual(absent, ["lost", "_ZN1BD0Ev", "_ZN1BD1Ev", "_ZN1BD2Ev"])
+
+    def test_functions_that_are_not_there_go_first(self):
+        """What such a function calls and which instructions it has is no part of this game. One that is there and calls it lacks a piece."""
+        module = ir.parse("""define void @lost() {
+  call void @add()
+  call void asm "nop", ""()
+  ret void
+}
+define void @add() {
+  call void @lost()
+  ret void
+}
+""")
+        for symbols, defined, wanted in ((self.symbols, "@f_00123120()", "@lost()"),
+                                         (Symbols({"add": 0x123000, "lost": 0x122600}, {}), "@f_00123000()", "@c_00122600()")):
+            program = facts.Program({"a.c": facts.collect(ir.parse(str(module)))}, symbols)
+            context = passes.Context("a.c", program, True)
+            text = passes.run(ir.parse(str(module)), context)
+            self.assertRegex(text, rf"(?m)^define .*{re.escape(defined)}")
+            self.assertIn(wanted, text)
+            is_there = symbols is not self.symbols
+            self.assertEqual("@f_00122600()" in text, is_there)
+            self.assertEqual((len(context.asm), context.counts["direct"], sorted(context.uses)), (1, 2, ["add", "lost"]) if is_there else (0, 1, ["add"]))
+
+    def test_known_places_move_too(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "known.txt"
+            path.write_text("argument 00123100 a1 a reason\nresult 00122600 v0 not in this version\n", encoding="utf-8")
+            self.assertEqual(check_interfaces.load_known(self.version, path), {("argument", "001232A0", "a1")})
+            self.assertEqual(len(check_interfaces.load_known(Version(), path)), 2)
+
+    def test_areas_of_the_game(self):
+        """tools/coverage has the American addresses of the original files, and coverage files of any version."""
+        path = pathlib.Path(__file__).resolve().parents[2] / "coverage" / "coverage.py"
+        described = importlib.util.spec_from_file_location("ae3_coverage", path)
+        coverage = importlib.util.module_from_spec(described)
+        described.loader.exec_module(coverage)
+        here = Version.of_image({"version": self.version.name, "places": self.version.table()})
+        self.assertEqual(coverage.american(here, [0x100010, 0x12250C, 0x122510, 0x123120, 0x1232A0]),
+                         {0x100010: 0x100010, 0x12250C: 0x12250C, 0x122510: 0x12250C, 0x123120: 0x123000, 0x1232A0: 0x123100})
+        self.assertEqual(coverage.american(Version(), [0x123000]), {0x123000: 0x123000})
+
+    def test_unknown_version(self):
+        with self.assertRaises(SystemExit):
+            Version.load("nowhere", "SLUS_123.45")
+        self.assertTrue(Version.load("nowhere").is_base)  # the American version needs no tables
+
+    def test_texts(self):
+        text = "//@ 00123000 add; void (ptr); a0;\nvoid f_00123000(); PAIR(00123000, 00123100, 0x00123000) c_00100000"
+        self.assertEqual(self.version.text_here(text), "//@ 00123120 add; void (ptr); a0;\nvoid f_00123120(); PAIR(00123120, 001232A0, 0x00123000) c_00100000")
+        self.assertEqual(Version().text_here(text), text)
+        with self.assertRaises(SystemExit):
+            self.version.text_here("f_00122600")
+
+    def test_image_knows_its_version(self):
+        again = Version.of_image({"version": self.version.name, "places": self.version.table()})
+        for address in (0x100000, 0x12250C, 0x122600, 0x123000, 0x123100, 0x62BBF0, 0x6E3850):
+            self.assertEqual(again.here(address), self.version.here(address))
+        self.assertEqual(Version.of_image({}).here(0x123000), 0x123000)
+
+    def test_options_of_a_source(self):
+        """Only what can see a switch is compiled again; the register gp has another value in each version."""
+        files = {"save_names.h": ["VERSION_S"], "menu.h": ["save_names.h"], "math.h": [], "b.c": ["menu.h"]}
+        texts = {"a.c": ("#include \"game/menu.h\"\nint a;", ("-DVERSION_SCES_53642",)), "b.c": ("#include <math.h>", ()),
+                 "c.c": ("#if defined(VERSION_SCES_53642)\n#endif", ("-DVERSION_SCES_53642",)), "d.c": ('#include "b.c"', ("-DVERSION_SCES_53642",)),
+                 "e.c": ('register void *gp asm("$gp");', ("-D__EE_GP=0x00734470",))}
+        reach = {mark: sources.reaching(files, mark) for mark in (sources.SWITCH, sources.GLOBAL_POINTER)}
+        for name, (text, flags) in texts.items():
+            source = sources.Source("src/" + name, "c", ("-Dx",))
+            self.assertEqual(sources.for_version(source, sources.marks(text), reach, self.version).flags, ("-Dx", *flags), name)
+            self.assertEqual(sources.for_version(source, sources.marks(text), reach, Version()), source)
+
+
+class FilesTest(unittest.TestCase):
+    """What lies in game/ for the three versions."""
+    GAME = pathlib.Path(__file__).resolve().parents[3] / "game"
+
+    def test_data_maps(self):
+        """One for each version, of the same commit, and nothing in them but addresses and hashes."""
+        commit = json.loads((self.GAME.parent / "decomp.lock").read_text(encoding="utf-8"))["commit"]
+        self.assertEqual(data_map.file_of(versions.BASE).name, "data-map.json.gz")
+        self.assertEqual(sorted(path.name for path in self.GAME.glob("data-map*")), sorted(data_map.file_of(name).name for name in versions.NAMES))
+        sizes = []
+        for name in versions.NAMES:
+            text = json.loads(gzip.decompress(data_map.file_of(name).read_bytes()))
+            self.assertEqual((sorted(text), text["commit"]), (["commit", "sources"], commit), name)
+            for first, items in text["sources"].items():
+                self.assertRegex(first, r"^00[1-6][0-9A-F]{5}$")
+                for key, address in items.items():
+                    self.assertRegex(f"{key} {address}", r"^[0-9a-f]{12}(?:\.\d+)* 00[1-7][0-9A-F]{5}$")
+            sizes.append(sum(map(len, text["sources"].values())))
+        self.assertGreater(min(sizes), 0.95 * max(sizes))
+
+    def test_corrections_of_the_helpers_can_move(self):
+        """Version.text_here finds an address only where nothing but a line of its own, f_ or c_ stands around it."""
+        far = Version("SCES_536.42", 0, [(0x100000, 0x100)], [(0x628260, 0x100)])
+        for path in sorted((self.GAME / "fixes").iterdir()):
+            if path.suffix in (".s", ".c", ".cpp"):
+                before, after = (re.findall(r"\b(?:[fc]_)?(00[1-9A-F][0-9A-F]{5})\b", text) for text in (path.read_text(encoding="utf-8"),
+                                                                                                      far.text_here(path.read_text(encoding="utf-8"))))
+                self.assertEqual([int(a, 16) + 0x100 for a in before], [int(a, 16) for a in after], path.name)
 
 
 class ProgramTest(unittest.TestCase):
@@ -190,7 +344,7 @@ class FixTest(unittest.TestCase):
         blocks = fixes.load()
         self.assertTrue(all(old != new for _, _, pairs in blocks for old, new in pairs))
         for where, _, pairs in blocks:  # nothing in it depends on a name of the game
-            self.assertTrue(fixes.ADDRESS.fullmatch(where) or where.startswith("include/libstdcxx/"), where)
+            self.assertTrue(fixes.ADDRESS.fullmatch(where) or where.startswith("include/"), where)
             self.assertNotRegex(" ".join(old + new for old, new in pairs), r"\b(?:func|D)_[0-9A-F]{8}")
 
 
@@ -291,11 +445,7 @@ class LinkTest(unittest.TestCase):
             head = bytearray(52)
             struct.pack_into("<II", head, 28, 52, size + len(names))
             struct.pack_into("<HH", head, 42, 32, 1)
-            part = struct.pack("<8I", 1, 0, address, address, size, size, 5, 16)
-            with tempfile.TemporaryDirectory() as folder:
-                path = pathlib.Path(folder) / "game.elf"
-                path.write_bytes(bytes(head) + part + code + names)
-                return link.loaded(path)
+            return link.loaded(bytes(head) + struct.pack("<8I", 1, 0, address, address, size, size, 5, 16) + code + names)
         self.assertEqual(of(b"\x90\xc3", names=b"old"), of(b"\x90\xc3", names=b"another"))
         self.assertEqual(len({of(b"\x90\xc3"), of(b"\x90\xcc"), of(b"\x90\xc3", 0x03001000)}), 3)
 

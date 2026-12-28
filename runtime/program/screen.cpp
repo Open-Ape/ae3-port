@@ -1,6 +1,7 @@
 #include "screen.h"
 
 #include "card_load.h"
+#include "clock.h"
 #include "drawing_thread.h"
 #include "graphics.h"
 #include "hardware.h"
@@ -34,10 +35,8 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 constexpr const wchar_t *title = L"Ape Escape 3";
-constexpr std::uint32_t columns = 512, lines = 448; // of the game's picture
-// The game's variable behind "Screen size" in its options: 1 for "Widescreen". Then it shows more at the sides, in as many columns, and counts on a
-// television that makes the picture 16:9.
-constexpr Address screen_size = 0x00649DC8;
+constexpr std::uint32_t columns = 512; // of the game's picture
+constexpr std::uint32_t lines(const Screen::Options &options) { return options.pal ? 512 : 448; }
 
 constexpr double width_of(renderer::Form form) { return form == renderer::Form::wide ? 16.0 / 9 : 4.0 / 3; }
 
@@ -211,7 +210,8 @@ private:
 
 // What belongs to the drawing thread: everything down to `scale`. The game's thread only waits for the screen with the presenter, in a copy of the pointer.
 struct Screen::Parts { // they go in the opposite order
-    explicit Parts(const Options &o) : options(o), window({title, o.width, o.height, o.hidden}, o.full_screen) {}
+    explicit Parts(const Options &o)
+        : options(o), window({title, o.width, o.height, o.hidden}, o.full_screen), field(PictureClock::seconds_of_a_field()), pacer(field), refresh(field) {}
     ~Parts()
     {
         try {
@@ -227,7 +227,7 @@ struct Screen::Parts { // they go in the opposite order
     std::shared_ptr<renderer::Presenter> presenter;
     std::unique_ptr<renderer::Direct3D11> backend;
     CardLoad load;
-    Fineness fineness; // for a scale that nobody has set
+    Fineness fineness{PictureClock::seconds_of_a_field()}; // for a scale that nobody has set
     double card_time = 0, card_longest = 0; // seconds that the card has worked
     double card_now = 1;                    // for one of the last fields; long, as long as it has not said anything
     std::uint64_t card_fields = 0;          // for so many fields
@@ -252,9 +252,10 @@ struct Screen::Parts { // they go in the opposite order
     std::atomic<bool> new_device{false}, looks_for_card{false}, waits_for_player{false}, loses{false}; // loses: for a test
     std::atomic<std::uint64_t> read_backs{0}; // how often the processor has waited for the card
 
+    const double field; // seconds
     renderer::Pacer pacer;
     renderer::Reserve reserve;
-    std::atomic<double> refresh{renderer::Pacer::field}; // seconds
+    std::atomic<double> refresh; // seconds
     unsigned due = 1; // fields that the game may still run before it has to ask for a refresh
     double due_since = 0; // the refresh for which they are due
     double began = 0; // when the game has begun with this field
@@ -285,8 +286,8 @@ Screen::Screen(const Options &options) : parts_(std::make_unique<Parts>(options)
         };
         parts_->drawing.rests = [&p = *parts_] { p.load.no_more_work(); };
     });
-    graphics.use(parts_->drawing, [](std::span<std::uint8_t> data, renderer::Packets &packets) {
-        return std::make_unique<renderer::VectorPrograms>(std::span<const std::uint8_t>(), data, packets);
+    graphics.use(parts_->drawing, [jacket = options.kei_jacket](std::span<std::uint8_t> data, renderer::Packets &packets) {
+        return std::make_unique<renderer::VectorPrograms>(std::span<const std::uint8_t>(), data, packets, jacket);
     }, false); // with a thread: field() calls reach()
     hardware.on_field([this] { field(); });
 }
@@ -377,7 +378,8 @@ void Screen::fit_scale()
     unsigned wanted = p.options.scale;
     if (!wanted) {
         const auto shown = renderer::television(p.window.window().width(), p.window.window().height(), p.drawn_form);
-        wanted = std::clamp(std::max((shown.height + lines - 1) / lines, (shown.width + columns - 1) / columns), 1u, renderer::Direct3D11::highest_scale);
+        const std::uint32_t down = lines(p.options);
+        wanted = std::clamp(std::max((shown.height + down - 1) / down, (shown.width + columns - 1) / columns), 1u, renderer::Direct3D11::highest_scale);
         p.wanted = wanted;
         wanted = std::min(wanted, p.fineness.most());
     }
@@ -386,12 +388,14 @@ void Screen::fit_scale()
     wanted = std::min(wanted, p.most_scale);
     if (wanted == p.scale)
         return;
-    if (p.backend) {
+    const bool resizing = p.backend != nullptr;
+    if (resizing) {
         p.backend->write_back();
         p.palettes = p.backend->palettes();
         p.download = p.backend->finish_download();
+        p.drawing.to = nullptr; // if the next line fails, there is none
         p.backend.reset();
-        tell("The picture is drawn with %u times the game's resolution now", wanted);
+        p.scale = 0;
     }
     p.backend = std::make_unique<renderer::Direct3D11>(p.presenter->device(), p.memory, wanted, false);
     p.backend->set_palettes(p.palettes);
@@ -399,6 +403,8 @@ void Screen::fit_scale()
         p.backend->set_download(std::exchange(p.download, {}));
     p.drawing.to = p.backend.get();
     p.scale = wanted;
+    if (resizing)
+        tell("The picture is drawn with %u times the game's resolution now", wanted);
 }
 
 // On the drawing thread. The registers say which part of the memory is shown: PMODE, SMODE1, SMODE2, SRFSH, SYNCH1, SYNCH2, SYNCV, DISPFB1, DISPLAY1,
@@ -450,7 +456,7 @@ void Screen::draw(bool shows, bool late, const std::array<std::uint64_t, 15> &r,
         const auto surface = p.presenter->begin(form);
         p.reserve.waited(p.presenter->waited(), p.card_now, p.refresh);
         if (r[0] & 3) { // a circuit is switched on: before the game's first picture there is nothing to show
-            auto display = renderer::decode_display({r[0], r[2], r[7], r[8], r[9], r[10]});
+            auto display = renderer::decode_display({r[0], r[2], r[7], r[8], r[9], r[10], p.options.pal});
             display.second_field = second_field;
             p.backend->show(display, surface.view, surface.picture);
         }
@@ -549,7 +555,9 @@ void Screen::field()
             file = p.options.marks / ("mark-" + std::to_string(marks) + "-field-" + std::to_string(field) + ".png");
     }
     const bool saves = !file.empty();
-    const auto form = *at<const std::uint32_t>(screen_size) == 1 ? renderer::Form::wide : renderer::Form::normal;
+    // 1 stands for "Widescreen". Then the game shows more at the sides, in as many columns, and counts on a television that makes the picture 16:9.
+    const bool is_wide = p.options.screen_size && *at<const std::uint32_t>(p.options.screen_size) == 1;
+    const auto form = is_wide ? renderer::Form::wide : renderer::Form::normal;
     if (form != std::exchange(p.form, form)) {
         p.window.set_form(form);
         tell("The picture is %s now, as the game is set", form == renderer::Form::wide ? "16:9" : "4:3");
@@ -587,7 +595,7 @@ void Screen::field()
         wait_for_player();
     }
     // A pointer to the presenter is kept only for a moment: while there is one, a new device gets no swap chain for the window.
-    double refresh = renderer::Pacer::field;
+    double refresh = p.field;
     if (const auto presenter = p.presenter_now()) {
         if (p.window.screens_changed.exchange(false))
             presenter->screens_changed();
@@ -597,7 +605,7 @@ void Screen::field()
         p.pacer.restart();
     if (p.due)
         p.due--;
-    late = p.due && refresh < 1.02 * renderer::Pacer::field; // on a slower screen that says nothing: the game always runs some fields there that it cannot show
+    late = p.due && refresh < 1.02 * p.field; // on a slower screen that says nothing: the game always runs some fields there that it cannot show
     const double done = renderer::Presenter::now();
     const bool wanted = p.pacer.shows(p.due, refresh, p.done_count != p.asked_count, done - p.due_since, done - p.began);
     const bool shows = saves || (wanted && !p.reserve.takes_one());
@@ -621,9 +629,9 @@ void Screen::field()
     const double now = renderer::Presenter::now();
     if (p.options.show_speed && now - p.told > 1) {
         if (p.told > 0) {
-            const double percent = static_cast<double>(hardware.fields() - p.told_field) * renderer::Pacer::field / (now - p.told) * 100;
+            const double percent = static_cast<double>(hardware.fields() - p.told_field) * p.field / (now - p.told) * 100;
             wchar_t text[96];
-            swprintf_s(text, L"%ls - speed %.0f %% - %.1f ms of 16.7", title, percent, speed.recent());
+            swprintf_s(text, L"%ls - speed %.0f %% - %.1f ms of %.1f", title, percent, speed.recent(), p.field * 1000);
             p.window.set_title(text);
         }
         p.told = now;

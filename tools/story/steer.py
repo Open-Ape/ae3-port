@@ -1,8 +1,8 @@
 """Starts ae3-port without a window and steers it, one field at a time (runtime/program/steering.h). A script is a generator: each yield gives the buttons of one field."""
 
-import ctypes, struct, subprocess, os, sys, time, math, random, shutil, traceback
+import ctypes, json, struct, subprocess, os, sys, time, math, random, shutil, traceback
 from ctypes import wintypes as w
-from ape import Ape
+from ape import Ape, where
 
 OPTIONS = dict(x.split('=', 1) for x in sys.argv[1:] if '=' in x)
 
@@ -17,7 +17,9 @@ def setting(name, what):
 
 EXE = setting('exe', 'ae3-port.exe as it was built')
 DISC = setting('disc', 'the image of your own disc')
-IMAGE = setting('image', 'the folder with the game that tools/gamebuild has made')
+IMAGE = setting('image', 'the folder with the game that tools/gamebuild has made for this disc')
+GAME = json.load(open(IMAGE + '/game.json', encoding='utf-8'))
+where.read(GAME)
 OUT = setting('out', 'the folder for the runs; pictures and recordings of the game land there')
 k = ctypes.WinDLL('kernel32', use_last_error=True)
 ps = ctypes.WinDLL('psapi')
@@ -86,7 +88,7 @@ class Stop(Exception):
     pass
 
 
-SCENES = {0x6ADE10: 'field', 0x6ADE30: 'gameover', 0x6ADFA8: 'film', 0x6AE5D0: 'loads a demo', 0x6AE580: 'after the clear'}
+SCENES = {where(0x6ADE10): 'field', where(0x6ADE30): 'gameover', where(0x6ADFA8): 'film', where(0x6AE5D0): 'loads a demo', where(0x6AE580): 'after the clear'}
 
 
 class Game(Ape):
@@ -160,6 +162,8 @@ class Game(Ape):
         print(s.name, t.encode('ascii', 'replace').decode(), flush=True)
 
     def wr(s, a, b):
+        if not 0x100000 <= a <= 0x2000000 - len(b):  # the object has just gone, and what was read as its place is something else
+            return s.say('leaves out a write to %08X:' % (a & 0xFFFFFFFF), ' '.join(f.name for f in traceback.extract_stack()[-4:-1]))
         s.out.append('bytes %08X %s' % (a, b.hex()))
 
     def wu32(s, a, *v):
@@ -245,7 +249,7 @@ class Game(Ape):
     def watch(s):
         sc = s.scene()
         a = s.area()
-        st = s.u32(s.u32(0x6478E0)) if s.ok(s.u32(0x6478E0)) else 0
+        st = s.u32(s.u32(where(0x6478E0))) if s.ok(s.u32(where(0x6478E0))) else 0
         q = s.request()
         now = (sc, a)
         if now != s.seen.get('scene'):
@@ -258,7 +262,7 @@ class Game(Ape):
         if q != s.seen.get('request'):
             s.seen['request'] = q
             if q:
-                s.say('request', q, s.text(0x772050), s.text(0x772070))
+                s.say('request', q, s.text(where(0x772050)), s.text(where(0x772070)))
         if s.f % 30 == 0:
             for t in ('saved', 'stage', 'system'):
                 for n in (False, True):
@@ -275,7 +279,7 @@ class Game(Ape):
 
     # --- the sticks: a direction in the world as a position of the stick. Up is away from the camera
     def towards(s, dx, dz, much=1.0):
-        c = s.u32(s.u32(0x64943C))
+        c = s.u32(s.u32(where(0x64943C)))
         e = s.vec(c + 0xC0)
         t = s.vec(c + 0xD0)
         a = math.atan2(dx, dz) - math.atan2(t[0] - e[0], t[2] - e[2]) + math.pi

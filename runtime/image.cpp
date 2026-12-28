@@ -135,6 +135,18 @@ std::string read_file(const std::filesystem::path &file)
     return bytes;
 }
 
+Address Places::here(Address american) const
+{
+    if (const auto known = single.find(american); known != single.end())
+        return known->second;
+    const auto &parts = !data.empty() && american >= data.front().start ? data : code;
+    if (parts.empty())
+        return american;
+    auto next = std::upper_bound(parts.begin(), parts.end(), american, [](Address a, const Part &p) { return a < p.start; });
+    const Part &part = next == parts.begin() ? *next : *(next - 1);
+    return part.distance ? static_cast<Address>(american + *part.distance) : 0;
+}
+
 const Function *GameMap::find(Address address) const
 {
     auto f = std::lower_bound(functions.begin(), functions.end(), address,
@@ -194,10 +206,32 @@ void GameMap::sort()
     std::sort(by_image_.begin(), by_image_.end(), [this](std::uint32_t a, std::uint32_t b) { return functions[a].at < functions[b].at; });
 }
 
+// An image from before there were several says nothing, and is American.
+static Places places_from(const Json &json)
+{
+    Places places;
+    if (const Json *release = json.find("version"))
+        places.release = release->text();
+    const Json &all = json["places"];
+    for (const auto &[parts, name] : {std::pair{&places.code, "text"}, {&places.data, "data"}})
+        for (const Json &part : all[name].items()) {
+            if (part.items().size() != 2)
+                throw std::runtime_error("the places of this release of the game are not pairs");
+            const Json &distance = part.items()[1];
+            parts->push_back({static_cast<Address>(part.items()[0].hex()), distance.is_null() ? std::nullopt : std::optional(distance.signed_number())});
+            if (parts->size() > 1 && parts->back().start <= (parts->end() - 2)->start)
+                throw std::runtime_error("the places of this release of the game are not in order");
+        }
+    for (const auto &[american, here] : all["single"].members())
+        places.single.emplace(static_cast<Address>(parse_hex(american)), static_cast<Address>(here.hex()));
+    return places;
+}
+
 static GameMap map_from(std::string_view text)
 {
     const Json json = Json::read(text);
     GameMap map;
+    map.places = places_from(json);
     map.arithmetic = json["arithmetic"].text();
     map.link = json["link"].text();
     if (json["image_base"].text() != "03000000" || json["runtime_missing"].hex() != entry_range.start)
@@ -248,6 +282,18 @@ GameMap read_map(const std::filesystem::path &game_json)
     } catch (const std::exception &problem) {
         throw std::runtime_error(game_json.string() + " cannot be used: " + problem.what() + ".");
     }
+}
+
+std::optional<GameImage> find_image(const std::filesystem::path &folder, std::string_view release)
+{
+    const std::string file = "game.json";
+    for (const auto &place : {folder / release, folder})
+        if (std::error_code ignored; std::filesystem::exists(place / file, ignored)) {
+            GameImage image{place, read_map(place / file)};
+            if (image.map.places.release == release)
+                return image;
+        }
+    return {};
 }
 
 void load_image(const std::filesystem::path &game_elf, GameMap &map)

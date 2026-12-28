@@ -1,7 +1,8 @@
 """build.py: from a clone of this repository to a finished port in build/ae3-port/, on Windows.
 
-    python build.py                          the program and the compiled game
+    python build.py                          the program and the compiled game, for the discs of all three regions
     python build.py --only program           one of the two: program, game
+    python build.py --disc SCUS_975.01       the game for one disc only: SCUS_975.01 (American), SCES_536.42 (European), SCPS_150.96 (Japanese)
     python build.py --test                   runs the tests of the program and of the game build as well
     python build.py --jobs 8                 compilers at the same time; as many as the PC has processors by default
     python build.py --decomp <clone>         a clone of ae3-decomp that is there already
@@ -19,6 +20,10 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent
 BUILD = ROOT / "build"
+sys.path.insert(0, str(ROOT / "tools"))
+import for_wine  # noqa: E402
+
+DISCS = ("SCUS_975.01", "SCES_536.42", "SCPS_150.96")  # the names of the program on them
 CLANG = "23.1.5"  # the version of the downloads and of the checks on GitHub; another one gives the game image other bytes
 
 
@@ -85,15 +90,18 @@ def game(options):
     if options.test:
         run("the game: tests of the build", [sys.executable, "-m", "unittest", "discover", "-s", "gamebuild/tests", "-t", "."],
             cwd=ROOT / "tools", env=environment)
-    run("the game: compiling its 21,000 sources", [sys.executable, "-m", "gamebuild.commit", "--repository", clone, "--commit", lock["commit"],
-                                                 "--work", BUILD / "game", "--jobs", options.jobs], cwd=ROOT / "tools", env=environment)
-    return BUILD / "game" / "image"
+    for disc in options.disc or DISCS:  # most sources are the same for all of them, so the first one takes the longest
+        run(f"the game: compiling its 21,000 sources for {disc}", [sys.executable, "-m", "gamebuild.commit", "--repository", clone, "--commit", lock["commit"],
+                                                                 "--version", disc, "--work", BUILD / "game", "--jobs", options.jobs],
+            cwd=ROOT / "tools", env=environment)
+        yield disc, BUILD / "game" / ("image" if disc == DISCS[0] else f"image-{disc}")
 
 
 def main():
     sys.stdout.reconfigure(errors="backslashreplace")  # the folder can have letters that a log file does not know
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", choices=("program", "game"))
+    parser.add_argument("--disc", action="append", choices=DISCS)
     parser.add_argument("--test", action="store_true")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     parser.add_argument("--decomp", type=lambda text: pathlib.Path(text).resolve())
@@ -105,11 +113,14 @@ def main():
     finished = BUILD / "ae3-port"
     (finished / "image").mkdir(parents=True, exist_ok=True)
     if options.only != "game":
-        shutil.copy2(program(options), finished)
+        made = program(options)
+        shutil.copy2(made, finished)
+        (finished / for_wine.NAME).write_bytes(for_wine.for_wine(made.read_bytes()))  # the second file, for Proton on Linux
     if options.only != "program":
-        image = game(options)
-        for name in ("game.elf", "game.json"):
-            shutil.copy2(image / name, finished / "image")
+        for disc, image in game(options):
+            (finished / "image" / disc).mkdir(exist_ok=True)
+            for name in ("game.elf", "game.json"):
+                shutil.copy2(image / name, finished / "image" / disc)
     print(f"\nFinished: {finished}\nStart ae3-port.exe there. The first time it asks for the image of your disc.")
 
 

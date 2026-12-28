@@ -15,7 +15,7 @@ enum class Request : std::uint32_t {
     load = 11, nothing = 12, pause = 13
 };
 
-constexpr std::uint32_t version_number = 0x0105;
+constexpr std::uint32_t version_number = 0x0105, earlier_version_number = 0x0103;
 
 // Results below zero
 constexpr std::int32_t not_there = -2, bad_handle = -9, no_room = -12, busy = -16, too_many_files = -24;
@@ -24,7 +24,8 @@ constexpr std::int32_t not_there = -2, bad_handle = -9, no_room = -12, busy = -1
 constexpr std::uint32_t packet_size = 0, packet_request = 4, packet_client = 8, packet_client_id = 12, first_value = 16,
                         second_value = 20, third_value = 24, fourth_value = 28, packet_path = 32;
 
-constexpr std::uint32_t state_bytes = 1080; // the original keeps its own state in front of the ring
+constexpr std::uint32_t state_bytes = 1080, earlier_state_bytes = 888; // the original keeps its own state in front of the ring
+constexpr std::uint32_t earlier_path = 28; // of an open; that of a load is where FILE3 has it
 constexpr std::uint32_t directory_mode = 0x1000, file_mode = 0x2000;
 constexpr std::uint32_t status_bytes = 64, status_mode = 0, status_size = 8;
 constexpr std::int32_t smallest_list = 260;
@@ -33,8 +34,8 @@ constexpr std::int32_t smallest_list = 260;
 
 } // namespace
 
-File3::File3(Board& board, Drive& drive, std::string)
-    : board_(board), drive_(drive) {
+File3::File3(Board& board, Drive& drive, std::string, Format format)
+    : board_(board), drive_(drive), earlier_(format == Format::file) {
     thread_ = run();
 }
 
@@ -113,13 +114,14 @@ Task<void> File3::run() {
 
 bool File3::set_up() {
     const std::uint32_t ring_size = registers_[ring_bytes], sectors = registers_[buffer_sectors];
-    const std::uint32_t begin = board_.heap().allocate(state_bytes + ring_size + sectors * 2 * sector_bytes);
+    const std::uint32_t state = earlier_ ? earlier_state_bytes : state_bytes;
+    const std::uint32_t begin = board_.heap().allocate(state + ring_size + sectors * 2 * sector_bytes);
     if (begin == 0) { // the original takes itself out of memory
         send_register(buffer_sectors, 0);
         send_register(ready, 1);
         return false;
     }
-    ring_ = ring_read_ = ring_write_ = begin + state_bytes;
+    ring_ = ring_read_ = ring_write_ = begin + state;
     ring_end_ = ring_ + ring_size;
     buffer_ = ring_end_ + sectors * sector_bytes; // half of what is allocated stays unused
     std::ranges::fill(board_.memory(ring_, ring_size), std::uint8_t{0});
@@ -178,7 +180,7 @@ std::uint32_t File3::next_in_ring(std::uint32_t at) const {
 bool File3::handle(std::uint32_t at) {
     const auto request = static_cast<Request>(field(at, packet_request));
     switch (request) {
-    case Request::version: begin_answer(at, true); answer(version_number); break;
+    case Request::version: begin_answer(at, true); answer(earlier_ ? earlier_version_number : version_number); break;
     case Request::open: begin_answer(at, true); answer(open(at)); break;
     case Request::close: begin_answer(at, true); answer(close(at)); break;
     case Request::cancel:
@@ -210,10 +212,10 @@ bool File3::handle(std::uint32_t at) {
 std::int32_t File3::open(std::uint32_t at) {
     Stream* const stream = add_stream();
     if (!stream) return too_many_files;
-    const std::uint8_t flags = static_cast<std::uint8_t>(field(at, second_value) >> 16);
-    if (!(flags & in_archive)) stop("open outside of the archive: " + text(board_.memory(at + packet_path, 256), 0,
-        256));
-    const std::int32_t file = index_->find_file(at + packet_path);
+    const auto flags = static_cast<std::uint8_t>(earlier_ ? field(at, third_value) : field(at, second_value) >> 16);
+    const std::uint32_t path = at + (earlier_ ? earlier_path : packet_path);
+    if (!(flags & in_archive)) stop("open outside of the archive: " + text(board_.memory(path, 256), 0, 256));
+    const std::int32_t file = index_->find_file(path);
     if (file < 0) {
         remove_stream(*stream);
         return not_there;
@@ -224,6 +226,7 @@ std::int32_t File3::open(std::uint32_t at) {
     stream->id = place.id;
     stream->file = file;
     stream->flags = flags | reading;
+    if (earlier_) return stream->id; // always the whole file
     stream->end = field(at, fourth_value);
     if (stream->end != 0) stream->position = field(at, third_value);
     else stream->pieces = field(at, third_value);
@@ -383,7 +386,7 @@ std::int32_t File3::load(std::uint32_t at) {
     stream->target = field(at, first_value);
     stream->position = field(at, second_value);
     stream->wanted = static_cast<std::int32_t>(field(at, third_value) << 1) >> 1;
-    stream->to_second_processor = (field(at, fourth_value) >> 16 & 1) != 0;
+    stream->to_second_processor = !earlier_ && (field(at, fourth_value) >> 16 & 1) != 0; // FILE's load cannot do that
     stream->client = field(at, packet_client);
     stream->client_id = field(at, packet_client_id);
     return 0;

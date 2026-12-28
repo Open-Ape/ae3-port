@@ -128,6 +128,7 @@ If the calls stop, the loop repeats what it has.
 ## Timing
 
 Nothing in the driver runs at a fixed interval. It acts when the engine calls (once per tick) and when a transfer ends.
+So it does not matter that a European console shows 50 pictures a second and not 60; the test of the streams runs with both.
 
 - Two threads: the one that serves calls, and below it (one priority step) one that works off transfers and waits for their end.
   In `System` a call happens at one moment. The original needs time for it: in ps2xIOP up to 53 samples (1.1 ms) in

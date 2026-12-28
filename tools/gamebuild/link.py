@@ -11,7 +11,7 @@ import pathlib
 import re
 import struct
 
-from . import toolchain
+from . import toolchain, versions
 
 IMAGE_BASE = 0x03000000
 RUNTIME_MISSING = 0x06000000  # entry of the runtime: void missing(const char *name), does not return
@@ -21,6 +21,16 @@ NEVER_REACHED = {"__cxa_bad_typeid", "__ee_init_dwarf_reg_size_table"}  # belong
 TARGET = "--target=x86_64-pc-linux-gnux32"
 HELPER_FLAGS = [TARGET, "-c", "-O2", "-ffreestanding", "-fno-builtin", "-mno-red-zone", "-fno-stack-protector", "-fno-pic",
                 "-fno-asynchronous-unwind-tables", "-mgeneral-regs-only", "-Wno-unused-command-line-argument"]
+
+
+def helper(out, source, version):
+    """A file of game/fixes/ with the addresses of the version that is built: itself, or a copy in <out>/link/."""
+    if version.is_base:
+        return source
+    copy = out / "link" / source.name
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    copy.write_text(version.text_here(source.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
+    return copy
 
 
 def compile_helpers(out, sources):
@@ -40,12 +50,12 @@ def compile_helpers(out, sources):
 DESCRIPTION = re.compile(r"^(?:#|//)@ ([0-9A-F]{8}) (\w+); ([^;]*); ?([^;]*);(.*)$", re.M)
 
 
-def pc_versions(source):
+def pc_versions(source, version=versions.Version()):
     """How the functions of a file in game/fixes/ are called that take the place of assembly, as they say it themselves: {address:
     entry of game.json}."""
     return {int(address, 16): {"name": name, "type": kind, "in": places.split(), "out": result.strip(),
                                "source": "game/fixes/" + source.name}
-            for address, name, kind, places, result in DESCRIPTION.findall(source.read_text(encoding="utf-8"))}
+            for address, name, kind, places, result in DESCRIPTION.findall(version.text_here(source.read_text(encoding="utf-8")))}
 
 
 def missing_code(names):
@@ -112,9 +122,9 @@ def link(build, objects, extra, needed, offered):
 
 
 def loaded(image):
-    """A hash of what the loader puts into memory: code and data, without the table of names. A commit of the decompilation that only gives
-    other names to functions, files and variables gives the same number, and then nothing has to be tested again."""
-    data, total = bytearray(pathlib.Path(image).read_bytes()), hashlib.sha256()
+    """A hash of what the loader puts into memory of these bytes of an image: code and data, without the table of names. A commit of the decompilation
+    that only gives other names to functions, files and variables gives the same number, and then nothing has to be tested again."""
+    data, total = bytearray(image), hashlib.sha256()
     data[32:36] = bytes(4)  # the header of the file is loaded too, and says here where the table of names begins
     start, = struct.unpack_from("<I", data, 28)
     size, count = struct.unpack_from("<HH", data, 42)

@@ -7,6 +7,7 @@
 #include <zlib.h>
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -318,6 +319,9 @@ RegionalDisc::RegionalDisc(DiscImage &base, const platform::Settings &s, const s
         notes_.push_back("Character voice banks: " + s.voices);
     }
     if (s.dialogue != "us") {
+        // The phone, conversations, Aki after a stage, the bosses, Mesal Gear, and two songs: that of Monkey Pink's stage, and one from the shop. The European
+        // disc has Mesal Gear outside of stream.bin, in English alone, so it stays American there. What is left out is thema30s, the song of the title.
+        constexpr std::string_view spoken[] = {"phone", "c_", "result_", "D_S", "goliac_", "mgs_", "mgm_d11_", "pink_song", "sayaka_song"};
         const bool japanese = s.dialogue == "jp";
         std::optional<Index> nested;
         if (!japanese)
@@ -327,7 +331,7 @@ RegionalDisc::RegionalDisc(DiscImage &base, const platform::Settings &s, const s
             const std::string_view root = japanese ? "debug/jp/sound/stream/" : "stream/";
             if (!path.starts_with(root)) continue;
             const auto leaf = path.substr(root.size());
-            if (leaf.starts_with("phone") || leaf.starts_with("c_"))
+            if (std::any_of(std::begin(spoken), std::end(spoken), [&](std::string_view start) { return leaf.starts_with(start); }))
                 map_file("debug/us/sound/stream/" + leaf, &src.disc, src.file(path));
         }
     }

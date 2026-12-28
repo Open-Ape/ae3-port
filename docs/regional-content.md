@@ -39,7 +39,7 @@ second image. The [launcher](https://github.com/Open-Ape/open-ape), from its ver
 |---|---|---|
 | `pal_disc`, `jp_disc` | the image files | Your European and your Japanese disc. Only the one that a choice below needs. A path without a drive counts from the folder of the file |
 | `voices` | us, uk, fr, de, es, it, jp | The voices of the two characters, their costumes and the bosses, and the name of the publisher at the start, which a voice reads out |
-| `dialogue` | us, uk, fr, de, es, it, jp | What is said on the phone and in conversations. What the other disc does not have stays American |
+| `dialogue` | us, uk, fr, de, es, it, jp | What is said on the phone, in conversations, by Aki after a stage, by the bosses and in Mesal Gear, and two songs. What the other disc does not have stays American, and with the European one Mesal Gear too |
 | `monkey_text` | us, uk, fr, de, es, it | Names and notes of the monkeys, in the stages and in the Monkepedia |
 | `jp_costumes` | no, yes | The monkeys 16, 37, 43 and 307 look as in the Japanese version, in their stages and in the Monkepedia |
 | `ratchet` | us, uk, jp | The monkey in the secret room of Space-TV Fortress: SAL-3000, or the Ape Ratchet of the European or the Japanese version |

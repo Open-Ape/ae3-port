@@ -226,7 +226,7 @@ std::string Settings::text() const {
                       "tape30 = " + tape30 + "\n"
                       "; Names and notes of the monkeys: us, or from the European disc uk (English), fr, de, es or it.\n"
                       "monkey_text = " + monkey_text + "\n"
-                      "; What is said in conversations and on the phone, and the voices of the characters: the same, or jp.\n"
+                      "; What is said in conversations, on the phone, after a stage and by the bosses, and the voices of the characters: the same, or jp.\n"
                       "dialogue = " + dialogue + "\n"
                       "voices = " + voices + "\n"
                       "; Folder with the memory cards. Each card is a folder in it, card1 and card2, with one file for each file of a save.\n"

@@ -161,12 +161,44 @@ int wmain(int argc, wchar_t **argv)
         settings.ratchet = "us";
         RegionalDisc localized(us, settings, {});
         CHECK(localized.read(container.sector, blocks(static_cast<unsigned>(table.size())), table.data()));
+        const Index spoken(pal, uk.file(std::string("debug/") + lang + "/sound/stream.bin"), sound_indices.at(lang));
+        for (unsigned i = 1; i <= 8; ++i) {
+            const auto line = "result_0" + std::to_string(i) + ".x";
+            const auto file = mapped("sound/stream/" + line);
+            Bytes heard(blocks(file.size) * sector_size);
+            CHECK(localized.read(file.sector, blocks(file.size), heard.data()));
+            heard.resize(file.size);
+            CHECK(heard == load(pal, spoken.file("stream/" + line)));
+        }
         auto book = mapped("etc/monkeybook/monkeytext.bin.sz");
         Bytes names(blocks(book.size) * sector_size);
         CHECK(localized.read(book.sector, blocks(book.size), names.data()));
         names.resize(book.size);
         CHECK(text_of(unpack(names), "ape_name527") == "SAL-3000");
     }
+    const auto whole = [](auto &disc, File file) {
+        Bytes to(blocks(file.size) * sector_size);
+        for (unsigned at = 0, count = blocks(file.size); at < count; at += 1000)
+            CHECK(disc.read(file.sector + at, std::min(1000u, count - at), to.data() + std::size_t(at) * sector_size));
+        return to;
+    };
+    platform::Settings talk;
+    talk.dialogue = "jp", talk.jp_disc = utf8(argv[3]);
+    RegionalDisc spoken(us, talk, {});
+    CHECK(spoken.read(container.sector, blocks(static_cast<unsigned>(table.size())), table.data()));
+    unsigned lines = 0;
+    for (const auto &[path, at] : original.entries) {
+        const bool changed = number(table, at + 4) != number(original.table, at + 4);
+        if (!path.starts_with("debug/us/sound/stream/")) {
+            CHECK(!changed);
+            continue;
+        }
+        const auto line = path.substr(us_root.size());
+        // Only the song of the title is another one on the Japanese disc and stays.
+        CHECK((whole(spoken, mapped(line)) == whole(jp, japan.file("debug/jp/" + line))) == !line.ends_with("/thema30s.x"));
+        lines += changed;
+    }
+    CHECK(lines > 1000);
     // Voice-only selections must leave streams alone and never require the other disc.
     for (const std::string lang : {"uk", "fr", "de", "es", "it", "jp"}) {
         platform::Settings only;

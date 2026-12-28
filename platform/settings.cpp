@@ -73,6 +73,7 @@ const FromAnotherDisc from_other_discs[] = {
     {"voices", &Settings::voices, {"us", "uk", "fr", "de", "es", "it", "jp"}, "us, uk, fr, de, es, it or jp"},
     {"dialogue", &Settings::dialogue, {"us", "uk", "fr", "de", "es", "it", "jp"}, "us, uk, fr, de, es, it or jp"},
     {"films", &Settings::films, {"us", "jp"}, "us or jp"},
+    {"title", &Settings::title, {"us", "jp"}, "us or jp"},
 };
 
 class Reader {
@@ -233,6 +234,9 @@ std::string Settings::text() const {
                       "; The opening, the films and cutscenes of the story, and the videos that come when the title waits: us or jp.\n"
                       "; The subtitles stay American.\n"
                       "films = " + films + "\n"
+                      "; The logo of the title and of these videos, and the song: us or jp.\n"
+                      "; The menu stays American.\n"
+                      "title = " + title + "\n"
                       "; Folder with the memory cards. Each card is a folder in it, card1 and card2, with one file for each file of a save.\n"
                       "cards = " + cards + "\n"
                       "; What the clock of the console shows at the start, like 2026-12-22 19:30:00. Empty: now.\n"

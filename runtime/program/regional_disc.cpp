@@ -106,7 +106,7 @@ struct Index {
 Bytes unpack(const Bytes &stored)
 {
     const auto size = number(stored, 0);
-    require(stored.size() > 8 && size > 0 && size <= (256u << 10));
+    require(stored.size() > 8 && size > 0 && size <= (512u << 10));
     Bytes plain(size);
     z_stream z{};
     require(inflateInit2(&z, -15) == Z_OK);
@@ -227,7 +227,9 @@ RegionalDisc::RegionalDisc(DiscImage &base, const platform::Settings &s, const s
         throw std::runtime_error("Tape 30 can come from the American or the Japanese disc. Choose one of the two behind \"tape30 =\" in the settings.");
     if (s.films != "us" && s.films != "jp") // for the same reason
         throw std::runtime_error("The films can come from the American or the Japanese disc. Choose one of the two behind \"films =\" in the settings.");
-    const bool need_jp = s.jp_costumes || s.ratchet == "jp" || s.tape30 == "jp" || s.dialogue == "jp" || s.voices == "jp" || s.films == "jp";
+    if (s.title != "us" && s.title != "jp")
+        throw std::runtime_error("The title can come from the American or the Japanese disc. Choose one of the two behind \"title =\" in the settings.");
+    const bool need_jp = s.jp_costumes || s.ratchet == "jp" || s.tape30 == "jp" || s.dialogue == "jp" || s.voices == "jp" || s.films == "jp" || s.title == "jp";
     const bool need_pal = s.ratchet == "uk" || sound_indices.contains(s.voices) || sound_indices.contains(s.dialogue) || s.monkey_text != "us";
     if (!need_pal && !need_jp) return;
     notes_.push_back(regional_notice + s.regional_selection());
@@ -330,7 +332,7 @@ RegionalDisc::RegionalDisc(DiscImage &base, const platform::Settings &s, const s
         for (const auto &film : mixed)
             dub(film, "us", s.films);
         for (const auto &[path, offset] : us.entries) {
-            // new_play01 to 06 are the stages that the title shows when nobody presses anything. The game draws its logo over them.
+            // new_play01 to 06 are the stages that the title shows when nobody presses anything. The game draws its logo over them, which belongs to `title`.
             // In s014a_c some seconds of the motions are others, in all others the sound is the only difference, and film 12 has none.
             // demo/*.str has the voices and the motions of the cutscenes that the game draws itself. The American subtitles are separate files with times
             // in seconds, and they fit.
@@ -421,6 +423,26 @@ RegionalDisc::RegionalDisc(DiscImage &base, const platform::Settings &s, const s
                 map_file("debug/us/sound/stream/" + leaf, &src.disc, src.file(path));
         }
     }
+    if (s.title != "us") {
+        // The logo stands with English words in one container, both in the title and over the videos that it shows when nobody presses anything. So only this
+        // picture changes: it has the same size, kind and place on both discs.
+        const auto logo = [&](const std::string &container, unsigned at) {
+            constexpr unsigned file_header = 16, format = 40; // format: the first bytes with kind, size and number of colours
+            auto ours = unpack(load(base, us.file(std::string(us_root) + container)));
+            const auto theirs = unpack(load(jp->disc, jp->file("debug/jp/" + container)));
+            require(ours.size() == theirs.size() && number(ours, at) == 0x324D4954); // TIM2
+            const auto size = file_header + number(ours, at + file_header);
+            require(size > format && size <= ours.size() - at && std::equal(ours.begin() + at, ours.begin() + at + format, theirs.begin() + at));
+            std::copy_n(theirs.begin() + at, size, ours.begin() + at);
+            auto packed = pack(ours);
+            const auto length = static_cast<unsigned>(packed.size());
+            map_file(std::string(us_root) + container, nullptr, {0, length}, std::move(packed));
+        };
+        logo("etc/title/ui_title.pck.sz", 0x12750);
+        logo("etc/advertise/ui.pck.sz", 0x10F0);
+        replace("sound/stream/thema30s.x", s.title);
+        notes_.push_back("Title: " + s.title);
+    }
     patches_.emplace(std::uint64_t(us.archive.sector) * sector_size, std::move(us.table));
     notes_.push_back("Regional files: slot 527 " + s.ratchet + ", Japanese costumes " + (s.jp_costumes ? "on" : "off") + ", monkey text " + lang + ", dialogue " + s.dialogue +
                      ", tape 30 " + s.tape30 + " (" + std::to_string(files_.size()) + " files)");
@@ -485,12 +507,12 @@ bool choose_again(platform::Settings &settings, const std::string &selection)
 {
     platform::Settings then = settings;
     then.jp_costumes = false;
-    then.ratchet = then.tape30 = then.dialogue = then.voices = then.monkey_text = then.films = "us";
+    then.ratchet = then.tape30 = then.dialogue = then.voices = then.monkey_text = then.films = then.title = "us";
     if (!selection.empty()) {
         std::vector<std::string> parts(1);
         for (const char c : selection)
             c == '/' ? parts.emplace_back() : parts.back() += c;
-        if (parts.size() < 4 || parts.size() > 6)
+        if (parts.size() < 4 || parts.size() > 7)
             return false;
         constexpr std::string_view costumes = "+jp";
         if (parts[0].ends_with(costumes))
@@ -500,13 +522,15 @@ bool choose_again(platform::Settings &settings, const std::string &selection)
         };
         if (!known(parts[0], false, true) || (parts[1] != "us" && parts[1] != "jp") || !known(parts[2], true, true) || !known(parts[3], true, false) ||
             (parts.size() >= 5 && !known(parts[4], true, true)) ||
-            (parts.size() == 6 && parts[5] != "us" && parts[5] != "jp"))
+            (parts.size() >= 6 && parts[5] != "us" && parts[5] != "jp") || (parts.size() == 7 && parts[6] != "us" && parts[6] != "jp"))
             return false;
         then.ratchet = parts[0], then.tape30 = parts[1], then.dialogue = parts[2], then.monkey_text = parts[3];
         if (parts.size() >= 5)
             then.voices = parts[4];
-        if (parts.size() == 6)
+        if (parts.size() >= 6)
             then.films = parts[5];
+        if (parts.size() == 7)
+            then.title = parts[6];
     }
     settings = then;
     return true;

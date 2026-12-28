@@ -2,6 +2,8 @@
 #include "check.h"
 #include "program/regional_disc.cpp"
 
+#include <tuple>
+
 using namespace ae3;
 
 namespace {
@@ -40,13 +42,18 @@ void choices()
                             ++tried;
                         }
     CHECK(tried == 3 * 2 * 2 * 7 * 6 * 7 && s.pal_disc == "E:/one.iso" && s.volume == 3); // nothing else changes
+    for (const std::string films : {"us", "jp"}) {
+        platform::Settings then;
+        then.films = films, then.title = "jp";
+        CHECK(choose_again(s, then.regional_selection()) && s.regional_selection() == then.regional_selection() && s.films == films && s.title == "jp");
+    }
     for (const std::string voices : {"us", "jp"}) {
         platform::Settings then;
         then.films = "jp", then.voices = voices;
         CHECK(choose_again(s, then.regional_selection()) && s.regional_selection() == then.regional_selection() && s.films == "jp" && s.voices == voices);
     }
     const auto before = s.regional_selection();
-    for (const char *wrong : {"us", "us/us/us", "us/us/us/us/us/us/us", "xx/us/us/us", "fr/us/us/us", "us/uk/us/us",
+    for (const char *wrong : {"us", "us/us/us", "us/us/us/us/us/us/uk", "us/us/us/us/us/us/us/us", "xx/us/us/us", "fr/us/us/us", "us/uk/us/us",
                               "us/us/us/jp", "us/us/us/us/", "/us/us/us", "us+jp+jp/us/us/us", "us/us/us/us/us/uk", "us/us/us/us/us/"})
         CHECK(!choose_again(s, wrong) && s.regional_selection() == before);
     CHECK(choose_again(s, "") && s.regional_selection().empty());
@@ -113,7 +120,9 @@ int wmain(int argc, wchar_t **argv)
     CHECK(has(said(), "Tape 30 can come from the American or the Japanese disc"));
     settings.tape30 = "us", settings.films = "uk";
     CHECK(has(said(), "The films can come from the American or the Japanese disc"));
-    settings.films = "us";
+    settings.films = "us", settings.title = "uk";
+    CHECK(has(said(), "The title can come from the American or the Japanese disc"));
+    settings.title = "us";
     settings.ratchet = "uk";
     settings.pal_disc = utf8(argv[2]);
     settings.jp_disc = utf8(argv[3]);
@@ -230,6 +239,31 @@ int wmain(int argc, wchar_t **argv)
         }
         CHECK(changed == 63);
     }
+    // The title: the song, and of the pictures only the logo
+    platform::Settings front;
+    front.title = "jp", front.jp_disc = utf8(argv[3]);
+    RegionalDisc title(us, front, {});
+    CHECK(title.read(container.sector, blocks(static_cast<unsigned>(table.size())), table.data()));
+    unsigned moved = 0;
+    for (const auto &[path, at] : original.entries)
+        moved += number(table, at + 4) != number(original.table, at + 4);
+    CHECK(moved == 3);
+    const auto of_title = [&](const std::string &leaf) {
+        const auto file = mapped(leaf);
+        Bytes data(blocks(file.size) * sector_size);
+        CHECK(title.read(file.sector, blocks(file.size), data.data()));
+        data.resize(file.size);
+        return data;
+    };
+    CHECK(of_title("sound/stream/thema30s.x") == load(jp, japan.file("debug/jp/sound/stream/thema30s.x")));
+    for (const auto &[pictures, from, to] : {std::tuple{"etc/title/ui_title.pck.sz", 0x12750u, 0x30B90u}, {"etc/advertise/ui.pck.sz", 0x10F0u, 0x4130u}}) {
+        const auto shown = unpack(of_title(pictures)), ours = unpack(load(us, original.file(std::string("debug/us/") + pictures))),
+                   theirs = unpack(load(jp, japan.file(std::string("debug/jp/") + pictures)));
+        CHECK(shown.size() == ours.size() && ours != theirs);
+        for (std::size_t i = 0; i < shown.size(); ++i)
+            if (shown[i] != (i >= from && i < to ? theirs : ours)[i])
+                CHECK(false);
+    }
     // The films and nothing else, without the European disc
     platform::Settings only;
     only.films = "jp", only.jp_disc = utf8(argv[3]);
@@ -271,7 +305,7 @@ int wmain(int argc, wchar_t **argv)
         }
         CHECK(n == sounds.size() && n == count);
     }
-    std::puts("US defaults, a missing or another disc, mixed content, slot boundaries, six voice selections and the films passed.");
+    std::puts("US defaults, a missing or another disc, mixed content, slot boundaries, six voice selections, the films and the title passed.");
     // A game from the European or the Japanese disc gets that disc as it is, whatever the settings say about second ones.
     for (DiscImage *const disc : {&pal, &jp}) {
         RegionalDisc single(*disc);

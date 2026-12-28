@@ -30,7 +30,7 @@ int main() {
     auto s = Settings::read(Settings{}.text());
     CHECK(usual(s) && !s.steady_intro && !s.quick_transitions && s.complaints.empty());
     CHECK(!s.jp_costumes && s.pal_disc.empty() && s.jp_disc.empty() && s.monkey_text == "us" &&
-          s.ratchet == "us" && s.voices == "us" && s.dialogue == "us" && s.tape30 == "us" && s.films == "us");
+          s.ratchet == "us" && s.voices == "us" && s.dialogue == "us" && s.tape30 == "us" && s.films == "us" && s.title == "us");
     CHECK(s.regional_selection().empty() && !s.quick_station && !s.kei_jacket);
     // Not everything is on every disc. Tape 30 of the European one is another film.
     s = Settings::read("[game]\nratchet = fr\nmonkey_text = jp\ndialogue = x\nvoices =\ntape30 = de\ntape30 = uk\n");
@@ -52,6 +52,10 @@ int main() {
     CHECK(s.regional_selection() == "uk/jp/jp/fr/it");
     s = Settings::read("[game]\nfilms = JP ; mine\n");
     CHECK(s.complaints.empty() && s.films == "jp" && s.regional_selection() == "us/us/us/us/us/jp");
+    s = Settings::read("[game]\ntitle = jp\n");
+    CHECK(s.complaints.empty() && s.title == "jp" && s.regional_selection() == "us/us/us/us/us/us/jp");
+    s = Settings::read("[game]\ntitle = uk\n");
+    CHECK(s.complaints.size() == 1 && s.regional_selection().empty());
     s = Settings::read("[game]\nfilms = uk\n");
     CHECK(s.complaints.size() == 1 && s.regional_selection().empty());
     // The file that a new player finds fits each of the three discs.
@@ -59,7 +63,7 @@ int main() {
     Settings other;
     other.pal_disc = "E:/My #1.iso", other.jp_disc = "F:/Japan.iso";
     other.jp_costumes = true, other.ratchet = "uk", other.monkey_text = "fr", other.tape30 = "jp", other.dialogue = "jp", other.voices = "uk";
-    other.films = "jp";
+    other.films = "jp", other.title = "jp";
     other.quick_station = true;
     other.steady_intro = true;
     other.quick_transitions = true;
@@ -71,7 +75,7 @@ int main() {
     s = Settings::read(other.text());
     CHECK(s.steady_intro && s.quick_transitions);
     CHECK(s.pal_disc == other.pal_disc && s.jp_disc == other.jp_disc && s.jp_costumes &&
-          s.ratchet == "uk" && s.monkey_text == "fr" && s.tape30 == "jp" && s.dialogue == "jp" && s.voices == "uk" && s.films == "jp");
+          s.ratchet == "uk" && s.monkey_text == "fr" && s.tape30 == "jp" && s.dialogue == "jp" && s.voices == "uk" && s.films == "jp" && s.title == "jp");
     CHECK(s.complaints.empty() && s.quick_station && s.kei_jacket && s.volume == 5 && s.mute && s.width == 1280 && s.height == 960 && s.full_screen && s.controllers_in_background && s.keys == other.keys);
 
     CHECK(s.disc == other.disc && s.image == "x y" && s.patches == "p" && s.cards.empty() && s.date == other.date && s.logs == "somewhere");

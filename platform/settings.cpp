@@ -58,8 +58,8 @@ std::string part_in(std::string_view line) {
 
 constexpr std::string_view test_options[] = {"input", "draw", "pictures", "every", "sound", "memory", "watch", "fields", "seconds"};
 
-// What the American game can take from another disc: us is its own, jp comes from the Japanese disc and all others from the European one. On that disc tape 30
-// is another film, with 25 pictures a second, so uk is not offered there.
+// What the American game can take from another disc: us is its own, jp comes from the Japanese disc and all others from the European one. The films on that
+// disc have 25 pictures a second, so uk is not offered for tape 30 and the films.
 struct FromAnotherDisc {
     std::string_view name;
     std::string Settings::*to;
@@ -72,6 +72,7 @@ const FromAnotherDisc from_other_discs[] = {
     {"monkey_text", &Settings::monkey_text, {"us", "uk", "fr", "de", "es", "it"}, "us, uk, fr, de, es or it"},
     {"voices", &Settings::voices, {"us", "uk", "fr", "de", "es", "it", "jp"}, "us, uk, fr, de, es, it or jp"},
     {"dialogue", &Settings::dialogue, {"us", "uk", "fr", "de", "es", "it", "jp"}, "us, uk, fr, de, es, it or jp"},
+    {"films", &Settings::films, {"us", "jp"}, "us or jp"},
 };
 
 class Reader {
@@ -229,6 +230,9 @@ std::string Settings::text() const {
                       "; What is said in conversations, on the phone, after a stage and by the bosses, and the voices of the characters: the same, or jp.\n"
                       "dialogue = " + dialogue + "\n"
                       "voices = " + voices + "\n"
+                      "; The opening, the films and cutscenes of the story, and the videos that come when the title waits: us or jp.\n"
+                      "; The subtitles stay American.\n"
+                      "films = " + films + "\n"
                       "; Folder with the memory cards. Each card is a folder in it, card1 and card2, with one file for each file of a save.\n"
                       "cards = " + cards + "\n"
                       "; What the clock of the console shows at the start, like 2026-12-22 19:30:00. Empty: now.\n"

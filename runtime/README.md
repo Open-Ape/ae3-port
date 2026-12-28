@@ -28,7 +28,7 @@ Some settings in `ae3-port.ini` change how the game goes. All of them are off at
 - `quick_transitions = yes` shortens virtual disc waits for the TV Station return cue, the first player pack, the stage selection UI and seaside sound banks. It is experimental.
 - `steady_intro = yes` prevents a burst of double-speed updates at the start of a stage. If the first two display calls after stage setup are at least two fields apart, the game uses its own one-shot timing reset on the second call. Later delays follow the usual rules.
 - These three can change when the game accepts buttons. The log of each start names them, and going on after a stop uses them as they were then.
-- With the American disc, `voices`, `dialogue`, `monkey_text`, `jp_costumes`, `ratchet` and `tape30` take something from the European or the Japanese one. [regional-content.md](../docs/regional-content.md) has the list. With another disc in the game they do nothing.
+- With the American disc, `voices`, `dialogue`, `monkey_text`, `jp_costumes`, `ratchet`, `films` and `tape30` take something from the European or the Japanese one. [regional-content.md](../docs/regional-content.md) has the list. With another disc in the game they do nothing.
 - Under `[picture]`, `kei_jacket = yes` lets the front of Kei's normal jacket lift over his knees in the window and hidden renderer. This is experimental. It does not change the software reference renderer or the game's animation. Small intersections can still occur in a flip.
 
 In the log of a player's start, `Slow field` reports host work above one field budget (16.7 ms, or 20 with the European disc), capped at twelve reports per half minute. `Room load` reports gaps of more than two fields between game

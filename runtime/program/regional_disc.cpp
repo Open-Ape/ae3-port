@@ -177,6 +177,42 @@ Bytes renamed(Bytes plain, const std::string &name, const std::string &note)
     return pack(plain);
 }
 
+// A film (*.str, demo_stream.h of the decompilation): one sector for the header, four pieces of sound, then blocks with pictures, and between them the other
+// pieces of sound. A block says how large the next one is. In sectors from the start of the film.
+struct Piece {
+    unsigned at, count;
+    bool sound;
+};
+
+std::vector<Piece> pieces_of(DiscImage &disc, File film)
+{
+    constexpr unsigned sound = 0x4000 / sector_size;
+    constexpr std::string_view block = "GroupOfDataInfo";
+    const auto header = load(disc, {film.sector, sector_size});
+    require(number(header, 0) == 0x727473);
+    std::vector<Piece> pieces;
+    auto next = number(header, 24);
+    unsigned at = 1;
+    const auto add = [&](unsigned count, bool is_sound) {
+        require(count && count <= blocks(film.size) - at);
+        pieces.push_back({at, count, is_sound});
+        at += count;
+    };
+    for (unsigned i = 0; i < 4; ++i)
+        add(sound, true);
+    while (at < blocks(film.size)) {
+        const auto head = load(disc, {film.sector + at, sector_size});
+        if (std::memcmp(head.data(), block.data(), block.size())) {
+            add(sound, true);
+        } else {
+            require(next % sector_size == 0);
+            add(next / sector_size, false);
+            next = number(head, 40);
+        }
+    }
+    return pieces;
+}
+
 constexpr std::string_view us_root = "debug/us/";
 const std::map<std::string, std::uint32_t> sound_indices{
     {"uk", 0x0fabf1ad}, {"fr", 0xff5a6e0b}, {"de", 0x42d0d6ac}, {"es", 0xa76c9c58}, {"it", 0x26f45d3f}};
@@ -189,7 +225,9 @@ RegionalDisc::RegionalDisc(DiscImage &base, const platform::Settings &s, const s
     // The European file of tape 30 is another film, in another size and with 25 pictures a second, which the American program cannot show.
     if (s.tape30 != "us" && s.tape30 != "jp")
         throw std::runtime_error("Tape 30 can come from the American or the Japanese disc. Choose one of the two behind \"tape30 =\" in the settings.");
-    const bool need_jp = s.jp_costumes || s.ratchet == "jp" || s.tape30 == "jp" || s.dialogue == "jp" || s.voices == "jp";
+    if (s.films != "us" && s.films != "jp") // for the same reason
+        throw std::runtime_error("The films can come from the American or the Japanese disc. Choose one of the two behind \"films =\" in the settings.");
+    const bool need_jp = s.jp_costumes || s.ratchet == "jp" || s.tape30 == "jp" || s.dialogue == "jp" || s.voices == "jp" || s.films == "jp";
     const bool need_pal = s.ratchet == "uk" || sound_indices.contains(s.voices) || sound_indices.contains(s.dialogue) || s.monkey_text != "us";
     if (!need_pal && !need_jp) return;
     notes_.push_back(regional_notice + s.regional_selection());
@@ -258,6 +296,54 @@ RegionalDisc::RegionalDisc(DiscImage &base, const platform::Settings &s, const s
             replace(file, s.ratchet);
     }
     if (s.tape30 != "us") replace("movie/new_rc4.str", s.tape30);
+
+    // The pictures of a film from one disc with the sound from another
+    const auto dub = [&](const std::string &film, const std::string &seen, const std::string &heard) {
+        auto &shown = seen == "jp" ? *jp : us, &spoken = heard == "jp" ? *jp : us;
+        const auto path = std::string(us_root) + film;
+        const auto ours = shown.file("debug/" + seen + "/" + film), theirs = spoken.file("debug/" + heard + "/" + film);
+        const auto pictures = pieces_of(shown.disc, ours), other = pieces_of(spoken.disc, theirs);
+        std::vector<Piece> sounds;
+        std::copy_if(other.begin(), other.end(), std::back_inserter(sounds), [](const Piece &p) { return p.sound; });
+        require(std::ranges::count(pictures, true, &Piece::sound) == static_cast<std::ptrdiff_t>(sounds.size()));
+        auto header = load(shown.disc, {ours.sector, sector_size});
+        put(header, 28, number(load(spoken.disc, {theirs.sector, sector_size}), 28)); // the length of the sound
+        put(us.table, us.entries.at(path) + 4, end_ - us.archive.sector);
+        put(us.table, us.entries.at(path) + 8, ours.size);
+        const auto add = [&](DiscImage *disc, unsigned sector, unsigned count, Bytes memory = {}) {
+            require(end_ <= 0x7fffffff - count);
+            files_.emplace(end_, Source{disc, sector, count, std::move(memory)});
+            end_ += count;
+        };
+        add(nullptr, 0, 1, std::move(header));
+        std::size_t n = 0;
+        for (const auto &piece : pictures) {
+            if (piece.sound)
+                add(&spoken.disc, theirs.sector + sounds[n++].at, piece.count);
+            else
+                add(&shown.disc, ours.sector + piece.at, piece.count);
+        }
+    };
+    if (s.films != "us") {
+        // These two have Japanese writing in the middle of the story, a notice of Specter TV and the words above an example, and no subtitles for it.
+        const std::string mixed[] = {"movie/new_scene03.str", "movie/new_scene06.str"};
+        for (const auto &film : mixed)
+            dub(film, "us", s.films);
+        for (const auto &[path, offset] : us.entries) {
+            // new_play01 to 06 are the stages that the title shows when nobody presses anything. The game draws its logo over them.
+            // In s014a_c some seconds of the motions are others, in all others the sound is the only difference, and film 12 has none.
+            // demo/*.str has the voices and the motions of the cutscenes that the game draws itself. The American subtitles are separate files with times
+            // in seconds, and they fit.
+            const bool film = path == "debug/us/movie/new_advertise.str" || path.starts_with("debug/us/movie/new_play0") ||
+                              (path.starts_with("debug/us/movie/new_scene") && !path.ends_with("scene12.str"));
+            const bool cutscene = path.starts_with("debug/us/demo/s");
+            if (!(film || cutscene) || !path.ends_with(".str")) continue;
+            const auto local = path.substr(us_root.size());
+            if (std::find(std::begin(mixed), std::end(mixed), local) == std::end(mixed))
+                replace(local, s.films);
+        }
+        notes_.push_back("Films: " + s.films);
+    }
 
     const auto &lang = s.monkey_text;
     if (lang != "us") {
@@ -399,12 +485,12 @@ bool choose_again(platform::Settings &settings, const std::string &selection)
 {
     platform::Settings then = settings;
     then.jp_costumes = false;
-    then.ratchet = then.tape30 = then.dialogue = then.voices = then.monkey_text = "us";
+    then.ratchet = then.tape30 = then.dialogue = then.voices = then.monkey_text = then.films = "us";
     if (!selection.empty()) {
         std::vector<std::string> parts(1);
         for (const char c : selection)
             c == '/' ? parts.emplace_back() : parts.back() += c;
-        if (parts.size() < 4 || parts.size() > 5)
+        if (parts.size() < 4 || parts.size() > 6)
             return false;
         constexpr std::string_view costumes = "+jp";
         if (parts[0].ends_with(costumes))
@@ -413,11 +499,14 @@ bool choose_again(platform::Settings &settings, const std::string &selection)
             return region == "us" || (region == "jp" ? japanese_too : region == "uk" || (languages && sound_indices.contains(region)));
         };
         if (!known(parts[0], false, true) || (parts[1] != "us" && parts[1] != "jp") || !known(parts[2], true, true) || !known(parts[3], true, false) ||
-            (parts.size() == 5 && !known(parts[4], true, true)))
+            (parts.size() >= 5 && !known(parts[4], true, true)) ||
+            (parts.size() == 6 && parts[5] != "us" && parts[5] != "jp"))
             return false;
         then.ratchet = parts[0], then.tape30 = parts[1], then.dialogue = parts[2], then.monkey_text = parts[3];
-        if (parts.size() == 5)
+        if (parts.size() >= 5)
             then.voices = parts[4];
+        if (parts.size() == 6)
+            then.films = parts[5];
     }
     settings = then;
     return true;

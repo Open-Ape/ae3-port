@@ -43,12 +43,13 @@ second image. The [launcher](https://github.com/Open-Ape/open-ape), from its ver
 | `monkey_text` | us, uk, fr, de, es, it | Names and notes of the monkeys, in the stages and in the Monkepedia |
 | `jp_costumes` | no, yes | The monkeys 16, 37, 43 and 307 look as in the Japanese version, in their stages and in the Monkepedia |
 | `ratchet` | us, uk, jp | The monkey in the secret room of Space-TV Fortress: SAL-3000, or the Ape Ratchet of the European or the Japanese version |
+| `films` | us, jp | The opening, the films and cutscenes of the story, and the videos of stages that come when the title waits. The subtitles stay American, and so do the pictures of the two films that show Japanese writing |
 | `tape30` | us, jp | The trailer on tape 30 of the Home theater |
 
-`us` is the American original, `uk` English from the European disc, and `jp` comes from the Japanese one. For everything in one language set `voices` and `dialogue` to the same. Some sound
+`us` is the American original, `uk` English from the European disc, and `jp` comes from the Japanese one. For everything in one language set `voices` and `dialogue` to the same, and for Japanese `films` as well. Some sound
 effects lie in the same files as the voices and change with them.
 
-Menus, subtitles and the films of the story stay American, and so do the stages, passwords, everything that can be unlocked, and the saves. Two texts are special:
+Menus and subtitles stay American, the films of the story too unless `films` is `jp`, and so do the stages, passwords, everything that can be unlocked, and the saves. Two texts are special:
 SAL-3000 keeps its American name and note, because the European disc has none for it, and beside American monkey texts the Japanese Ape Ratchet has a note of our own,
 because there is none in English.
 
@@ -66,4 +67,4 @@ The tests of the program check the parts of this that need no disc. With your ow
 ```
 
 What no test can tell is how it looks and sounds. After a change play in Saru-mon's Castle, Specter TV Studio, Tomoki City and the secret room of Space-TV Fortress, and look at the Monkepedia: the
-pictures, the names, the notes, and both sizes of the monkeys there.
+pictures, the names, the notes, and both sizes of the monkeys there. For `films` start a new game: the first film comes at once. The opening comes when the title waits.

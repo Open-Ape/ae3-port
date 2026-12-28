@@ -23,7 +23,7 @@ struct Settings {
     // What the American game takes from an image of another disc: us is its own, jp comes from the Japanese disc and all others from the European one.
     std::string pal_disc, jp_disc;
     bool jp_costumes = false;
-    std::string ratchet = "us", tape30 = "us", dialogue = "us", voices = "us", monkey_text = "us";
+    std::string ratchet = "us", tape30 = "us", dialogue = "us", voices = "us", monkey_text = "us", films = "us";
 
     unsigned volume = 80; // 0 to 100
     bool mute = false;
@@ -37,8 +37,10 @@ struct Settings {
 
     // The choices as one word, for the log; empty if nothing comes from another disc.
     [[nodiscard]] std::string regional_selection() const {
-        if (!jp_costumes && ratchet == "us" && tape30 == "us" && dialogue == "us" && voices == "us" && monkey_text == "us") return {};
-        return ratchet + (jp_costumes ? "+jp" : "") + "/" + tape30 + "/" + dialogue + "/" + monkey_text + (voices == "us" ? "" : "/" + voices);
+        const bool has_films = films != "us", has_voices = has_films || voices != "us";
+        if (!jp_costumes && ratchet == "us" && tape30 == "us" && dialogue == "us" && monkey_text == "us" && !has_voices) return {};
+        return ratchet + (jp_costumes ? "+jp" : "") + "/" + tape30 + "/" + dialogue + "/" + monkey_text + (has_voices ? "/" + voices : "") +
+               (has_films ? "/" + films : "");
     }
 
     KeyMap keys;

@@ -1,4 +1,5 @@
 #include "presenter.h"
+#include "oddities.h"
 
 #include <dxgi1_6.h>
 
@@ -93,10 +94,13 @@ ComPtr<ID3D11Device> make_best_device(bool card_only, const std::string& wanted)
     if (!adapter && card_only && !without_card) fail(DXGI_ERROR_NOT_FOUND, "looking for a graphics card", false);
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     ComPtr<ID3D11Device> device;
-    auto made = D3D11CreateDevice(adapter.Get(), adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1,
-                                  D3D11_SDK_VERSION, &device, nullptr, nullptr);
-    if (FAILED(made) && adapter && !card_only) // too old
-        made = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device, nullptr, nullptr);
+    const auto make = [&](IDXGIAdapter* card, UINT flags) {
+        return D3D11CreateDevice(card, card ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_WARP, nullptr, flags, &level, 1, D3D11_SDK_VERSION, &device, nullptr, nullptr);
+    };
+    constexpr UINT for_the_menu = D3D11_CREATE_DEVICE_BGRA_SUPPORT; // Direct2D draws it on the final surface
+    auto made = make(adapter.Get(), for_the_menu);
+    if (FAILED(made) && adapter) made = make(adapter.Get(), 0); // better a card without the menu than the processor with it
+    if (FAILED(made) && adapter && !card_only) made = make(nullptr, for_the_menu); // too old
     if (FAILED(made)) fail(made, "D3D11CreateDevice", false);
     return device;
 }
@@ -174,7 +178,7 @@ Presenter::Presenter(Window& window, ComPtr<ID3D11Device> device) : window_(wind
     if (const auto set = chain_->SetMaximumFrameLatency(1); set != E_NOTIMPL) {
         check(set, "SetMaximumFrameLatency");
         room_ = chain_->GetFrameLatencyWaitableObject();
-    } else { // Wine's own Direct3D has no such signal, only DXVK has (Proton brings it). There the waiting is left to Present()
+    } else { // Wine's own Direct3D had no such signal in 10.0 and 11.0. There the waiting is left to Present()
         room_ = CreateEventW(nullptr, TRUE, TRUE, nullptr);
     }
     timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
@@ -188,6 +192,30 @@ Presenter::~Presenter() {
     context_->Flush();
     if (room_) CloseHandle(room_);
     if (timer_) CloseHandle(timer_);
+    if (extra_timer_) CloseHandle(extra_timer_);
+}
+
+bool Presenter::room_for_extra(double earliest, double deadline, bool* had_to_wait) {
+    if (owed_ || now() >= deadline) return false;
+    if (!has_room_) {
+        context_->Flush();
+        const bool waits = WaitForSingleObject(room_, 0) != WAIT_OBJECT_0;
+        if (had_to_wait) *had_to_wait = waits;
+        const auto left = static_cast<DWORD>(std::clamp((deadline - now()) * 1000, 0.0, 20.0));
+        if (waits && WaitForSingleObject(room_, left) != WAIT_OBJECT_0) return false;
+        has_room_ = true;
+    }
+    // The game thread owns timer_ and WaitForVBlank. A low limit on a faster
+    // panel can leave a full refresh between the two presents.
+    if (const double left = earliest - now(); left > 0.0005) {
+        if (!extra_timer_) extra_timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        LARGE_INTEGER time;
+        time.QuadPart = -static_cast<LONGLONG>(left * 1e7);
+        if (!extra_timer_ || !SetWaitableTimer(extra_timer_, &time, 0, nullptr, nullptr, FALSE) ||
+            WaitForSingleObject(extra_timer_, static_cast<DWORD>(std::clamp((deadline - now()) * 1000, 0.0, 20.0))) != WAIT_OBJECT_0)
+            return false;
+    }
+    return now() < deadline && !window_.minimized();
 }
 
 Presenter::Surface Presenter::begin(Form form) {
@@ -207,10 +235,14 @@ Presenter::Surface Presenter::begin(Form form) {
     }
     has_room_ = true;
     const auto width = pixels(window_.width()), height = pixels(window_.height());
-    if (width != width_ || height != height_) {
+    if (width != width_ || height != height_ || wanted_ != latency_) {
         view_.Reset(), texture_.Reset();
         context_->OMSetRenderTargets(0, nullptr, nullptr);
-        check(chain_->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, chain_flags), "ResizeBuffers");
+        check(chain_->ResizeBuffers(wanted_ == latency_ ? 0 : wanted_ + 1, width, height, DXGI_FORMAT_UNKNOWN, chain_flags), "ResizeBuffers");
+        if (wanted_ != latency_) {
+            check(change_latency(*chain_.Get(), latency_, wanted_, room_, owed_), "SetMaximumFrameLatency");
+            latency_ = wanted_;
+        }
         width_ = width, height_ = height;
     }
     if (!view_) {
@@ -235,6 +267,12 @@ double Presenter::now() {
 }
 
 void Presenter::find_screen() {
+    if (ae3::oddities.strict()) {
+        DWORD first = 0;
+        const auto here = GetCurrentThreadId();
+        if (!screen_thread_.compare_exchange_strong(first, here) && first != here)
+            throw std::logic_error("Only the thread waiting for refreshes may change the monitor");
+    }
     const auto screen = MonitorFromWindow(window_.handle(), MONITOR_DEFAULTTONEAREST);
     if (screen == screen_) return;
     screen_ = screen, output_.Reset(), refresh_ = 1.0 / 60;

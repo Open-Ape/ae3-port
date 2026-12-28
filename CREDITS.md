@@ -16,6 +16,11 @@ them.
   taken from them.
 - [LLVM](https://llvm.org/) (Apache-2.0 with LLVM exceptions): clang and lld build the game image and the program. They are not included.
 
+## New Game Plus
+
+Meos, BmaN and MGMoaks found the lost places on the Japanese disc and showed them in *Ape Escape 3 - Unused Maps*.
+See the [credits of New Game Plus](mods/new-game-plus/CREDITS).
+
 ## Code of others in this repository
 
 - `game/ee/ps2float/`: bit-exact arithmetic of the PS2's float units, by the [PCSX2](https://github.com/PCSX2/pcsx2) Dev
@@ -26,16 +31,25 @@ them.
 - `runtime/tests/ps2autotests/`: what a real console printed for sixteen tests of threads, interrupts and transfers, from
   [ps2autotests](https://github.com/unknownbrackets/ps2autotests) (ISC, license in the folder). `runtime/tests/console_game.c` has these
   tests in short form.
+- Two short published methods, both in the public domain and written anew here: the numbers of `ae3_random` (`runtime/mods/services.cpp`) are those of
+  [SplitMix64](https://prng.di.unimi.it/splitmix64.c) by Sebastiano Vigna, and the sums there and in `runtime/program/again.cpp` are
+  [FNV-1a](http://www.isthe.com/chongo/tech/comp/fnv/) by Glenn Fowler, Landon Curt Noll and Kiem-Phong Vo.
+- `renderer/window/AtkinsonHyperlegible-Bold.ttf`: the letters of the port's menu, [Atkinson Hyperlegible Bold](https://github.com/google/fonts/tree/main/ofl/atkinsonhyperlegible)
+  by the Braille Institute of America. Unmodified, a part of `ae3-port.exe`. The SIL Open Font License 1.1 [lies beside it](renderer/window/AtkinsonHyperlegible-LICENSE.txt).
 
 ## Code of others that is not in this repository, but in a download
 
 - [zlib 1.3.2](https://github.com/madler/zlib/tree/v1.3.2) by Jean-loup Gailly and Mark Adler ([zlib license](https://github.com/madler/zlib/blob/v1.3.2/LICENSE)), unmodified. `ae3-port.exe` unpacks and
-  packs texts of the game with it when the American game takes monkeys from another disc (`runtime/program/regional_disc.cpp`). The build loads its source, for `runtime/` and for `host/`.
+  packs texts of the game with it when the American game takes monkeys from another disc (`runtime/program/regional_disc.cpp`), and files and pictures of mods. The build loads its source, for `runtime/`,
+  `renderer/` and `host/`.
 
 ## What was learned from others
 
 No code was taken for any of this.
 
+- More than 60 pictures a second in this game was also tried by SigmaOverdrive in
+  [Yuukii's recompilation](https://github.com/Yuukii-i/ApeEscape3_Recomp) (e5ce298, using FSR), and by datibrr.
+  This port draws the extra pictures from positions in the game.
 - `game/ee/` is tested against results that [ps2autotests](https://github.com/unknownbrackets/ps2autotests) recorded on
   real consoles. They are not included. What to look out for was learned from the instructions of
   [reape3](https://github.com/Open-Ape/reape3) and the mistakes that were found in them.
@@ -44,6 +58,19 @@ No code was taken for any of this.
 - `renderer/`: what the PS2's graphics chip does where Sony's manuals say nothing (which pixels belong to an edge, how a
   filtered texture is rounded and the like) was learned from the software renderer of
   [PCSX2](https://github.com/PCSX2/pcsx2). [renderer/README.md](renderer/README.md) names each of these places.
+- Pictures of mods in place of the game's textures: the idea to know a texture by a sum of its data, to write each one into
+  a file with that name and to show a picture with this name in its place is known from [Dolphin](https://dolphin-emu.org/)
+  and PCSX2, and for this game [Yuukii's recompilation](https://github.com/Yuukii-i/ApeEscape3_Recomp) had it first. Names,
+  sums and all of the code are our own, so a pack for one of them does not fit here. The two numbers in texture sum 1 are
+  those of [MurmurHash3](https://github.com/aappleby/smhasher) by Austin Appleby (public domain), and the prime number in
+  palette sum 1 is that of FNV-1a.
+- Mods in general (`runtime/mods/`, `tools/modkit/`): these were looked at before ours were designed.
+  [N64Recomp](https://github.com/N64Recomp/N64Recomp) and [Zelda64Recomp](https://github.com/Zelda64Recomp/Zelda64Recomp): a package that says what it is, and that it is better to go
+  around a function of the game than to replace it. [OpenRAC](https://github.com/OpenRAC/OpenRAC): names for functions that stay the same for ever, a start without mods, and a
+  report that names the mod. [Ship of Harkinian](https://github.com/HarbourMasters/Shipwright): a plain folder `mods`. [OpenGOAL](https://github.com/open-goal/jak-project): a launcher that
+  takes care of them.
+- `tools/modkit/disc.py`, for the kit's `unpack`, `find` and `zip`: how the archive on the disc is laid out is described by [aluigi](https://aluigi.altervista.org/quickbms.htm) in his script
+  `ape_escape_vfi.bms` for QuickBMS, and by those whom [host/CREDITS.md](host/CREDITS.md) names.
 - `ipu/`: registers and commands as described in [ps2tek](https://psi-rockin.github.io/ps2tek/) by PSI. PCSX2's decoder,
   which is based on mpeg2dec by Aaron Holtzman and Michel Lespinasse, was read for what the chip does beyond the MPEG
   standard. [FFmpeg](https://ffmpeg.org/) decoded the same movies for the comparison. [ipu/README.md](ipu/README.md) lists what came from where.
@@ -62,8 +89,10 @@ No code was taken for any of this.
   (Sam Lantinga and contributors, [zlib license](https://github.com/libsdl-org/SDL/blob/release-3.4.22/LICENSE.txt)).
   The port implements the protocol directly with Windows APIs.
 - `platform/`: the reports of Sony's controllers are described in the Linux driver `hid-playstation.c` and in
-  [SDL](https://www.libsdl.org/). That the controller somebody uses is the right one, and not the first in the list, is an idea from reape3. That the sticks of a
-  DualShock 2 reach the corners is known from the settings of PCSX2 and [DuckStation](https://github.com/stenzek/duckstation).
+  [SDL](https://www.libsdl.org/), which also shows how XInput tells the controllers that Steam makes up from all others. That the controller somebody uses is
+  the right one, and not the first in the list, is an idea from reape3. That the sticks of a DualShock 2 reach the corners is known from the settings of
+  PCSX2 and [DuckStation](https://github.com/stenzek/duckstation).
+  Sound at other speeds keeps its pitch by a published method, WSOLA by Werner Verhelst and Marc Roelands (1993): short pieces that begin where they look alike.
 - `host/` names its sources in [host/CREDITS.md](host/CREDITS.md).
 - `tools/gamebuild/`: two of its checks for developers use [rabbitizer](https://github.com/Decompollaborate/rabbitizer) (MIT). It is not included.
 

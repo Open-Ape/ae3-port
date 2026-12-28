@@ -29,6 +29,7 @@ constexpr std::uint32_t earlier_path = 28; // of an open; that of a load is wher
 constexpr std::uint32_t directory_mode = 0x1000, file_mode = 0x2000;
 constexpr std::uint32_t status_bytes = 64, status_mode = 0, status_size = 8;
 constexpr std::int32_t smallest_list = 260;
+constexpr std::size_t named_in_a_note = 20; // files
 
 [[noreturn]] void stop(const std::string& what) { throw std::runtime_error("FILE3: " + what); }
 
@@ -215,7 +216,7 @@ std::int32_t File3::open(std::uint32_t at) {
     const auto flags = static_cast<std::uint8_t>(earlier_ ? field(at, third_value) : field(at, second_value) >> 16);
     const std::uint32_t path = at + (earlier_ ? earlier_path : packet_path);
     if (!(flags & in_archive)) stop("open outside of the archive: " + text(board_.memory(path, 256), 0, 256));
-    const std::int32_t file = index_->find_file(path);
+    const std::int32_t file = find_file(path);
     if (file < 0) {
         remove_stream(*stream);
         return not_there;
@@ -293,9 +294,9 @@ std::int32_t File3::status(std::uint32_t at) {
     if (!(field(at, second_value) & in_archive)) stop("status outside of the archive: " + text(board_.memory(at + path,
         256), 0, 256));
     Status status;
-    if (const std::int32_t file = index_->find_file(at + path); file >= 0)
-        status = {directory_mode, index_->place(file).size};
-    else if (index_->find_directory(at + path) >= 0)
+    if (const std::int32_t file = find_file(at + path); file >= 0)
+        status = {directory_mode, place(file).size};
+    else if (find_directory(at + path).is_there())
         status = {file_mode, 0};
     answer_.result = 0;
     answer_.status_target = field(at, first_value);
@@ -303,7 +304,8 @@ std::int32_t File3::status(std::uint32_t at) {
     return 0;
 }
 
-// Sends one status for each entry, then the addresses of the names and the names.
+// Sends one status for each entry, then the addresses of the names and the names. What mods have added comes behind the files of the archive, as
+// long as there is room for it. The game goes through its list without a look at the result, so no mod may be the reason for a refusal.
 std::int32_t File3::list_directory(std::uint32_t at) {
     const std::uint32_t target = field(at, first_value);
     const auto most = static_cast<std::int32_t>(field(at, second_value)), room = static_cast<std::int32_t>(field(at,
@@ -311,9 +313,11 @@ std::int32_t File3::list_directory(std::uint32_t at) {
     if (room < smallest_list) return no_room;
     if (!(field(at, fourth_value) & in_archive))
         stop("list outside of the archive: " + text(board_.memory(at + packet_path, 256), 0, 256));
-    const std::int32_t directory = index_->find_directory(at + packet_path);
-    if (directory < 0) return not_there;
-    std::int32_t directories = index_->count_directories(directory), files = index_->count_files(directory);
+    const Directory asked = find_directory(at + packet_path);
+    if (!asked.is_there()) return not_there;
+    const std::int32_t directory = asked.in_archive;
+    std::int32_t directories = 0, files = 0;
+    if (directory >= 0) directories = index_->count_directories(directory), files = index_->count_files(directory);
     if (most < directories + files) return no_room;
 
     // The original does not look whether it got the memory.
@@ -326,6 +330,17 @@ std::int32_t File3::list_directory(std::uint32_t at) {
     std::string names;                // from the end of the buffer downwards, so the last one is in front
     std::int32_t last_directory = 0, last_file = 0;
     std::uint32_t to = target;
+    const auto add = [&](const Status& status, const std::string& name) {
+        Bytes entry(status_bytes);
+        put(entry, status_mode, status.mode);
+        put(entry, status_size, status.size);
+        answer_.result = 0;
+        answer_.done = 0;
+        send(to, entry);
+        to += status_bytes;
+        names.insert(0, name + '\0');
+        places.push_back(room - static_cast<std::int32_t>(names.size()));
+    };
     while (directories + files > 0) {
         Status status;
         std::string name;
@@ -340,17 +355,27 @@ std::int32_t File3::list_directory(std::uint32_t at) {
             name = index_->file_name(last_file);
             --files;
         }
-        Bytes entry(status_bytes);
-        put(entry, status_mode, status.mode);
-        put(entry, status_size, status.size);
-        answer_.result = 0;
-        answer_.done = 0;
-        send(to, entry);
-        to += status_bytes;
-        names.insert(0, name + '\0');
-        places.push_back(room - static_cast<std::int32_t>(names.size()));
+        add(status, name);
         // The error still says "not done": the field keeps its value from the entries.
         if (places.back() < static_cast<std::int32_t>(places.size() * 4)) return no_room;
+    }
+    std::vector<std::string> left_out;
+    for (const std::int32_t file : asked.added) {
+        const auto added = board_.outside().added_file(file);
+        if (!added) continue; // it is broken, and the game does without it
+        const std::string name = file_name(file);
+        const std::size_t bytes = names.size() + name.size() + 1 + (places.size() + 1) * 4;
+        if (static_cast<std::int32_t>(places.size()) < most && bytes <= static_cast<std::size_t>(room))
+            add({file_mode, added->size}, name);
+        else
+            left_out.push_back(name);
+    }
+    if (!left_out.empty()) {
+        std::string note = "The game has room for " + std::to_string(most) + " names in its list of " + asked.path + ", and for " +
+                           std::to_string(room) + " bytes with them. These files of mods are not in it: ";
+        for (std::size_t i = 0; i < std::min(left_out.size(), named_in_a_note); ++i) note += (i ? ", " : "") + left_out[i];
+        if (left_out.size() > named_in_a_note) note += " and " + std::to_string(left_out.size() - named_in_a_note) + " more";
+        board_.outside().note(note);
     }
     Bytes table(places.size() * 4);
     const std::int32_t names_begin = room - static_cast<std::int32_t>(names.size());
@@ -372,7 +397,7 @@ std::int32_t File3::load(std::uint32_t at) {
     const std::uint8_t flags = static_cast<std::uint8_t>(field(at, fourth_value));
     if (!(flags & in_archive)) stop("load from outside of the archive: " + text(board_.memory(at + packet_path, 256),
         0, 256));
-    const std::int32_t file = index_->find_file(at + packet_path);
+    const std::int32_t file = find_file(at + packet_path);
     if (file < 0) {
         remove_stream(*stream);
         return not_there;
@@ -398,6 +423,40 @@ std::int32_t File3::pause(std::uint32_t at) {
     if (field(at, second_value) != 0) stream->flags |= paused;
     else stream->flags = static_cast<std::uint8_t>(stream->flags & ~paused);
     return 0;
+}
+
+// ---- files of mods -------------------------------------------------------------------------------------------------
+
+std::int32_t File3::find_file(std::uint32_t path) const {
+    if (const auto added = board_.outside().added_file(index_->path(path))) return added->handle;
+    return index_->find_file(path);
+}
+
+ArchiveIndex::Place File3::place(std::int32_t file) const {
+    if (file < ae3::Outside::first_added_handle) return index_->place(file);
+    const auto added = board_.outside().added_file(file);
+    if (!added) stop("a file of a mod is not there any more");
+    // read_file() counts from the begin of the archive. A file in front of it would come out right as well: both numbers go round at the same place.
+    return {added->sector - registers_[archive_sector], added->size};
+}
+
+std::string File3::file_name(std::int32_t file) const {
+    if (file < ae3::Outside::first_added_handle) return index_->file_name(file);
+    const std::string_view path = board_.outside().added_name(file);
+    return std::string(path.substr(path.rfind('/') + 1));
+}
+
+// The index is content with the first letters of a name: "stage/castle" finds "stage/castle_a". Whoever asks for a directory that a mod has with
+// just this name means that one.
+File3::Directory File3::find_directory(std::uint32_t path) const {
+    std::string name = index_->path(path);
+    if (name.ends_with('/')) name.pop_back();
+    const std::int32_t found = index_->find_directory(path);
+    std::string whole = found >= 0 ? index_->directory_path(found, 1 + static_cast<std::size_t>(std::ranges::count(name, '/'))) : name;
+    if (whole != name)
+        if (const auto added = board_.outside().added_in(name); !added.empty()) return {ArchiveIndex::not_found, name, added};
+    const auto added = board_.outside().added_in(whole);
+    return {found, std::move(whole), added};
 }
 
 } // namespace services

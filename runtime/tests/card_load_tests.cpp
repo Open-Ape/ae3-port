@@ -83,6 +83,16 @@ void choice()
     laptop.play(600, 3);
     CHECK(laptop.scale == 1 && laptop.changes == 3); // it does not go up and down with every stage
 
+    Game twice{.a_point = 0.0085 / 9}; // 8.5 ms at three times the resolution are good, but not if there are to be pictures in between: 17 are more than there are
+    twice.fineness.new_card(false);
+    twice.play(60, 3);
+    CHECK(twice.scale == 3);
+    twice.fineness.draws_twice(true);
+    twice.play(10, 3);
+    CHECK(twice.scale == 2 && twice.changes == 2);
+    twice.play(600, 3);
+    CHECK(twice.scale == 2 && twice.changes == 2);
+
     Game slow{.a_point = 0.003};
     slow.fineness.new_card(false);
     slow.play(1.6, 6); // far too much is noticed at once

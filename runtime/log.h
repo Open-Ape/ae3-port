@@ -6,6 +6,7 @@
 namespace ae3 {
 
 void open_log(const std::filesystem::path &file); // without this, the lines are dropped
+void close_log(); // after all threads that write to it have ended, before a new start
 void tell(const char *format, ...) __attribute__((format(printf, 1, 2)));
 // Too frequent for a line each: only the last 200 are kept, and they go into the log when the game stops. `what` has to stay where it is.
 void remember(const char *what, std::uint64_t a, std::uint64_t b, std::uint64_t c, std::uint64_t d);

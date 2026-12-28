@@ -16,6 +16,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 
 namespace services {
@@ -118,6 +119,20 @@ private:
 
     void send(std::uint32_t target = 0, View data = {}, const Status* status = nullptr);
     void send_register(Register which, std::uint32_t value);
+
+    // Files of mods lie over those of the archive (ae3::Outside). A handle says which of both it is, and everything here asks these. Without mods
+    // they are the functions of the index.
+    [[nodiscard]] std::int32_t find_file(std::uint32_t path) const;
+    [[nodiscard]] ArchiveIndex::Place place(std::int32_t file) const;
+    [[nodiscard]] std::string file_name(std::int32_t file) const;
+    struct Directory {
+        std::int32_t in_archive;             // not_found: only mods have it, or nobody
+        std::string path;
+        std::span<const std::int32_t> added; // the files that mods have put there
+
+        [[nodiscard]] bool is_there() const { return in_archive >= 0 || !added.empty(); }
+    };
+    [[nodiscard]] Directory find_directory(std::uint32_t path) const;
 
     // Streams (file3_streams.cpp)
     Stream* add_stream();

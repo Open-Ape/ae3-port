@@ -107,6 +107,14 @@ VectorPrograms::VectorPrograms(std::span<const std::uint8_t> code, std::span<std
 }
 VectorPrograms::~VectorPrograms() = default;
 
+VectorPrograms::VectorPrograms(const VectorPrograms& from, std::span<std::uint8_t> data, Packets& packets)
+    : VectorPrograms(from.code_, data, packets, from.state_->jacket != nullptr) {
+    state_->movie = from.state_->movie;
+    state_->program = from.state_->program;
+    state_->changed = from.state_->changed;
+    if (state_->jacket) *state_->jacket = *from.state_->jacket;
+}
+
 void VectorPrograms::upload(std::uint32_t address, std::span<const std::uint8_t> code) {
     if (address > code_size || code.size() > code_size - address) fail("upload", "past the end of the memory, address", address);
     std::ranges::copy(code, code_.begin() + address);
@@ -131,7 +139,7 @@ void VectorPrograms::start(std::uint32_t address, std::uint32_t top, std::uint32
     auto& memory = *reinterpret_cast<vu::Memory*>(data_.data());
     const FloatMode mode;
     Way way{packets_, mode};
-    const vu::Output output{&way, send_packet, state_->jacket.get()};
+    const vu::Output output{&way, send_packet, state_->jacket.get(), moved_};
     switch (state_->program) {
     case Program::model:
         if (address == 0x0008 || address == 0x0040) return vu::vu1_model(memory, output, top, address == 0x0040);

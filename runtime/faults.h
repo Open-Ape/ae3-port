@@ -13,6 +13,8 @@
 //   16 bytes at an address  The console's lq and sq ignore the lowest four bits, and so does this. For four smaller accesses that the
 //   that is no multiple     compiler has joined to one of 16 bytes this would be wrong; tools/gamebuild can build images in which
 //   of 16                   neither happens.
+//
+// The code of mods (mods/code.h) lies in the same range as that of the game. All of this counts for it as well, and the report names the mod and its function.
 #include "call.h"
 #include "image.h"
 
@@ -28,6 +30,14 @@ struct Fault {
     std::uint64_t address; // what was read, written or jumped to
     std::string sentence;  // what happened, without the place
     std::string report;    // everything: place, registers, the functions on the stack
+    // The same for GameMap::containing(), so that mods/code.h can say whose code it was: addresses in the image, or in the code of a mod.
+    Address place = 0; // of the instruction, or within the call that has not ended well. 0: not known
+    struct Call {
+        Address place = 0;    // within the call that is not finished
+        Address function = 0; // the function of the game that it went to, by its address in the game's memory. 0: through a pointer, or to another one
+    };
+    std::vector<Call> stack; // the last call first. After a jump out of an unknown place, the function that was called last stands in front of them, as a place:
+                             // it did that, or one that it ends with a jump to
 };
 
 // Starts to watch. The map has to stay where it is.
@@ -37,7 +47,8 @@ void watch_faults(const GameMap &map);
 // call_game() returns false.
 void on_fault(void (*handler)(const Fault &));
 
-// A mistake of this program itself, outside of the game's code, ends it. This gets the sentence about it before that, on a thread of its own.
+// A mistake of this program itself, outside of the game's code, ends it. This gets the sentence about it before that, on a thread of its own. The sentence also
+// says whose call was being answered: the game, or a mod, can have passed a wrong address.
 void on_own_fault(void (*handler)(const std::string &sentence));
 
 // For functions behind an entry point: ends the call into the game with this sentence, as a fault of the function that called.

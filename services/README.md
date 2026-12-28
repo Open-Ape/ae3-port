@@ -448,6 +448,31 @@ shared out, and the quirks above. A read (7) into the second processor's memory 
 A packet of one format makes no sense in the other: FILE3 looks for the path of FILE's "open" four bytes too late. The senders `func_001DBD6C` (open) and
 `func_001DC33C` (load) are different in the Japanese version of the game for the same reason; `VERSION_SCPS_15096` in them shows both packets.
 
+### Files of mods
+
+Files of mods lie over the archive (`Outside::added_file` and what stands with it in `runtime/second_processor.h`). Requests with a path ask there
+first, and then look into the directory of the disc. The number that they get for such a file begins at 0x40000, where the numbers of the disc never get,
+because there they are places in a table that is counted with 16 bits in units of 4 bytes. So a stream knows from its number alone whom to ask for the
+sector, the size and the name. The directory in the second processor's memory stays as it is on the disc. Without mods nobody has added a file, and each
+request does the same as before, at the same cycle.
+
+- Open, load, read, seek, pause and lists of pieces make no difference between the two kinds. A file of a mod lies on sectors behind the end of the disc, so
+  the head goes there and back, and in the model of `timing.h` that is a long way.
+- A path counts with all its letters. Several slashes in it are one, and slashes in front are none, as for the hash. Large and small letters differ:
+  whoever adds files has to spell the folders of the disc as the disc does.
+- Status knows a directory that only mods have. The list of a directory has what is on the disc, in its order and with the sizes of the disc, and then what
+  mods have added. So a file that takes the place of one on the disc is in the list with the size of that one. The game does not notice: it takes only the
+  names and the modes out of a list (`func_00250D84`, `func_00251CC0`). Status gives the size of the file of the mod, and a read ends there.
+- A directory is found with the first letters of its name, see the quirks. If mods have one with just the name that is asked for, it is that one.
+- The game asks for 64 names at most, with 1,024 bytes for them (`func_0024DD6C`), and does not look whether it gets an error instead of a list. The
+  fullest folder that it lists has 22 names with 426 bytes. So what does not fit any more is left out, never refused, and a line in the log names it.
+- The order of a list only says in which order the game loads the files. When it goes through a folder later, for example to run the scripts of a stage
+  (`func_00203F9C`), it takes them by their names, byte by byte (`func_0025182C`).
+- A file that turns out to be broken while the game runs is not there: `added_file` gives nothing for it, and the one of the disc counts, if there is one.
+
+Nobody but FILE3 reads the archive's directory while the game runs, except for the main processor's own `CdvdFile`, which looks for the modules
+(`.irx`) in it at the start. So a module cannot be replaced this way, and nobody needs that: the originals do not run here.
+
 ### The archive's directory
 
 Header: "VFI" and 0; +16 number of files, +18 number of directories (16 bits each); +20 offset of the file table, +24 offset of the

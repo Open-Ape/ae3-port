@@ -1,0 +1,11 @@
+# The made-up program for the examples beside this file: the American address, the kind, and the numbers that follow each other from there on. Behind the word
+# calculation stand the address of a number that the compiled game has in its own code, and the one behind it: a pair of "constants" in game.json.
+0062A0F0 f32 1.0
+0062A0F4 s16 10 20 30
+0062A0FC u8 1 2 3 255
+0062A100 f32 6.0
+0062A104 f32 1.0
+0062A108 u32 4294967295
+0062A10C f32 4.2
+0062A110 f32 90.0
+calculation 0062A110 0062A114

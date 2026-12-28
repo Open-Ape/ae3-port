@@ -38,8 +38,8 @@ struct Opened {
     Known about{};
     Link link = Link::usb;
     std::size_t input = 0, output = 0; // the longest reports; Windows wants buffers of exactly this size
-    bool new_firmware = false, writable = true;
-    std::string serial;
+    bool new_firmware = false, writable = true, made_up = false;
+    std::string token;
 };
 
 // The number that both ways to a controller have in common: its radio address, as 12 digits.
@@ -47,7 +47,7 @@ std::string digits(const std::wstring& text) {
     std::string out;
     for (const auto c : text)
         if (c < 128 && std::iswxdigit(c)) out += static_cast<char>(std::towlower(c));
-    return out.size() == 12 ? out : std::string{};
+    return out.size() == 12 && out != "000000000000" ? out : std::string{};
 }
 
 std::string address(std::span<const std::uint8_t> feature) { // the lowest byte comes first
@@ -73,6 +73,7 @@ bool open(const std::wstring& path, const Known& about, Opened& to) {
     to.about = about, to.input = caps.InputReportByteLength, to.output = caps.OutputReportByteLength;
     // The service of Bluetooth for such devices. Wine's paths do not name it, but the reports tell: 64 bytes by cable, 78 (DualSense) or 547 by radio.
     to.link = path.find(L"{00001124-") != path.npos || caps.InputReportByteLength > 64 ? Link::bluetooth : Link::usb;
+    to.made_up = made_up(path);
 
     std::vector<std::uint8_t> feature(std::max<std::size_t>(caps.FeatureReportByteLength, 64));
     const auto get = [&](std::uint8_t number) {
@@ -80,16 +81,19 @@ bool open(const std::wstring& path, const Known& about, Opened& to) {
         feature[0] = number;
         return HidD_GetFeature(ask.get(), feature.data(), static_cast<ULONG>(feature.size())) != FALSE;
     };
+    std::string serial;
     if (to.link == Link::bluetooth) {
         for (const auto number : sony::waking_features(about.model)) (void)get(number);
-        wchar_t serial[128]{};
-        if (HidD_GetSerialNumberString(ask.get(), serial, sizeof serial - sizeof(wchar_t))) to.serial = digits(serial);
+        wchar_t text[128]{};
+        if (HidD_GetSerialNumberString(ask.get(), text, sizeof text - sizeof(wchar_t))) serial = digits(text);
     } else if (get(about.model == Model::dualsense ? 0x09 : 0x12)) {
-        to.serial = address(feature);
+        serial = address(feature);
     }
     if (about.model == Model::dualsense && get(0x20))
         to.new_firmware = (feature[44] | feature[45] << 8) >= 0x0224; // 2.36
 
+    // The address stays the same on another plug and by radio. One that is made up has a new one each time.
+    to.token = device_token(serial.empty() || to.made_up ? path : std::wstring(serial.begin(), serial.end()));
     to.device = Handle(CreateFileW(path.c_str(), GENERIC_READ | (to.writable ? GENERIC_WRITE : 0), share, nullptr, OPEN_EXISTING,
                                    FILE_FLAG_OVERLAPPED, nullptr));
     return static_cast<bool>(to.device);
@@ -98,7 +102,11 @@ bool open(const std::wstring& path, const Known& about, Opened& to) {
 class SonyController final : public Controller {
 public:
     SonyController(Opened opened, Focused focused)
-        : Controller(opened.about.name, opened.serial), o_(std::move(opened)), focused_(std::move(focused)), thread_([this] { run(); }) {}
+        : Controller(opened.about.name, opened.about.model == Model::dualsense ? "dualsense" : "dualshock4",
+                     opened.made_up ? "other" : opened.link == Link::usb ? "usb" : "bluetooth", opened.token),
+          o_(std::move(opened)), focused_(std::move(focused)), thread_([this] { run(); }) {
+        set_made_up(o_.made_up);
+    }
     ~SonyController() override {
         SetEvent(stop_.get());
         thread_.join();
@@ -157,10 +165,10 @@ private:
             }
             // They send all the time, also when nothing changes. By radio one can go out of reach long before Windows gives it
             // up, and the hero would run on for ever.
-            if (seconds() - heard > 0.5) publish({});
+            if (seconds() - heard > 0.5) fall_silent();
         }
         DWORD size = 0;
-        if (stopping && o_.writable) { // the motors would run on for some seconds
+        if (stopping && o_.writable && motors_busy()) { // the motors would run on for some seconds
             if (out.under_way && WaitForSingleObject(out.done.get(), 100) == WAIT_OBJECT_0) (void)finish(out, size, false);
             if (!out.under_way && send(out, {})) WaitForSingleObject(out.done.get(), 100);
         }

@@ -1,0 +1,7 @@
+// Written by a person
+[
+  /* one
+     and more */
+  [[1, 2,], [1, 2]],
+  [{ "a": 1, }, { "a": 1 }], // behind a value
+  ["//", "\u002f/"], ]

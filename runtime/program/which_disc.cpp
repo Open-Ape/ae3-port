@@ -22,9 +22,54 @@ namespace {
 constexpr std::uint32_t sector_size = 2048;
 
 constexpr Release releases[] = {
-    {american.data(), "the American version of Ape Escape 3", false, 2174091264, "475f5225b1be4890e114063ece0578baa3dce89d"},
-    {european.data(), "the European version of Ape Escape 3", true, 3947397120, "1820c036efc563dc05a69f142f99cbfa2a44d54d"},
-    {japanese.data(), "the Japanese version of Ape Escape 3", false, 2221244416, "07a3711c8a7785b663c6094ffe32371ee659410e"},
+    {american.data(), "the American version of Ape Escape 3", false, 2174091264, "475f5225b1be4890e114063ece0578baa3dce89d", 0xcffd75f6},
+    {european.data(), "the European version of Ape Escape 3", true, 3947397120, "1820c036efc563dc05a69f142f99cbfa2a44d54d", 0x2d17b8db},
+    {japanese.data(), "the Japanese version of Ape Escape 3", false, 2221244416, "07a3711c8a7785b663c6094ffe32371ee659410e", 0x1b614a16},
+};
+struct FileOfJapan {
+    std::string_view path;
+    std::uint32_t sum;
+};
+constexpr FileOfJapan only_in_japan[] = { // compared with both other discs, without the spoken lines
+    {"debug/jp/etc/font/boy_rodin_18x18.apefnt", 0x4e7616bb},
+    {"debug/jp/etc/font/girl_seurat_18x18.apefnt", 0xe9cd7915},
+    {"debug/jp/etc/font/mgs_rodin_18x18.apefnt", 0xe7279bc3},
+    {"debug/jp/stage/arabian_d/actionseq.asq", 0x3549a606},
+    {"debug/jp/stage/arabian_d/area.luc", 0x2287d0a9},
+    {"debug/jp/stage/arabian_d/placeholder.plc", 0x26d8c6dd},
+    {"debug/jp/stage/asia_a/text.bin", 0x6c8d8eb5},
+    {"debug/jp/stage/asia_c/actionseq.asq", 0xc5a850c7},
+    {"debug/jp/stage/asia_c/area.luc", 0xcc37daa3},
+    {"debug/jp/stage/asia_c/placeholder.plc", 0x440ceefe},
+    {"debug/jp/stage/asia_c/text.bin", 0x43c130ba},
+    {"debug/jp/stage/asia_e/text.bin", 0x43c130ba},
+    {"debug/jp/stage/bay_a/text.bin", 0x6c8d8eb5},
+    {"debug/jp/stage/boss5_d/actionseq.asq", 0x3549a606},
+    {"debug/jp/stage/boss5_d/area.luc", 0x2c3e5d68},
+    {"debug/jp/stage/boss5_d/placeholder.plc", 0xe6e71c13},
+    {"debug/jp/stage/onsen_b/text.bin", 0xfce8a02a},
+    {"debug/jp/stage/onsen_f/actionseq.asq", 0xb2136aaf},
+    {"debug/jp/stage/onsen_f/area.luc", 0xfa9f2056},
+    {"debug/jp/stage/onsen_f/placeholder.plc", 0x87f83daf},
+    {"debug/jp/stage/onsen_g/actionseq.asq", 0x3549a606},
+    {"debug/jp/stage/onsen_g/area.luc", 0xb57c9850},
+    {"debug/jp/stage/onsen_g/placeholder.plc", 0xe6639be8},
+    {"debug/jp/stage/seaside_c/actionseq.asq", 0x3549a606},
+    {"debug/jp/stage/seaside_c/area.luc", 0xfddb5b9b},
+    {"debug/jp/stage/seaside_c/placeholder.plc", 0x7c7a1086},
+    {"debug/jp/stage/snowfesta_d/text.bin", 0x18ebfa57},
+    {"debug/jp/stage/tomo_d/actionseq.asq", 0x3549a606},
+    {"debug/jp/stage/tomo_d/area.luc", 0x75f5a430},
+    {"debug/jp/stage/tomo_d/placeholder.plc", 0x870e65bd},
+    {"debug/jp/stage/toyhouse_a/text.bin", 0xf3531030},
+    {"debug/jp/stage/toyhouse_b/text.bin", 0xf3531030},
+    {"debug/jp/stage/toyhouse_d/text.bin", 0xf3531030},
+    {"debug/jp/stage/toyhouse_e/text.bin", 0xf3531030},
+    {"debug/jp/stage/toyhouse_f/text.bin", 0xf3531030},
+    {"debug/jp/stage/toyhouse_h/text.bin", 0xf3531030},
+    {"debug/jp/stage/travel_c/actionseq.asq", 0x3549a606},
+    {"debug/jp/stage/travel_c/area.luc", 0x028507a8},
+    {"debug/jp/stage/travel_c/placeholder.plc", 0x6e8727e0},
 };
 struct Disc {
     const char *name, *program;
@@ -203,6 +248,12 @@ const Release *release_of(std::string_view program)
 {
     const auto *const release = std::find_if(std::begin(releases), std::end(releases), [&](const Release &r) { return program == r.program; });
     return release == std::end(releases) ? nullptr : release;
+}
+
+std::optional<std::uint32_t> sum_of_japanese(std::string_view path)
+{
+    const auto *const file = std::find_if(std::begin(only_in_japan), std::end(only_in_japan), [&](const FileOfJapan &one) { return path == one.path; });
+    return file == std::end(only_in_japan) ? std::nullopt : std::optional(file->sum);
 }
 
 std::string why_not_this_disc(const std::filesystem::path &file, std::string *program)

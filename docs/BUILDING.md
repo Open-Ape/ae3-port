@@ -45,7 +45,10 @@ can be deleted afterwards. The result is `build/ae3-port/`:
 |---|---|
 | `ae3-port.exe` | The program, from this repository |
 | `ae3-port-wine.exe` | The same program with another header, made by `tools/for_wine.py`. `ae3-port.exe` starts it by itself where Proton on Linux needs it |
-| `image/SCUS_975.01/`, `image/SCES_536.42/`, `image/SCPS_150.96/` | The compiled game for each disc, `game.elf`, and its map, `game.json`, from the sources of [ae3-decomp](https://github.com/Open-Ape/ae3-decomp) |
+| `image/SCUS_975.01/`, `image/SCES_536.42/`, `image/SCPS_150.96/` | The compiled game for each disc, `game.elf`, and its map, `game.json`, from the sources of [ae3-decomp](https://github.com/Open-Ape/ae3-decomp). Beside them lies what only mods need: `moments.o`, from [`game/mods`](../game/README.md), and `facts.json.xz`, with which the kit is made |
+| `mods/` | The port's own [mods](../mods/README.md). All of them are off. The next build makes only these anew: other mods that you put there stay, and so does your `list.json` |
+
+With the games for all three discs there is also `build/ae3-modkit/`, the kit with which people [make mods](mods/README.md). It knows all three, so with fewer of them `build.py` leaves it out.
 
 ## 3. Play
 
@@ -66,7 +69,7 @@ ctest --test-dir build/runtime --output-on-failure
 ```
 
 Without a way to the internet, unpack [zlib 1.3.2](https://github.com/madler/zlib/releases/tag/v1.3.2) somewhere and add `-DFETCHCONTENT_SOURCE_DIR_ZLIB=<that folder>` to the first `cmake` line. This
-works for `host` too.
+works for `host` and `renderer` too.
 
 **The compiled game.** `decomp.lock` names the commit of the decompilation that belongs to this state of the repository. Other commits need other corrections,
 see [tools/gamebuild/README.md](../tools/gamebuild/README.md).
@@ -81,11 +84,19 @@ cd ..
 This is the game for the American disc, and the result is `build/game/image/`. With `--version SCES_536.42` or `--version SCPS_150.96` behind it, it is the one for the European or the Japanese disc,
 in `build/game/image-SCES_536.42/` or `build/game/image-SCPS_150.96/`. What is the same for all of them is compiled only once.
 
-The program looks for a folder `image` beside itself, or takes one with `--image`. It can hold a folder for each disc with the name of the program on it, as `build.py` makes them, or `game.elf` and
-`game.json` for one disc.
+The program looks for a folder `image` beside itself, or takes one with `--image`. It can hold a folder for each disc with the name of the program on it, as `build.py` makes them, or `game.elf`,
+`game.json` and `moments.o` for one disc.
 
-**Is it the same as in a download?** The same sources with clang 23.1.5 give the same bytes, on Windows and on Linux. Each release has a `.json` file
-beside the archive with the SHA-256 of every file in it. Compare:
+**The kit for makers of mods, and the port's own mods.** They need the games for all three discs in `build/game`, each made with the command above:
+
+```powershell
+python tools/make_modkit.py --image build/game --decomp (Get-Item build/game/decomp-*) --out build/ae3-modkit --mods build/ae3-port/mods
+```
+
+The kit builds the program code of these mods, so this shows at once whether it works. Without `--mods` it makes the kit alone. [tools/modkit/README.md](../tools/modkit/README.md) is about its insides.
+
+**Is it the same as in a download?** The same sources with clang 23.1.5 give the same bytes, on Windows and on Linux: the compiled games, `moments.o`, the port's mods and every file of the kit. Each
+release has a `.json` file beside the archive with the SHA-256 of every file in it. Compare:
 
 ```powershell
 Get-FileHash build/ae3-port/image/*/game.elf
@@ -110,11 +121,14 @@ cmake --build build/renderer --config Release
 ctest --test-dir build/renderer -C Release --output-on-failure
 ```
 
-The rules of the game build (the tests of two checks for developers are left out if `rabbitizer` is not installed: `pip install rabbitizer`):
+The rules of the game build, the kit for mods, and the scripts that make a release. The tests of a few checks for developers are left out if `rabbitizer` and `numpy` are not installed
+(`pip install rabbitizer numpy`):
 
 ```powershell
 cd tools
 python -m unittest discover -s gamebuild/tests -t .
+python -m unittest discover -s modkit/tests -t .
+python -m unittest discover -s tests
 ```
 
 The PS2 instructions against results that were recorded on real consoles, on Linux or in WSL, with g++ and clang:

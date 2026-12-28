@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "id": "cheats",
+  "name": "Cheats",
+  "version": "1.0.0",
+  "author": "Open-Ape",
+  "game": "ape-escape-3",
+  "discs": ["us", "eu", "jp"],
+  "changes": "progress",
+  "about": "No damage, endless lives, all gadgets and more. Has its own saves.",
+  "settings": [
+    { "key": "no_damage", "group": "Safety", "kind": "tick", "name": "No damage", "usual": false,
+      "about": "Keep your cookies. Hits still knock you back. Falls bring you back to the stage." },
+    { "key": "lives", "group": "Safety", "kind": "tick", "name": "Keep your lives", "usual": false },
+    { "key": "costume_energy", "group": "Safety", "kind": "tick", "name": "Endless morphs", "usual": false,
+      "about": "Keep your energy and stop the timer. Deep water and falls can still end a morph." },
+    { "key": "ammo", "group": "Safety", "kind": "tick", "name": "Keep your Slingback Shooter pellets", "usual": false,
+      "about": "Fire as many Explosive and Guided Pellets as you like once you have some." },
+    { "key": "vehicles", "group": "Safety", "kind": "tick", "name": "Protect tanks and robots", "usual": false,
+      "about": "Hits no longer damage your vehicle. It can still fall off the stage." },
+
+    { "key": "gadgets", "group": "Have everything", "kind": "tick", "name": "All gadgets", "usual": false,
+      "about": "Equip any gadget. You still learn each one during the story." },
+    { "key": "costumes", "group": "Have everything", "kind": "tick", "name": "All morphs", "usual": false,
+      "about": "Use any morph. Super Monkey opens second-round doors early. Monkeys you catch there count toward the stage goal." },
+    { "key": "coins", "group": "Have everything", "kind": "tick", "name": "9,999 Gotcha Coins for shopping", "usual": false,
+      "about": "Start or load a game to top up your shopping money. Keep what you buy. Survival uses its own rules." },
+    { "key": "games", "group": "Have everything", "kind": "tick", "name": "Open all three mini games", "usual": false,
+      "about": "Play them from the TV Station before you buy them." },
+    { "key": "films", "group": "Have everything", "kind": "tick", "name": "Open Simian Cinema and the Home Theater", "usual": false,
+      "about": "Watch all DVDs and ready-made films. Borrowed films do not count toward opening the film studio." },
+
+    { "key": "monkey_size", "group": "For fun", "kind": "number", "name": "Monkey size", "usual": 1.1, "from": 0.5, "to": 2.5, "step": 0.02,
+      "about": "Normally 1.10. Large monkeys may not fit in close-ups." },
+    { "key": "enemy_size", "group": "For fun", "kind": "number", "name": "Enemy size", "usual": 1.36, "from": 0.5, "to": 2.5, "step": 0.02,
+      "about": "Normally 1.36. Changes how big ordinary enemies look on stage." },
+    { "key": "four_seconds", "group": "For fun", "kind": "tick", "name": "Four-second morphs", "usual": false,
+      "about": "This time limit applies even with Endless morphs on." },
+
+    { "key": "mesal_hits", "group": "Mesal Gear Solid", "kind": "tick", "name": "Ignore hits", "usual": false },
+    { "key": "mesal_guards", "group": "Mesal Gear Solid", "kind": "tick", "name": "Hide from guards", "usual": false,
+      "about": "Cameras and story alarms still work." },
+    { "key": "mesal_weapons", "group": "Mesal Gear Solid", "kind": "tick", "name": "Keep weapons full", "usual": false }
+  ]
+}

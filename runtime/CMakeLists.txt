@@ -7,7 +7,7 @@ if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR NOT WIN32)
 endif()
 
 # The image and the way in and out of it. The test board uses this part alone.
-add_library(ae3_runtime STATIC memory.cpp image.cpp json.cpp call.cpp call.S faults.cpp instruction.cpp loops.cpp)
+add_library(ae3_runtime STATIC memory.cpp image.cpp json.cpp call.cpp call.S jumps.cpp faults.cpp instruction.cpp loops.cpp)
 target_include_directories(ae3_runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../common)
 target_compile_features(ae3_runtime PUBLIC cxx_std_20)
 set_target_properties(ae3_runtime PROPERTIES CXX_EXTENSIONS OFF)
@@ -36,32 +36,45 @@ if(alone)
     set_target_properties(ae3_console PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(ae3_console PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
 
-    add_executable(ae3-port program/main.cpp program/again.cpp program/chase.cpp program/coverage.cpp program/disc_image.cpp program/drawing_thread.cpp program/options.cpp program/patches.cpp program/pictures.cpp program/player.cpp
-                    program/profile.cpp program/screen.cpp program/speed.cpp program/steering.cpp program/waiting.cpp program/world.cpp ../renderer/tests/png.cpp)
-    target_link_libraries(ae3-port PRIVATE ae3_console ae3_services ae3_renderer_programs ae3_renderer_window platform dbghelp shell32)
+    # Which mods run, and what they change (docs/mods/FORMATS.md). A library for each piece, so that it can be built and tested without the others.
+    # again.cpp knows whether two folders with memory cards hold the same, and waiting.cpp is for whoever reads a file on the game's thread.
+    add_library(ae3_mods STATIC mods/json_text.cpp mods/list.cpp mods/choices.cpp mods/mod_json.cpp mods/start.cpp mods/sums.cpp program/again.cpp program/waiting.cpp)
+    include(../common/zlib.cmake) # for packed files of the archive
+    add_library(ae3_mods_files STATIC mods/files.cpp program/files_of_mods.cpp)
+    add_library(ae3_mods_values STATIC mods/cards.cpp mods/keep.cpp mods/values.cpp)
+    add_library(ae3_mods_code STATIC mods/code.cpp mods/object.cpp mods/services.cpp)
+    add_library(ae3_mods_check STATIC mods/check.cpp)
+    target_link_libraries(ae3_mods PUBLIC ae3_console PRIVATE bcrypt)
+    target_link_libraries(ae3_mods_files PUBLIC ae3_mods PRIVATE ae3_renderer zlibstatic)
+    target_link_libraries(ae3_mods_values PUBLIC ae3_mods)
+    target_link_libraries(ae3_mods_code PUBLIC ae3_mods_values)
+    target_link_libraries(ae3_mods_check PUBLIC ae3_mods_files ae3_mods_values ae3_mods_code)
+    foreach(piece ae3_mods ae3_mods_files ae3_mods_values ae3_mods_code ae3_mods_check)
+        set_target_properties(${piece} PROPERTIES CXX_EXTENSIONS OFF)
+        target_compile_options(${piece} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
+    endforeach()
+
+    add_library(ae3_start STATIC program/before_the_game.cpp program/watching.cpp program/chase.cpp program/disc_image.cpp program/options.cpp
+                program/steering.cpp program/world.cpp program/question.cpp program/restart.cpp program/first_start.cpp program/version.cpp
+                program/which_disc.cpp program/regional_disc.cpp program/frame_rate.cpp)
+    target_link_libraries(ae3_start PUBLIC ae3_mods_check ae3_console ae3_services platform PRIVATE shell32 bcrypt comdlg32 zlibstatic)
+    target_compile_options(ae3_start PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    add_executable(ae3-port program/main.cpp program/ending.cpp program/coverage.cpp program/drawing_thread.cpp program/patches.cpp program/pictures.cpp
+                    program/player.cpp program/profile.cpp program/screen.cpp program/speed.cpp program/window_thread.cpp)
+    target_link_libraries(ae3-port PRIVATE ae3_start ae3_renderer_programs ae3_renderer_window dbghelp)
     # Its version, its picture and what Windows shows of it
     enable_language(RC)
+    set(menu_files program/menu_mods.cpp program/menu_draw.cpp ../renderer/window/letters.rc)
+    target_sources(ae3-port PRIVATE program/menu_on_screen.cpp program/card.cpp program/extra_pictures.cpp program/between.cpp)
+    set_source_files_properties(../renderer/window/letters.rc PROPERTIES OBJECT_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/../renderer/window/AtkinsonHyperlegible-Bold.ttf")
+    target_sources(ae3-port PRIVATE program/menu.cpp program/menu_session.cpp ${menu_files})
     file(STRINGS ../version.txt version LIMIT_COUNT 1)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ../version.txt)
     string(REPLACE "." "," version_numbers "${version},0")
-    target_sources(ae3-port PRIVATE program/card_load.cpp program/first_start.cpp program/version.cpp program/which_disc.cpp program/ae3-port.rc program/ae3-port.manifest)
+    target_sources(ae3-port PRIVATE program/card_load.cpp program/ae3-port.rc program/ae3-port.manifest)
     set_source_files_properties(program/version.cpp program/ae3-port.rc PROPERTIES COMPILE_DEFINITIONS "AE3_VERSION=\"${version}\";AE3_VERSION_NUMBERS=${version_numbers}")
     set_source_files_properties(program/ae3-port.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/program/open-ape.ico)
-    # Same pinned source as host/. Only the text records for slot 527 need repacking.
-    include(FetchContent)
-    if(POLICY CMP0135)
-        cmake_policy(SET CMP0135 NEW)
-    endif()
-    set(ZLIB_BUILD_SHARED OFF)
-    set(ZLIB_BUILD_STATIC ON)
-    set(ZLIB_BUILD_TESTING OFF)
-    set(ZLIB_INSTALL OFF)
-    FetchContent_Declare(zlib
-        URL https://codeload.github.com/madler/zlib/tar.gz/refs/tags/v1.3.2
-        URL_HASH SHA256=b99a0b86c0ba9360ec7e78c4f1e43b1cbdf1e6936c8fa0f6835c0cd694a495a1)
-    FetchContent_MakeAvailable(zlib)
-    target_sources(ae3-port PRIVATE program/regional_disc.cpp)
-    target_link_libraries(ae3-port PRIVATE bcrypt comdlg32 zlibstatic)
     # A program with a window: a double click opens no console beside it. What it prints still arrives where a script has asked for it.
     # The file of symbols is named without the folder in which it was made: that is nobody's business.
     target_link_options(ae3-port PRIVATE -Wl,/SUBSYSTEM:WINDOWS,/ENTRY:mainCRTStartup,/PDBALTPATH:ae3-port.pdb)
@@ -90,12 +103,14 @@ if(BUILD_TESTING)
     add_dependencies(runtime_tests tiny_game)
     target_link_libraries(runtime_tests PRIVATE ae3_runtime)
     target_compile_options(runtime_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
-    foreach(case address_space restart crossing registers failing_service null_pointers rounded_addresses divisions wrong_accesses jumps_at_the_end endless loader json places images found_at_a_jump stack_used_up)
+    foreach(case address_space restart blocked_drawing blocked_view crossing registers failing_service null_pointers rounded_addresses divisions wrong_accesses jumps_at_the_end code_of_mods endless loader json places images found_at_a_jump stack_used_up given_a_wrong_address)
         add_test(NAME runtime_${case} COMMAND runtime_tests ${case} ${tiny_game})
         set_tests_properties(runtime_${case} PROPERTIES TIMEOUT 30)
     endforeach()
     # These two end with a sentence instead of going on.
     set_tests_properties(runtime_stack_used_up PROPERTIES PASS_REGULAR_EXPRESSION "used up the stack of the Windows side")
+    set_tests_properties(runtime_given_a_wrong_address PROPERTIES PASS_REGULAR_EXPRESSION
+        "used the address 0x12345678[.] It was answering a call of hands_on [(]mod moon-jump[)] [+]0x6[.] The wrong address can come from there[.]")
     add_executable(blocked tests/blocked.cpp)
     add_dependencies(blocked ae3_runtime)
     target_include_directories(blocked PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -127,16 +142,46 @@ if(BUILD_TESTING)
         add_executable(program_tests tests/program_tests.cpp program/patches.cpp program/player.cpp program/version.cpp program/waiting.cpp)
         target_link_libraries(program_tests PRIVATE ae3_console)
         target_compile_options(program_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
-        foreach(case stillness disc expected slow_drive stage_entry picture_clock patches)
+        foreach(case stillness disc expected slow_drive stage_entry picture_clock black_picture patches)
             add_test(NAME program_${case} COMMAND program_tests ${case})
             set_tests_properties(program_${case} PROPERTIES TIMEOUT 30)
         endforeach()
+        add_test(NAME program_another_thread COMMAND program_tests another_thread)
+        set_tests_properties(program_another_thread PROPERTIES PASS_REGULAR_EXPRESSION "nobody has caught .the drive with the pictures is away")
+
+        add_executable(start_tests tests/start_tests.cpp)
+        target_link_libraries(start_tests PRIVATE ae3_start)
+        target_compile_options(start_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+        add_dependencies(start_tests tiny_game)
+        add_test(NAME program_start COMMAND start_tests game=${tiny_game})
+
+        add_executable(question_tests tests/question_tests.cpp program/question.cpp program/version.cpp)
+        target_link_libraries(question_tests PRIVATE ae3_console platform)
+        target_compile_options(question_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+        add_test(NAME program_questions COMMAND question_tests)
+        set_tests_properties(program_questions PROPERTIES TIMEOUT 30)
+
+        add_executable(stop_messages_tests tests/stop_messages_tests.cpp program/player.cpp)
+        target_link_libraries(stop_messages_tests PRIVATE ae3_console)
+        target_compile_options(stop_messages_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+        foreach(where own driver)
+            add_test(NAME program_stop_message_${where} COMMAND stop_messages_tests ${where})
+            set_tests_properties(program_stop_message_${where} PROPERTIES TIMEOUT 30 PASS_REGULAR_EXPRESSION "read 1 of 1")
+        endforeach()
+
+        add_executable(restart_tests tests/restart_tests.cpp program/restart.cpp)
+        target_link_libraries(restart_tests PRIVATE ae3_console shell32)
+        target_compile_options(restart_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+        add_test(NAME program_restart COMMAND restart_tests --again last --settings "a b.ini" --mods off --without one,two --mods "my mods\\")
+        set_tests_properties(program_restart PROPERTIES TIMEOUT 15)
 
         add_executable(again_tests tests/again_tests.cpp program/again.cpp)
         target_compile_features(again_tests PRIVATE cxx_std_20)
         target_include_directories(again_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
         target_compile_options(again_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
         add_test(NAME program_again COMMAND again_tests)
+        add_test(NAME program_settings_list COMMAND ae3-port --settings-list json)
+        set_tests_properties(program_settings_list PROPERTIES TIMEOUT 10 PASS_REGULAR_EXPRESSION "\"section\":\"controller\",\"name\":\"cross\"")
 
         # The console around it, with a tiny game of its own. Every kernel call has its PS2 address here too.
         set(console_game ${CMAKE_CURRENT_BINARY_DIR}/console.elf)
@@ -186,14 +231,23 @@ if(BUILD_TESTING)
         add_test(NAME program_card_load COMMAND card_load_tests)
 
         # The window of the program with its drawing thread, without a game. The test looks into both
-        add_executable(screen_tests tests/screen_tests.cpp program/card_load.cpp program/drawing_thread.cpp program/speed.cpp ../renderer/tests/png.cpp)
+        add_executable(screen_tests tests/screen_tests.cpp program/drawing_thread.cpp program/speed.cpp program/window_thread.cpp)
         target_link_libraries(screen_tests PRIVATE ae3_console ae3_renderer_programs ae3_renderer_window)
         target_compile_options(screen_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
         set_source_files_properties(tests/screen_tests.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
-        foreach(part finer fetched_later european restored idle end end_with_failure)
+        target_sources(screen_tests PRIVATE program/menu_on_screen.cpp program/card.cpp program/extra_pictures.cpp program/between.cpp program/menu.cpp program/menu_session.cpp ${menu_files})
+        target_link_libraries(screen_tests PRIVATE platform ae3_mods)
+        foreach(part finer fetched_later european restored idle between end end_with_failure menu menu_open)
             add_test(NAME program_screen_${part} COMMAND screen_tests ${part})
             set_tests_properties(program_screen_${part} PROPERTIES TIMEOUT 60)
         endforeach()
+
+        # What the port's menu says and does, without a window. It draws with the processor
+        add_executable(menu_tests tests/menu_tests.cpp program/menu.cpp ${menu_files})
+        target_link_libraries(menu_tests PRIVATE ae3_renderer_window platform ae3_mods)
+        target_include_directories(menu_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        target_compile_options(menu_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+        add_test(NAME program_menu COMMAND menu_tests)
 
         # What is said about a file that is not the disc
         add_executable(disc_tests tests/disc_tests.cpp program/which_disc.cpp)
@@ -203,9 +257,64 @@ if(BUILD_TESTING)
         target_compile_options(disc_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
         target_link_libraries(disc_tests PRIVATE bcrypt)
         add_test(NAME program_which_disc COMMAND disc_tests)
-        add_executable(regional_tests tests/regional_tests.cpp program/disc_image.cpp program/waiting.cpp program/which_disc.cpp)
-        target_link_libraries(regional_tests PRIVATE ae3_console platform bcrypt zlibstatic)
+        add_executable(regional_tests tests/regional_tests.cpp program/disc_image.cpp program/which_disc.cpp)
+        target_link_libraries(regional_tests PRIVATE ae3_mods_files platform bcrypt zlibstatic)
         target_compile_options(regional_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
         add_test(NAME program_regional COMMAND regional_tests)
+
+        add_executable(input_tests tests/input_tests.cpp program/world.cpp program/steering.cpp program/chase.cpp program/again.cpp
+                       program/regional_disc.cpp program/disc_image.cpp program/waiting.cpp program/which_disc.cpp)
+        target_link_libraries(input_tests PRIVATE ae3_mods_files platform bcrypt zlibstatic)
+        target_compile_options(input_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+        add_test(NAME program_recorded_input COMMAND input_tests)
+
+        # Mods (docs/mods/FORMATS.md). Objects as their makers have them: each source in tests/mods becomes one, for the tiny game
+        set(kit ${CMAKE_CURRENT_SOURCE_DIR}/../tools/modkit)
+        set(folder_for_objects ${CMAKE_CURRENT_BINARY_DIR}/mods)
+        file(MAKE_DIRECTORY ${folder_for_objects})
+        file(GLOB sources CONFIGURE_DEPENDS tests/mods/*.c tests/mods/*.cpp)
+        set(objects "")
+        foreach(source IN LISTS sources)
+            get_filename_component(name ${source} NAME_WE)
+            set(own_options "")
+            if(source MATCHES "[.]cpp$")
+                set(own_options -std=c++20 -fno-exceptions -fno-rtti -fno-threadsafe-statics)
+            endif()
+            add_custom_command(OUTPUT ${folder_for_objects}/${name}.o
+                COMMAND ${CMAKE_C_COMPILER} --target=x86_64-pc-linux-gnux32 -Xclang -fforce-enable-int128 -O2 -msse4.1 -ffreestanding -fno-pic -mno-red-zone
+                        -fstack-clash-protection -fno-stack-protector -fno-asynchronous-unwind-tables -fno-optimize-sibling-calls -fno-strict-aliasing -fwrapv
+                        -ffp-contract=off ${own_options}
+                        -Wall -Wextra -Werror -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/mods -I ${kit}/include -c ${source} -o ${folder_for_objects}/${name}.o
+                DEPENDS ${source} tests/mods/common.h tests/mods/loader_part.h ../game/mods/moments.h ${kit}/include/ae3_mod.h)
+            list(APPEND objects ${folder_for_objects}/${name}.o)
+        endforeach()
+        add_custom_target(made_up_mods DEPENDS ${objects})
+        # Each of these programs runs all of its cases side by side, so a new case needs no line here (tests/mods_tests.h).
+        set(jumps_needs ae3_console)
+        set(mods_json_needs ae3_mods)
+        set(mods_list_needs ae3_mods)
+        set(mods_check_needs ae3_mods_check ae3_renderer) # it makes PNG files for them
+        set(mods_files_needs ae3_mods_files ae3_renderer zlibstatic)
+        set(mods_disc_needs ae3_mods_files platform bcrypt zlibstatic)
+        set(mods_second_disc_needs ${mods_disc_needs})
+        set(mods_values_needs ae3_mods_values)
+        set(mods_cards_needs ae3_mods_values)
+        set(mods_object_needs ae3_mods_code)
+        foreach(name jumps mods_json mods_list mods_check mods_files mods_disc mods_second_disc mods_values mods_cards mods_object)
+            set(test ${name}_tests)
+            add_executable(${test} tests/${test}.cpp)
+            add_dependencies(${test} tiny_game made_up_mods)
+            target_link_libraries(${test} PRIVATE ${${name}_needs})
+            target_compile_options(${test} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+            add_test(NAME ${name} COMMAND ${test} game=${tiny_game} objects=${folder_for_objects} examples=${CMAKE_CURRENT_SOURCE_DIR}/../docs/mods/examples
+                     header=${kit}/include/ae3_mod.h closed=${kit}/closed.txt)
+            set_tests_properties(${name} PROPERTIES TIMEOUT 60)
+        endforeach()
+        # The program itself says the same about mods as mods/check.cpp. It is not built for the test above, which each piece can run without the others.
+        add_test(NAME program_check_mods COMMAND mods_check_tests program=$<TARGET_FILE:ae3-port> the_program)
+        set_tests_properties(program_check_mods PROPERTIES TIMEOUT 60)
+        target_sources(jumps_tests PRIVATE program/coverage.cpp)
+        target_sources(mods_disc_tests PRIVATE program/regional_disc.cpp program/disc_image.cpp program/which_disc.cpp)
+        target_sources(mods_second_disc_tests PRIVATE program/regional_disc.cpp program/disc_image.cpp) # it has a which_disc.cpp of its own for its made-up discs
     endif()
 endif()

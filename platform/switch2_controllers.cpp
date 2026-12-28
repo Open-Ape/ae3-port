@@ -3,8 +3,6 @@
 #include "switch2_setup.h"
 
 #include <cfgmgr32.h>
-#include <initguid.h>
-#include <devpkey.h>
 #include <winusb.h>
 
 #include <algorithm>
@@ -18,15 +16,9 @@ using Byte = std::uint8_t;
 // The HID collection is below MI_00. WinUSB is MI_01. The parent of both interfaces
 // identifies the same physical pad even when Windows lists two pads in different orders.
 std::optional<DEVINST> parent(const std::wstring& path, unsigned levels) {
-    wchar_t instance[MAX_DEVICE_ID_LEN]{};
-    ULONG size = sizeof instance;
-    DEVPROPTYPE type{};
-    DEVINST node{};
-    if (CM_Get_Device_Interface_PropertyW(path.c_str(), &DEVPKEY_Device_InstanceId, &type,
-            reinterpret_cast<BYTE*>(instance), &size, 0) != CR_SUCCESS || type != DEVPROP_TYPE_STRING ||
-        CM_Locate_DevNodeW(&node, instance, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS) return {};
-    for (unsigned i = 0; i < levels; ++i)
-        if (CM_Get_Parent(&node, node, 0) != CR_SUCCESS) return {};
+    auto node = device_node(path);
+    for (unsigned i = 0; node && i < levels; ++i)
+        if (CM_Get_Parent(&*node, *node, 0) != CR_SUCCESS) node.reset();
     return node;
 }
 
@@ -64,8 +56,8 @@ struct Setup {
 
 class Pro final : public Controller {
 public:
-    Pro(Handle hid, switch2::Sticks sticks, Focused focused)
-        : Controller("Nintendo Switch 2 Pro Controller"), hid_(std::move(hid)), sticks_(sticks),
+    Pro(Handle hid, switch2::Sticks sticks, Focused focused, const std::wstring& path)
+        : Controller("Nintendo Switch 2 Pro Controller", "switch2", "usb", device_token(path)), hid_(std::move(hid)), sticks_(sticks),
           focused_(std::move(focused)), worker_([this] { run(); }) {}
 
     ~Pro() override {
@@ -164,7 +156,7 @@ std::vector<std::shared_ptr<Controller>> Switch2Controllers::look(const std::vec
                 continue;
             }
             failed_.erase(path);
-            found.push_back(std::make_shared<Pro>(std::move(hid), sticks, focused_));
+            found.push_back(std::make_shared<Pro>(std::move(hid), sticks, focused_, path));
             open_[path] = found.back();
             break;
         }

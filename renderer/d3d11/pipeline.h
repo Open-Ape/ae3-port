@@ -61,7 +61,7 @@ struct Quad { // from a rectangle of the source to one of the target, in pixels
     float u0, v0, u1, v1;
 };
 
-enum class CopyKind { load_colour, load_depth, store_colour, store_depth, show, show_field, to_alpha, enlarge };
+enum class CopyKind { load_colour, load_depth, store_colour, store_depth, show, show_field, to_alpha, enlarge, look };
 
 class Pipeline {
 public:
@@ -90,10 +90,13 @@ public:
 
     void copy(CopyKind kind, ID3D11ShaderResourceView* from, std::span<const Quad> quads, float scale, bool colour = true, bool alpha = true);
     void copy_to_alpha(int channel, ID3D11ShaderResourceView* from, std::span<const Quad> quads);
+    void set_look(const Look& look);
     void show(CopyKind kind, ID3D11ShaderResourceView* from, const CopyConstants& constants, const Rectangle& where, float right, float down); // moved by so many pixels
     void unbind(); // leaves nothing of ours bound
 
     ComPtr<ID3D11PixelShader> pixel_shaders[5][3][2][2]; // textured, target, tested, second output
+    ComPtr<ID3D11PixelShader> slanted;                   // for solid surfaces in place of [4][0][0][0], once make_slanted() has been called
+    void make_slanted();
 
 private:
     void draw_quads(CopyKind kind, ID3D11ShaderResourceView* from, std::span<const Quad> quads,
@@ -102,9 +105,9 @@ private:
     UINT place(ComPtr<ID3D11Buffer>& ring, UINT& used, UINT& size, UINT bytes, UINT alignment, UINT bind, void*& to);
 
     ComPtr<ID3D11VertexShader> draw_vertex_, copy_vertex_;
-    ComPtr<ID3D11PixelShader> copy_pixel_[8];
+    ComPtr<ID3D11PixelShader> copy_pixel_[9];
     ComPtr<ID3D11InputLayout> draw_layout_, copy_layout_;
-    ComPtr<ID3D11Buffer> draw_constants_, copy_constants_, vertices_, indices_;
+    ComPtr<ID3D11Buffer> draw_constants_, copy_constants_, look_constants_, vertices_, indices_;
     UINT vertices_used_ = 0, vertices_size_ = 0, indices_used_ = 0, indices_size_ = 0;
     ComPtr<ID3D11SamplerState> samplers_[2][2];
     ComPtr<ID3D11RasterizerState> rasterizer_, rasterizer_whole_;

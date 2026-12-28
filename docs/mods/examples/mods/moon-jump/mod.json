@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "id": "moon-jump",
+  "name": "Moon jump",
+  "version": "1.0.0",
+  "author": "somebody",
+  "about": "You jump higher and fall slower.",
+  "page": "https://example.org/moon-jump",
+  "game": "ape-escape-3",
+  "discs": ["us", "eu", "jp"],
+  "changes": "progress",
+  "needs": [{ "id": "shared-menu", "from": "1.2.0" }],
+  "not_with": ["low-gravity"],
+  "settings": [
+    { "key": "extra", "kind": "tick", "name": "A second jump in the air", "usual": false },
+    { "key": "height", "kind": "choice", "name": "How high", "usual": "high",
+      "choices": [["low", "A little"], ["high", "A lot"], ["moon", "Like on the moon"]] },
+    { "key": "fall", "kind": "number", "name": "Falling", "from": 0.1, "to": 1.0, "step": 0.1, "usual": 0.5,
+      "about": "1 is as in the original." }
+  ],
+  "words": {
+    "de": { "name": "Mondsprung", "about": "Man springt höher und fällt langsamer.",
+            "settings": { "height": { "name": "Wie hoch", "choices": { "moon": "Wie auf dem Mond" } } } }
+  }
+}

@@ -1,12 +1,11 @@
 """frontend.py: the second looks at a source. The tests with a compiler run only where clang is."""
 import pathlib
-import shutil
 import tempfile
 import unittest
 
 from gamebuild import frontend, sources, toolchain
 
-FOUND = toolchain.WINDOWS_FOLDER.is_dir() or shutil.which("clang")
+FOUND = toolchain.find("clang")
 
 
 class LayoutTest(unittest.TestCase):

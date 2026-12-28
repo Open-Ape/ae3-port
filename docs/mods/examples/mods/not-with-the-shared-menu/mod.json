@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "not-with-the-shared-menu",
+  "name": "Not with the shared menu",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "not_with": [
+    "shared-menu"
+  ]
+}

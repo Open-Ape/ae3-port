@@ -1,12 +1,14 @@
 #include "pads.h"
 
 #include "polled_controllers.h"
+#include "settings.h"
 #include "sony_controllers.h"
 #include "switch2_controllers.h"
 
 #include <initguid.h>
 
 #include <cfgmgr32.h>
+#include <devpkey.h>
 #include <hidclass.h>
 
 #include <algorithm>
@@ -42,6 +44,29 @@ std::vector<std::wstring> interface_paths(GUID kind) {
         CharLowerW(paths.back().data());
     }
     return paths;
+}
+
+std::optional<DWORD> device_node(const std::wstring& path) {
+    wchar_t name[MAX_DEVICE_ID_LEN]{};
+    ULONG size = sizeof name;
+    DEVPROPTYPE type{};
+    DEVINST node{};
+    if (CM_Get_Device_Interface_PropertyW(path.c_str(), &DEVPKEY_Device_InstanceId, &type, reinterpret_cast<BYTE*>(name), &size, 0) != CR_SUCCESS ||
+        type != DEVPROP_TYPE_STRING || CM_Locate_DevNodeW(&node, name, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS) return {};
+    return node;
+}
+
+bool software_bus(std::wstring_view highest) { return highest.starts_with(L"ROOT\\") && !highest.starts_with(L"ROOT\\ACPI_HAL\\"); }
+
+bool made_up(const std::wstring& path) {
+    const auto node = device_node(path);
+    if (!node) return false;
+    wchar_t highest[MAX_DEVICE_ID_LEN]{};
+    DEVINST above = 0;
+    for (DEVINST at = *node; CM_Get_Parent(&above, at, 0) == CR_SUCCESS; at = above) // the root itself has no parent
+        if (CM_Get_Device_IDW(at, highest, MAX_DEVICE_ID_LEN, 0) != CR_SUCCESS) return false;
+    CharUpperW(highest);
+    return software_bus(highest);
 }
 
 // Looks for controllers on threads of its own: when Windows says that something was plugged in, and every few seconds.
@@ -106,54 +131,75 @@ Pads::~Pads() { search_.reset(); }
 
 void Pads::add(std::shared_ptr<Controller> controller) {
     const std::lock_guard hold(lock_);
-    controllers_.push_back(std::move(controller));
+    Source source;
+    source.controller = std::move(controller);
+    sources_.push_back(std::move(source));
 }
 
-// Those that are gone end here, outside of the lock and not on the game's thread: their own threads have to finish first.
+// Join a departed controller's worker outside the lock and off the game thread.
 void Pads::sweep() {
     std::vector<std::shared_ptr<Controller>> old;
     const std::lock_guard hold(lock_);
-    for (auto& c : controllers_)
-        if (c->gone()) ports_.gone(c->id()), old.push_back(std::move(c));
-    std::erase(controllers_, nullptr);
+    for (auto& source : sources_)
+        if (source.controller->gone()) old.push_back(std::move(source.controller));
+    std::erase_if(sources_, [](const Source& source) { return !source.controller; });
+}
+
+std::array<ae3::Pad, 2> Pads::read_both() {
+    static const Settings defaults;
+    const auto& settings = options_.settings ? *options_.settings : defaults;
+    const bool focused = options_.focused();
+    const bool awake = focused || settings.controllers_in_background; // the keyboard only plays while the program is in front
+    const double now = options_.clock();
+    std::array<std::optional<Controls>, 2> players;
+    {
+        const std::lock_guard hold(lock_);
+        players = assign_players(sources_, settings, awake, now);
+    }
+    auto first = players[0].value_or(Controls{});
+    if (focused) first = together(first, keyboard_.read(settings.keys, options_.key_down));
+    return {to_pad(first), players[1] ? to_pad(*players[1]) : ae3::Pad{}};
 }
 
 ae3::Pad Pads::read(unsigned port) {
-    if (port >= Ports::count) return {};
-    const bool focused = options_.focused(), awake = focused || options_.in_background;
-    bool connected = port == 0;
-    Controls now;
-    {
-        const std::lock_guard hold(lock_);
-        for (const auto& c : controllers_) {
-            if (c->gone()) ports_.gone(c->id());
-            else if (awake) ports_.see(c->id(), c->serial(), c->controls());
-        }
-        for (const auto& c : controllers_)
-            if (c->id() == ports_.at(port)) {
-                connected = true;
-                if (awake) now = c->controls();
-            }
-    }
-    if (port == 0 && focused) now = together(now, keyboard_.read(options_.keys, options_.key_down));
-    return connected ? to_pad(now) : ae3::Pad{};
+    return port < 2 ? read_both()[port] : ae3::Pad{};
 }
 
 void Pads::rumble(unsigned port, bool small, std::uint8_t large) {
+    if (port >= 2) return;
+    const Force force{small, large, options_.settings ? options_.settings->rumble : 100};
     const std::lock_guard hold(lock_);
-    for (const auto& c : controllers_)
-        if (port < Ports::count && c->id() == ports_.at(port)) c->order({small, large});
+    for (const auto& source : sources_)
+        if (source.player == port + 1 && !source.spare) source.controller->order(force);
+}
+
+std::map<std::string, std::uint32_t> Pads::buttons_for_box() const {
+    if (!options_.focused()) return {};
+    std::map<std::string, std::uint32_t> buttons;
+    const std::lock_guard hold(lock_);
+    for (const auto& source : sources_) {
+        const auto latest = source.controller->latest();
+        if (!latest.silent && !source.controller->gone()) buttons[source.controller->id] |= latest.reading.now.buttons;
+    }
+    return buttons;
+}
+
+std::vector<Device> Pads::devices() const {
+    std::vector<Device> out;
+    const std::lock_guard hold(lock_);
+    for (const bool spare : {false, true}) // whoever looks for an ID finds the connection that is used
+        for (const auto& source : sources_)
+            if (const auto& pad = *source.controller; source.spare == spare && !pad.gone())
+                out.push_back({pad.id, pad.name, pad.model, pad.connection, spare ? 0 : source.player, spare ? pad.id : "", pad.latest().reading.now});
+    return out;
 }
 
 std::vector<std::string> Pads::names() const {
     std::vector<std::string> out;
-    const std::lock_guard hold(lock_);
-    for (const auto& c : controllers_) {
-        if (c->gone()) continue;
-        std::string text = c->name() + ", press a button";
-        for (unsigned p = 0; p < Ports::count; ++p)
-            if (ports_.at(p) == c->id()) text = c->name() + ", port " + std::to_string(p + 1);
-        out.push_back(std::move(text));
+    for (const auto& d : devices()) {
+        if (!d.same_as.empty()) out.push_back(d.name + ", second connection");
+        else if (d.player) out.push_back(d.name + ", port " + std::to_string(d.player));
+        else out.push_back(d.name + ", press a button");
     }
     out.emplace_back("keyboard, port 1");
     return out;

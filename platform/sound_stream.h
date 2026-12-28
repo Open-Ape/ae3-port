@@ -41,6 +41,9 @@ public:
     explicit SoundStream(double output_rate, double piece = 0.010, double lump = 1001.0 / 60000);
 
     void push(std::span<const std::int16_t> pairs);
+    // Of the game, in per cent of the console's, before push(). 0: as fast as it can. At another speed than 100 the sound keeps its pitch: it is put
+    // together from short pieces, and each begins where it goes on best from the one before.
+    void set_speed(unsigned percent);
     void render(std::span<float> out); // the next piece, in pairs
     void fade_out(std::span<float> out); // the last sound for this device
     // The device had a gap, so too much has come together. One leap more does no harm now, and is better than being late for
@@ -58,6 +61,10 @@ public:
     [[nodiscard]] unsigned leaps() const { return leaps_; }       // how often far too much waited
 
 private:
+    void stretch(std::span<const std::int16_t> pairs);
+    void go_through();
+    void cut(std::size_t next, std::size_t reach, std::size_t length);
+    void measure_anew();
     void steer(double level, double time);
     void begin(double surplus);
     bool once_more();
@@ -65,7 +72,7 @@ private:
     [[nodiscard]] float ramp(std::size_t i, std::size_t of) const;
     void produce(std::span<float> out);
 
-    double output_rate_;
+    double output_rate_, lump_;
     double half_lump_; // seconds; right after a push so much more waits than on average
     double base_;      // the target without growth
     std::size_t fade_;
@@ -83,6 +90,15 @@ private:
     double in_time_ = 10;      // seconds since something was played once more
     double target_, mean_, learned_ = 0, speed_ = 1;
     unsigned gaps_ = 0, again_ = 0, leaps_ = 0;
+
+    // For set_speed()
+    unsigned percent_ = 100;
+    bool cutting_ = false;       // false: the samples go through as they are, and those in source_ come right behind the queue
+    std::vector<float> source_;  // pairs from the game that wait to be cut. Empty while the samples go through
+    std::size_t last_ = 0;       // where in source_ the last piece was due
+    std::size_t after_ = 0;      // the pair behind it
+    double came_ = 0, took_ = 1; // of late: so many seconds of the game's sound, in so much time of the card
+    double since_push_ = 0;      // seconds
 };
 
 } // namespace platform

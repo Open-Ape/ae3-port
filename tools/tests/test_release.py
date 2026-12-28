@@ -1,14 +1,18 @@
-"""The comparison with the discs, its explanations and the texts of a release.  python -m unittest discover -s tools/tests"""
+"""The comparison with the discs, its explanations, the mods and the kit for makers of mods, and the texts of a release.  python -m unittest discover -s tools/tests"""
 import contextlib
+import datetime
 import hashlib
 import io
 import json
+import lzma
 import random
 import re
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 import zlib
 from pathlib import Path
 from unittest import mock
@@ -16,6 +20,11 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import known_runs  # noqa: E402
 import release  # noqa: E402
+
+if __package__:
+    from .test_for_wine import program
+else:  # unittest discover -s tools/tests
+    from test_for_wine import program
 
 try:
     import disc_compare
@@ -73,14 +82,91 @@ class Comparison(unittest.TestCase):
 class Explanations(unittest.TestCase):
     def test_known(self):
         for data in (bytes(40), b'\0' * 20 + b'\7' + b'\0' * 30, bytes(range(40)), b'\0\1' * 30, b'\0' * 9 + known_runs.crc16_table()[2:] + b'\0' * 3,
-                     b'\0Tuesday\0Wednesday\0\0\0\0\0\0\0Thursday\0\0', b'esday\0Wednesday\0\0\0Thursday\0Fri', known_runs.room_effects()[64:128], b'etc/monkeybook/monkeytext.bin.sz\0\0\0\0', struct.pack('<20I', *range(3, 23))):
+                     b'\0Tuesday\0Wednesday\0\0\0\0\0\0\0Thursday\0\0', b'esday\0Wednesday\0\0\0Thursday\0Fri', known_runs.room_effects()[64:128], b'etc/monkeybook/monkeytext.bin.sz\0\0\0\0', struct.pack('<20I', *range(3, 23)),
+                     b'\0void Animator::reservePostureArray(int)\0', b'*, unsigned int, MonkeyDB::ModeID)', b'ChipItemManagerEntity_onTouch\0\0', b'stage/seaside_a/placeholder.plc',
+                     b'\0/sound/stream/mg\0\0\0\0/etc/font/\0\0/etc/langselect/\0\0', b'\0\0/stage/boss\0\0/stage/travel_\0/stage/sp', b'There is not enough space on the ',
+                     struct.pack('>28H', *range(0x111, 0x12d)), struct.pack('>28H', *range(0xb9, 0xd5))[1:]):
             self.assertIsNotNone(known_runs.explanation(data), data)
 
     def test_unknown(self):
         dice = random.Random(3)
         for data in (dice.randbytes(32), b'A line that somebody says in the game', 'Specter is here now'.encode('utf-16-le'), b'\0Tuesday\0Specter\0Wednesday\0Thursday\0', b'etc/monkeybook/monkeytext.bin.sz and what is in it', struct.pack('<12f', *(dice.random() for _ in range(12))),
-                     known_runs.crc16_table()[:40] + b'\1\2\3\4'):
+                     b'Press the (circle) button to jump over it', b'Monkeys, monkeys everywhere (and no net)', b'What a long night, Specter::the end is near', b'seaside::come and see it, void of monkeys',
+                     b'\0/sound/stream/mg\0\0Specter is here now\0\0/etc/font/\0', b'There is not enough space on the moon for us',
+                     known_runs.crc16_table()[:40] + b'\1\2\3\4', struct.pack('>20H', *range(40, 80, 2))):
             self.assertIsNone(known_runs.explanation(data), data)
+
+    def test_numbers_and_padding(self):
+        data = bytes.fromhex("01 6b 27 82 4a c9 72 84 d6 02 19 40 f0 05 ec 99")
+        self.assertIsNone(known_runs.explanation(data.ljust(40, b'\0')))
+        self.assertEqual(known_runs.explanation(data[:7] + bytes(25) + data[8:]), known_runs.PADDING)
+
+    def explained(self, run, before='', behind=''):
+        """What is said about a run in a string of a mod, and that nothing is said about it as a whole string or in any other file."""
+        run, before, behind = (part if isinstance(part, bytes) else part.encode() for part in (run, before, behind))
+        def inside(before, behind):
+            file = b'code\0\0' + before + run + behind + b'\0\0\0'
+            return known_runs.explanation(run, (file, set(), b'\0'), 6 + len(before))
+        self.assertIsNone(inside(b'', b''), run)
+        self.assertIsNone(known_runs.explanation(run), run)
+        return inside(before, behind)
+
+    def test_xml_attributes(self):
+        for tag in ('<area bgm="s_23" se="none" frameskip="false" note="', '" alert="3" mood="quiet" active="false" anim="',
+                    '<row label="abcdefghijklmnop" random="42"', '<row label="\u306d\u3053\u3068\u3044\u306c" name="rain" count="2"'):
+            self.assertEqual(self.explained(tag, '<x a="1' if tag[0] == '"' else '', ' own="1"/>'), known_runs.XML_ATTRIBUTES)
+        for other in ('<row label="abcdefghijklmnopq" random="42"', '<row label="short" random="42"/><row label="next"/>',
+                      '<row flag="true" note="This is a longer sentence', 'I said "one" and she answered "two".',
+                      b'<row name="invalid\0row" random="42"', b'<row name="invalid\xffrow" random="42"'):
+            self.assertIsNone(self.explained(other, '', ' own="1"/>'), other)
+
+    def test_a_few_words(self):
+        # The two ends may cut through UTF-8 characters. A bad byte in the middle is not text.
+        words = ''.join(chr(0x3041 + i) for i in range(40))
+        self.assertEqual(self.explained(words[:15], words[15:30]), known_runs.SHORT_TEXT)  # exactly half
+        for cut, run in ((b'', words[:15].encode()), (b'', words[1:15].encode() + words[15].encode()[:2]), (words[1].encode()[:1], words[1].encode()[1:] + words[2:16].encode()),
+                         (b'', (words[:10] + '{abc|abcdef}').encode()), (b'', (words[:10] + '\n{abc\uff5cabc').encode())):
+            self.assertEqual(self.explained(run, words[20:36].encode() + cut), known_runs.SHORT_TEXT, run)
+            self.assertIsNone(self.explained(run, words[20:30].encode() + cut), run)  # more than half of the sentence
+        for run in (words[:16].encode(), (words[:13] + '{abc|abcdef}').encode(), words[2:12].encode() + b'\xff' + words[12:15].encode(),
+                    words[3:14].encode() + b'\0hi', words[1:13].encode() + b'\x01', b'A line that somebody says in the game',
+                    b'Everything before a closing brace}'):  # a cut pronunciation guide can leave no letters to count
+            self.assertIsNone(self.explained(run, words + words), run)
+
+    def test_names_in_cheats(self):
+        path = 'mods/cheats/source/cheats.cpp'
+        obj = 'mods/cheats/code/cheats.o'
+        for key in (b'quick_costume_type', b'quick_costume_flag', b'theater_flag'):
+            run = key.ljust(32, b'\0')
+            self.assertEqual(known_runs.explanation(run), known_runs.PADDING if len(key) < 16 else None)
+            run += b'quick_costume_type'  # enough to check the names against the source
+            names = known_runs.mod_names({path: (release.ROOT / path).read_bytes(), obj: run})
+            self.assertEqual(known_runs.explanation(run, names[obj]), known_runs.MOD_NAMES)
+            self.assertIsNone(known_runs.explanation(run, known_runs.mod_names({obj: run})[obj]))
+
+    def test_mod_source(self):
+        names = b'seaside_stairs_left\0\0sound/swimming01.wv\0'
+        scene = b'i3r prio=1000 start=0 end=10000 anim_tex_layer_0=0'
+        shape = b'i3c geom=stairs_base parent=stairs_base'
+        words = b'Here is something that somebody said'
+        source = b'"seaside_stairs_left", "sound/swimming01.wv", "' + scene + b'", "' + shape + b'", "' + words + b'"'
+        for prefix in ('mods/', 'ae3-modkit/examples/'):
+            obj, src = prefix + 'one/code/eu/a.o', prefix + 'one/source/b.h'
+            def reason(run, full=None, path=obj):
+                full = full or run
+                files = {src: source, path: full}
+                return known_runs.explanation(run, known_runs.mod_names(files).get(path), full.index(run))
+
+            for run in (names, scene, shape, b'\0' + shape + b'\0\0' + names):
+                self.assertEqual(reason(run), known_runs.MOD_NAMES)
+                self.assertEqual(reason(run[3:-3], run), known_runs.MOD_NAMES)
+            for run in (scene, shape):
+                self.assertEqual(reason(run[2:-2], source, src), known_runs.MOD_NAMES)
+            for run in (names[2:], names[:-4], words, scene + b' and a sentence', names + words):
+                self.assertIsNone(reason(run))
+            self.assertIsNone(reason(scene, scene + b' and a sentence'))
+            self.assertIsNone(reason(names, path=prefix + 'two/code/a.o'))
+            self.assertIsNone(reason(names, path=prefix + 'one/files/data.txt'))
 
     def test_zlib(self):
         """The tables of zlib are calculated. Python's own zlib has the same check sum and the same fixed codes, so it can say whether they are right."""
@@ -190,6 +276,7 @@ class Images(unittest.TestCase):
         for disc in release.DISCS:
             self.files[f'image/{disc}/game.elf'] = b'code for ' + disc.encode()
             self.files[f'image/{disc}/game.json'] = json.dumps({'version': disc, 'link': 'board', 'failed': {}, 'decompilation': 'd48c'}).encode()
+            self.files[f'image/{disc}/moments.o'] = b'the same for each disc'
 
     def refused(self, why, **changes):
         with self.assertRaisesRegex(release.Refused, why):
@@ -244,6 +331,202 @@ class Images(unittest.TestCase):
         self.assertLessEqual({f'"{disc}"' for disc in release.DISCS}, set(re.findall(r'"S[A-Z]{3}_\d{3}\.\d\d"', header)))
 
 
+class Kit(unittest.TestCase):
+    """The kit for makers of mods, and the port's own mods, which are made with it."""
+
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.images = {f'image/{disc}/game.elf': disc.encode() for disc in release.DISCS}
+        for disc in release.DISCS:
+            self.write_facts(disc, image=f'hash of {disc}')
+        self.enterContext(mock.patch.object(release.link, 'loaded', side_effect=lambda data: f'hash of {data.decode()}'))
+        self.made = self.enterContext(mock.patch.object(release.make_modkit, 'files', side_effect=lambda images, decomp, version: {'README.md': version.encode()}))
+
+    def write_facts(self, disc, **changes):
+        (self.folder / disc).mkdir(exist_ok=True)
+        (self.folder / disc / 'facts.json.xz').write_bytes(lzma.compress(json.dumps({'format': 1, 'version': disc, **changes}).encode()))
+
+    def files(self):
+        return release.kit_files(self.folder, self.images, Path('decomp'), '9.8.7')
+
+    def test_good(self):
+        self.assertEqual(self.files(), {'README.md': b'9.8.7'})
+        self.made.assert_called_once_with({disc: self.folder / disc for disc in release.DISCS}, Path('decomp'), '9.8.7')
+
+    def test_facts_about_another_game(self):
+        self.write_facts('SCES_536.42', image='another one')
+        with self.assertRaisesRegex(release.Refused, 'SCES_536.42.facts.json.xz is about another compiled game than the one beside it'):
+            self.files()
+
+    def test_no_facts(self):
+        (self.folder / 'SCPS_150.96/facts.json.xz').unlink()
+        with self.assertRaisesRegex(release.Refused, 'the kit for makers of mods needs .*SCPS_150.96.facts.json.xz, and it is not there'):
+            self.files()
+
+    def test_mods_are_made_with_it(self):
+        def own_mods(kit, target):
+            self.assertEqual((kit / 'modkit/a.txt').read_bytes(), b'a')
+            (target / 'one/code').mkdir(parents=True)
+            (target / 'one/mod.json').write_bytes(b'{}')
+            (target / 'one/code/a.o').write_bytes(b'object')
+        with mock.patch.object(release.make_modkit, 'own_mods', side_effect=own_mods):
+            self.assertEqual(release.mod_files({'modkit/a.txt': b'a'}), {'mods/one/code/a.o': b'object', 'mods/one/mod.json': b'{}'})
+
+
+class Ignored(unittest.TestCase):
+    def test_files_that_git_ignores(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        subprocess.run(['git', 'init', '-q', str(root)], check=True)
+        (root / '.gitignore').write_bytes((release.ROOT / '.gitignore').read_bytes())
+        for name in ('mods/one/mod.json', 'mods/one/code/a.o', 'tools/modkit/__pycache__/kit.pyc', 'tools/modkit/cache/x.bin'):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes(b'x')
+        with mock.patch.object(release, 'ROOT', root):
+            release.look_for_ignored_files()  # what somebody has built is not packed
+            for name in ('mods/one/old.bin', 'tools/modkit/SCUS_975.01.txt', 'mods/one/cache/old.bin'):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_bytes(b'x')
+                with self.assertRaisesRegex(release.Refused, 'git ignores these files.*' + name):
+                    release.look_for_ignored_files()
+                (root / name).unlink()
+
+
+class Mods(unittest.TestCase):
+    """The program in the archive says what it thinks of the mods beside it. Here a list of answers stands in its place."""
+    files = {'ae3-port.exe': b'program', 'mods/one/mod.json': b'{}', 'mods/two/mod.json': b'{}',
+             'mods/list.json': b'{"format":1,"mods":[{"id":"one","on":false},{"id":"two","on":false}]}'}
+    discs = {'SCUS_975.01': Path('american.iso'), 'SCPS_150.96': Path('japanese.iso')}
+
+    def look(self, american, japanese):
+        """american, japanese: {id: (state, why)} of the port's own mods"""
+        answers = {'american.iso': american, 'japanese.iso': japanese}
+
+        def run(command, **_):
+            self.assertEqual(sorted(path.name for path in Path(command[0]).parent.iterdir()), ['ae3-port.exe', 'mods'])
+            its = answers[command[command.index('--disc') + 1]]
+            entries = [{'format': 1}, *({'id': id_, 'from': 'port', 'state': state, 'why': why, 'says': ['It says why.']} for id_, (state, why) in its.items())]
+            return subprocess.CompletedProcess(command, 0, '\n'.join(map(json.dumps, entries)).encode())
+        with mock.patch.object(release.subprocess, 'run', side_effect=run), mock.patch.object(release.make_modkit, 'PLAYER_MODS', ('one', 'two')):
+            release.look_at_mods(self.files, self.discs)
+
+    def test_good(self):
+        fits = ('fits', None)
+        self.look({'one': fits, 'two': fits}, {'one': fits, 'two': fits})
+
+    def test_first_start(self):
+        fits = ('fits', None)
+        answer = {'one': fits, 'two': fits}
+        with self.assertRaisesRegex(release.Refused, 'order'):
+            self.look({'two': fits, 'one': fits}, answer)
+        with mock.patch.dict(self.files, {'mods/list.json': self.files['mods/list.json'].replace(b'false', b'true')}):
+            with self.assertRaisesRegex(release.Refused, 'off'):
+                self.look(answer, answer)
+
+    def test_wrong(self):
+        fits, for_another_disc, broken = ('fits', None), ('left out', 'disc'), ('left out', 'broken')
+        for american, japanese, why in (({'one': fits}, {'one': fits}, 'the archive has the mods one, two, and the program sees others'),
+                                        ({'one': fits, 'two': fits}, {'one': fits, 'two': broken}, 'the mod two does not run with the Japanese disc: It says why.'),
+                                        ({'one': fits, 'two': fits}, {'one': fits, 'two': for_another_disc}, 'the mod two does not run with the Japanese disc: It says why.')):
+            with self.subTest(why), self.assertRaisesRegex(release.Refused, why):
+                self.look(american, japanese)
+
+
+class Archives(unittest.TestCase):
+    """What is written, and what --check says to an archive that somebody else has made."""
+
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        for name in ('look_at_images', 'look_at_imports'):  # they have tests of their own
+            self.enterContext(mock.patch.object(release, name))
+        self.enterContext(mock.patch.object(release, 'discs_among', side_effect=lambda images: dict.fromkeys(release.DISCS)))
+        self.mods = self.enterContext(mock.patch.object(release, 'look_at_mods'))
+        self.compared = self.enterContext(mock.patch.object(release, 'look_for_disc', return_value=['compared']))
+        windows = program()
+        self.files = {'ae3-port.exe': windows, release.for_wine.NAME: release.for_wine.for_wine(windows), 'mods/one/mod.json': b'{}'}
+        self.kit = {'README.md': b'guide', 'modkit/facts/SCUS_975.01.json.xz': lzma.compress(b'{"known": 1}')}
+        self.discs = [sum_of_program for _, sum_of_program in release.DISCS.values()]
+
+    def write(self, **changes):
+        """An archive with its list and the kit, as make() writes them. changes: other entries of the lists"""
+        date = datetime.date(2026, 12, 27)
+        sums = [{'path': name, 'size': len(data), 'sha256': release.sha256(data)} for name, data in sorted(self.files.items())]
+        lists = {'version': '9.8.7', 'discs': self.discs, 'files': sums, **changes}
+        archive = self.folder / 'ae3-port-9.8.7-windows-x64.zip'
+        about = {'archive': release.pack(archive, {**self.files, 'manifest.json': json.dumps(lists).encode()}, date),
+                 'kit': release.pack(self.folder / 'ae3-modkit-9.8.7.zip', self.kit, date)}
+        archive.with_suffix('.json').write_text(json.dumps({**about, **lists}))
+        return archive
+
+    def check(self, archive):
+        release.check(mock.Mock(disc=[], check=archive, private=[]))
+
+    def refused(self, archive, why):
+        with self.assertRaisesRegex(release.Refused, why):
+            self.check(archive)
+
+    def test_the_same_files_give_the_same_bytes(self):
+        names = [self.folder / f'{n}.zip' for n in range(3)]
+        first, second, other_day = (release.pack(name, files, datetime.date(2026, 12, day)) for name, files, day in
+                                    ((names[0], self.files, 27), (names[1], dict(reversed(self.files.items())), 27), (names[2], self.files, 28)))
+        self.assertEqual(names[0].read_bytes(), names[1].read_bytes())
+        self.assertNotEqual(names[0].read_bytes(), names[2].read_bytes())
+        self.assertEqual((first['name'], first['size'], first['sha256']), ('0.zip', len(names[0].read_bytes()), second['sha256']))
+        self.assertEqual(release.unpacked(names[0]), self.files)
+
+    def test_good(self):
+        """The kit is compared with the discs as well, and what is packed in it once more unpacked."""
+        self.check(self.write())
+        self.assertEqual(self.mods.call_args.args[0].keys(), {*self.files, 'manifest.json'})
+        everything, facts = self.compared.call_args.args[0], 'ae3-modkit/modkit/facts/SCUS_975.01.json.xz'
+        self.assertEqual(everything.keys(), {*self.files, 'manifest.json', 'ae3-modkit/README.md', facts, f'{facts}, unpacked'})
+        self.assertEqual(everything[f'{facts}, unpacked'], b'{"known": 1}')
+
+    def test_names(self):
+        for name in ('../out.txt', 'a/../../out.txt', '/out.txt', 'c:/out.txt', 'a\\out.txt', 'a//b', 'a./b', 'nul:', 'AE3-port.exe'):
+            path = self.folder / 'names.zip'
+            with zipfile.ZipFile(path, 'w') as archive:
+                archive.writestr('ae3-port.exe', b'the first')
+                entry = zipfile.ZipInfo('x')
+                entry.filename = name  # ZipInfo would make a / of each \
+                archive.writestr(entry, b'the second')
+            with self.subTest(name), self.assertRaisesRegex(release.Refused, 'twice' if name == 'AE3-port.exe' else 'does not belong into an archive'):
+                release.unpacked(path)
+
+    def test_the_program_starts_last(self):
+        """Nothing of a stranger's archive runs before everything else has been looked at."""
+        self.compared.side_effect = release.Refused('has bytes of the disc')
+        self.refused(self.write(), 'has bytes of the disc')
+        self.mods.assert_not_called()
+
+    def test_another_program_for_proton(self):
+        self.files[release.for_wine.NAME] = self.files['ae3-port.exe']
+        self.refused(self.write(), 'is not what tools/for_wine.py makes')
+
+    def test_where_it_was_made(self):
+        for folder in (release.ROOT, Path.home()):
+            for text in (str(folder), folder.as_posix(), json.dumps(str(folder))):
+                with self.subTest(text):
+                    self.kit['modkit/facts/SCUS_975.01.json.xz'] = lzma.compress(text.encode())
+                    self.refused(self.write(), 'SCUS_975.01.json.xz, unpacked has ')
+
+    def test_another_file(self):
+        archive = self.write()
+        kit = self.folder / 'ae3-modkit-9.8.7.zip'
+        for path in (archive, kit):
+            data = path.read_bytes()
+            path.write_bytes(data + b'x')
+            self.refused(archive, f'windows-x64.json is about another file than this {path.name}')
+            path.write_bytes(data)
+        kit.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.check(archive)
+
+    def test_lists(self):
+        self.refused(self.write(files=[]), 'the files are not those that manifest.json in it lists')
+        self.refused(self.write(discs=self.discs[:2]), 'manifest.json in it promises other discs than those that the port runs with')
+
+
 class Texts(unittest.TestCase):
     def test_plain(self):
         page = '# A *title*\n\nWords with [a link](https://example.org/x), **bold** and `code`,\nand [another page](docs/x.md).\n\n- one\n- two\n  goes on\n\n| | State | |\n|---|---|---|\n| Boss | works | now |\n'
@@ -264,6 +547,7 @@ class ForRecompLauncher(unittest.TestCase):
             release.look_at_recomplauncher(self.content, settings)
 
     def test_fits(self):
+        self.assertEqual(set(self.content['exit_codes']), {'1', '2', '3', '4', '5'})
         release.look_at_recomplauncher(self.content, self.settings)
         release.look_at_recomplauncher(self.content, self.settings.replace('\n', '\r\n'))
 
@@ -285,6 +569,14 @@ class ForRecompLauncher(unittest.TestCase):
         source = (release.ROOT / 'runtime/program/which_disc.cpp').read_text(encoding='utf-8')
         sizes = [int(size) for size in re.findall(r', (\d{10}), "[0-9a-f]{40}"', source)]
         self.assertEqual([dump['size'] for dump in game['dumps']], sizes)
+
+    def test_every_folder_with_saves(self):
+        """The other launcher copies and keeps only what stands here, and players copy what their text names. The names are those of the program."""
+        source = (release.ROOT / 'runtime/mods/cards.cpp').read_text(encoding='utf-8')
+        words, = re.findall(r'cards_with_mods\(.*beside\(cards, L"([^"]+)"\)', source)
+        self.assertEqual(self.content['saves'], ['{data}/cards', '{data}/cards' + words])  # in this order: copies are matched by position
+        text = ' '.join((release.ROOT / 'docs/README-for-players.txt').read_text(encoding='utf-8').split())
+        self.assertEqual(text[text.index(' SAVES '):].count(f'"cards{words}"'), 2)  # for a copy, and for a new version
 
     def test_another_program(self):
         self.content['start']['program'] = ['port.exe']

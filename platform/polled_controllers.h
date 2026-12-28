@@ -18,6 +18,7 @@ namespace platform {
 class Polled : public Controller {
 public:
     using Controller::Controller;
+    using Controller::set_made_up;
     virtual void poll(bool focused) = 0; // reads it and serves its motors
 };
 
@@ -37,7 +38,7 @@ private:
     std::thread thread_;
 };
 
-[[nodiscard]] Controls from_xinput(std::uint16_t buttons, std::uint8_t l2, std::uint8_t r2, std::int16_t lx, std::int16_t ly,
+[[nodiscard]] Reading from_xinput(std::uint16_t buttons, std::uint8_t l2, std::uint8_t r2, std::int16_t lx, std::int16_t ly,
                                    std::int16_t rx, std::int16_t ry); // the fields of XINPUT_GAMEPAD
 
 // Whether a controller is served by XInput or as one of Sony's, so that Windows.Gaming.Input must not bring it a second time.

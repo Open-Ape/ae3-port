@@ -5,7 +5,8 @@
 #include "motors.h"
 #include "pads.h"
 #include "polled_controllers.h"
-#include "ports.h"
+#include "fake_pad.h"
+#include "settings.h"
 #include "sony.h"
 #include "sony_controllers.h"
 
@@ -19,6 +20,8 @@ using sony::Link;
 using sony::Model;
 
 namespace {
+
+const Settings usual;
 
 // --- reports ---------------------------------------------------------------------------------------------------------------
 
@@ -59,7 +62,7 @@ Report& seal(const Device& d, Report& r) {
 Controls read(const Device& d, Report r) {
     const auto got = sony::read_report(d.model, d.link, seal(d, r));
     CHECK(got.has_value());
-    return got.value_or(Controls{});
+    return got.value_or(Reading{}).controls(usual.controller, usual);
 }
 
 void test_reports() {
@@ -83,8 +86,15 @@ void test_reports() {
         for (unsigned i = 0; i < 4; ++i) SAME(one(d.buttons, static_cast<std::uint8_t>(0x08 | 0x10 << i)).buttons, faces[i]);
         constexpr std::uint16_t others[]{0x0400, 0x0800, 0, 0, 0x0001, 0x0008, 0x0002, 0x0004};
         for (unsigned i = 0; i < 8; ++i) SAME(one(d.buttons + 1, static_cast<std::uint8_t>(1 << i)).buttons, others[i]);
-        // PS, touch pad and what lies behind them press nothing, and neither does the count of the report.
+        // The menu sees these even when the usual mapping ignores them. In a short report the upper
+        // six bits are a counter, never the mute button.
         SAME(one(d.buttons + 2, 0xFF).buttons, 0);
+        auto extra = resting(d);
+        extra[d.buttons + 2] = 0xff;
+        const auto physical = sony::read_report(d.model, d.link, seal(d, extra)).value().now;
+        SAME(physical.buttons, button::home | button::touchpad | (d.model == Model::dualsense && d.size != 10 ? button::mute : 0));
+        if (d.model == Model::dualsense && d.link == Link::usb)
+            CHECK(!sony::read_report(d.model, d.link, std::span(extra).first(10)));
         // Triggers.
         SAME(one(d.triggers, 29).buttons, 0), SAME(one(d.triggers, 29).l2, 0);
         SAME(one(d.triggers, 30).buttons, 0x0100), SAME(one(d.triggers, 30).l2, 30);
@@ -152,6 +162,10 @@ void test_paths() {
     SAME(number_in_path(usb, L"vid"), 0x054Cu), SAME(number_in_path(usb, L"pid"), 0x0CE6u);
     SAME(number_in_path(radio, L"vid"), 0x054Cu), SAME(number_in_path(radio, L"pid"), 0x05C4u);
     SAME(number_in_path(L"\\\\?\\hid#pnp0c50&col04#5", L"vid"), 0u), SAME(number_in_path(L"vid", L"vid"), 0u);
+    // Where the way up through Windows' tree of devices ends: at a driver that makes controllers up, or at the computer itself.
+    CHECK(software_bus(L"ROOT\\SYSTEM\\0002") && software_bus(L"ROOT\\HIDCLASS\\0000"));
+    CHECK(!software_bus(L"ROOT\\ACPI_HAL\\0000") && !software_bus(L""));
+    CHECK(!software_bus(L"USB\\VID_045E&PID_02FF&IG_00\\00&00&0000112233445566")); // a real one: Microsoft's newer controllers have nothing above them
     CHECK(SonyControllers::knows(0x054C, 0x09CC) && !SonyControllers::knows(0x054C, 0x0268) && !SonyControllers::knows(0x045E, 0x0CE6));
 }
 
@@ -166,7 +180,7 @@ void test_served() {
 // --- sticks ----------------------------------------------------------------------------------------------------------------
 
 void test_sticks() {
-    const auto xinput = [](int x, int y) { return from_xinput(0, 0, 0, static_cast<std::int16_t>(x), static_cast<std::int16_t>(y), 0, 0).left; };
+    const auto xinput = [](int x, int y) { return from_xinput(0, 0, 0, static_cast<std::int16_t>(x), static_cast<std::int16_t>(y), 0, 0).usual_left; };
     CHECK(xinput(0, 0) == Stick{}), CHECK(xinput(2600, 0) == Stick{}), CHECK(xinput(-1500, -1500) == Stick{});
     CHECK((xinput(32767, 0) == Stick{255, 128})), CHECK((xinput(-32768, 0) == Stick{0, 128}));
     CHECK((xinput(0, 32767) == Stick{128, 0})), CHECK((xinput(0, -32768) == Stick{128, 255})); // up is 0
@@ -205,8 +219,10 @@ void test_xinput_buttons() {
     constexpr std::uint16_t same[][2]{{0x0001, 0x0010}, {0x0002, 0x0040}, {0x0004, 0x0080}, {0x0008, 0x0020},
         {0x0010, 0x0008}, {0x0020, 0x0001}, {0x0040, 0x0002}, {0x0080, 0x0004}, {0x0100, 0x0400}, {0x0200, 0x0800},
         {0x1000, 0x4000}, {0x2000, 0x2000}, {0x4000, 0x8000}, {0x8000, 0x1000}};
-    for (const auto& [theirs, ours] : same) SAME(from_xinput(theirs, 0, 0, 0, 0, 0, 0).buttons, ours);
-    const auto pulled = from_xinput(0, 255, 29, 0, 0, -32768, 32767);
+    for (const auto& [theirs, ours] : same) SAME(from_xinput(theirs, 0, 0, 0, 0, 0, 0).now.buttons, ours);
+    const auto raw = from_xinput(0, 255, 29, 0, 0, -32768, 32767);
+    SAME(raw.now.r2, 29);
+    const auto pulled = raw.controls(usual.controller, usual);
     SAME(pulled.buttons, 0x0100), SAME(pulled.l2, 255), SAME(pulled.r2, 0);
     CHECK((pulled.right == Stick{0, 0} && pulled.left == Stick{}));
 
@@ -255,30 +271,25 @@ void test_motors() {
 }
 
 void test_ports() {
-    Controls pressed, trembling;
-    pressed.buttons = button::cross, trembling.left = {150, 110};
-    Ports p;
-    p.see(1, "", trembling), SAME(p.at(0), 0u);
-    p.see(2, "", pressed), SAME(p.at(0), 2u), SAME(p.at(1), 0u); // the first that sends something, not the first that is there
-    p.see(1, "", pressed), SAME(p.at(1), 1u);
-    p.see(3, "", pressed), SAME(p.at(0), 2u), SAME(p.at(1), 1u), SAME(p.at(2), 0u);
-    p.gone(2), SAME(p.at(0), 0u), SAME(p.at(1), 1u);              // player 2 does not become player 1
-    p.see(3, "", pressed), SAME(p.at(0), 3u);
-    Ports q; // one controller, by radio and by cable
-    q.see(1, "a", pressed), q.see(2, "a", pressed), SAME(q.at(1), 0u);
-    q.see(3, "b", pressed), SAME(q.at(1), 3u);
-    q.gone(1), q.see(2, "a", pressed), SAME(q.at(0), 2u);
+    Pads pads(made_up(usual));
+    auto first = std::make_shared<Fake>("A", "other", "usb", "1");
+    auto second = std::make_shared<Fake>("B", "other", "usb", "2");
+    auto third = std::make_shared<Fake>("C", "other", "usb", "3");
+    pads.add(first), pads.add(second), pads.add(third);
+    first->send({0, {}, {150, 110}, 0, 0});
+    CHECK(pads.read(0).sticks[2] == 128); // trembling does not take a place
+    second->send({button::cross, {}, {}, 0, 0});
+    SAME(pads.read(0).buttons, button::cross);
+    CHECK(!pads.read(1).connected);
+    first->send({button::start, {}, {}, 0, 0});
+    SAME(pads.read(1).buttons, button::start);
+    third->send({button::square, {}, {}, 0, 0});
+    SAME(pads.read(0).buttons, button::cross);
+    SAME(pads.read(1).buttons, button::start);
+    second->leave();
+    SAME(pads.read(0).buttons, button::square);
+    SAME(pads.read(1).buttons, button::start); // player 2 does not become player 1
 }
-
-// --- all together ----------------------------------------------------------------------------------------------------------
-
-class Made final : public Controller {
-public:
-    using Controller::Controller;
-    using Controller::force_due;
-    void press(Controls c) { publish(c); }
-    void unplug() { leave(); }
-};
 
 void test_pads() {
     bool focus = true;
@@ -307,18 +318,18 @@ void test_pads() {
     SAME(pads.read(0).sticks[2], 64), SAME(pads.read(0).sticks[3], 128); // both directions are none; slowly
     down.clear();
 
-    const auto sense = std::make_shared<Made>("DualSense", "1"), xbox = std::make_shared<Made>("Xbox controller");
+    const auto sense = std::make_shared<Fake>("DualSense", "dualsense", "usb", "1"), xbox = std::make_shared<Fake>("Xbox controller", "xbox", "other", "1");
     pads.add(xbox), pads.add(sense);
     CHECK((pads.names() == std::vector<std::string>{"Xbox controller, press a button", "DualSense, press a button", "keyboard, port 1"}));
-    Controls c;
+    Physical c;
     c.buttons = button::circle, c.left = {128, 40};
-    sense->press(c);
+    sense->send(c);
     SAME(pads.read(0).buttons, 0x2000), SAME(pads.read(0).sticks[3], 40), CHECK(!pads.read(1).connected);
     CHECK((pads.names() == std::vector<std::string>{"Xbox controller, press a button", "DualSense, port 1", "keyboard, port 1"}));
     down = {'K', 'S'}; // the keyboard is there as well; the stick that is tilted further counts
     SAME(pads.read(0).buttons, 0x6000), SAME(pads.read(0).sticks[3], 255);
     down.clear();
-    xbox->press(c);
+    xbox->send(c);
     CHECK(pads.read(1).connected), SAME(pads.read(1).buttons, 0x2000);
 
     pads.rumble(0, true, 9);
@@ -331,20 +342,21 @@ void test_pads() {
     CHECK(pads.read(0).connected && pads.read(1).connected), SAME(pads.read(0).buttons, 0), SAME(pads.read(0).sticks[3], 128);
     down.clear(), focus = true;
 
-    sense->unplug();
+    sense->leave();
     CHECK(pads.read(0).connected), SAME(pads.read(0).buttons, 0), SAME(pads.read(1).buttons, 0x2000);
-    const auto again = std::make_shared<Made>("DualSense", "1");
-    pads.add(again), again->press(c);
+    const auto again = std::make_shared<Fake>("DualSense", "dualsense", "usb", "1");
+    pads.add(again), again->send(c);
     SAME(pads.read(0).buttons, 0x2000), CHECK((pads.names() == std::vector<std::string>{"Xbox controller, port 2", "DualSense, port 1", "keyboard, port 1"}));
 
-    options.in_background = true, focus = false, down = {'K'};
+    Settings settings;
+    settings.controllers_in_background = true;
+    options.settings = &settings, focus = false, down = {'K'};
     Pads behind(options);
     behind.add(again);
     SAME(behind.read(0).buttons, 0x2000); // the controller, not the keyboard
 }
 
 void test_keys() {
-    for (std::size_t i = 0; i < action_count; ++i) CHECK(action_of(name_of(static_cast<Action>(i))) == static_cast<Action>(i));
     unsigned named = 0;
     for (int k = 0; k < 256; ++k)
         if (const auto name = name_of_key(static_cast<std::uint8_t>(k)); name != "?") ++named, CHECK(key_of(name) == static_cast<std::uint8_t>(k));

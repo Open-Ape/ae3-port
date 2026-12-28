@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "id": "broken-setting-usual-is-no-choice",
+  "name": "Broken setting usual is no choice",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "settings": [
+    {
+      "key": "height",
+      "kind": "choice",
+      "name": "How high",
+      "usual": "moon",
+      "choices": [
+        [
+          "low",
+          "A little"
+        ],
+        [
+          "high",
+          "A lot"
+        ]
+      ]
+    }
+  ]
+}

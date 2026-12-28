@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "broken-setting-with-a-key-twice",
+  "name": "Broken setting with a key twice",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "settings": [
+    {
+      "key": "extra",
+      "kind": "tick",
+      "name": "Extra",
+      "usual": true
+    },
+    {
+      "key": "extra",
+      "kind": "tick",
+      "name": "More",
+      "usual": true
+    }
+  ]
+}

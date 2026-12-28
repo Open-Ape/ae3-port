@@ -12,7 +12,9 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace platform {
@@ -30,13 +32,21 @@ public:
     std::uint32_t disc_sectors() override { return disc_.sectors(); }
     bool read_disc(std::uint32_t sector, std::uint32_t count, std::uint8_t *to) override { return disc_.read(sector, count, to); }
     void disc_read_begins(std::uint32_t sector, std::uint32_t count) override { disc_.expect(sector, count); }
+    std::optional<AddedFile> added_file(std::string_view path) override { return disc_.added_file(path); }
+    std::optional<AddedFile> added_file(std::int32_t handle) override { return disc_.added_file(handle); }
+    std::string_view added_name(std::int32_t handle) override { return disc_.added_name(handle); }
+    std::span<const std::int32_t> added_in(std::string_view directory) override { return disc_.added_in(directory); }
     Pad pad(unsigned port) override;
 
     // What a player has done, from a file: lines with the number of a field, and from this field on the pad's bytes: two for the buttons, where
     // a pressed one is a cleared bit, then right x and y, left x and y. The first line names the format. For tests, a line can also steer by
     // itself (chase.h), or write into the game's memory: "<field> text <address> <text>" or "<field> bytes <address> <bytes in hexadecimal>". So the name of
     // a stage that the player may choose already can become that of a later one, to see whether it runs. A pad that is not connected is "-".
-    void play(const std::filesystem::path &recorded);
+    // `going_on`: only the lines that are whole. When the PC dies, the last one can be cut off or full of zeros, and again.h does not count that one either.
+    void play(const std::filesystem::path &recorded, bool going_on = false);
+    // What that file says about the mods of its run, as for_the_recording() in mods/list.h has given it then. Empty: it says nothing.
+    const std::string &recorded_mods() const { return recorded_mods_; }
+    const std::string &recorded_fps() const { return recorded_fps_; }
     // Another program does all that, field by field (steering.h). end() is called when it wants the game to end.
     void steered(std::function<void()> end);
     // From this field on the player has the pads, whatever the file still says (again.h)
@@ -45,10 +55,11 @@ public:
     void then_use_cards(std::filesystem::path real) { real_cards_ = std::move(real); }
     void note_saves_in(std::filesystem::path file) { saves_ = std::move(file); } // what the cards hold after each save (again.h)
     double way_to_player() const; // from 0 to 1, which is reached when the player has them
+    const std::filesystem::path &cards() const { return cards_; } // the folder with the memory cards of this moment. Empty: there is none
     // The player's controllers and keyboard, and a file that gets what they send, in the form that play() reads: with the same date and memory
-    // cards, it repeats the run. While a second pad is connected, its bytes stand behind those of the first.
+    // cards, it repeats the run. While a second pad is connected, its bytes stand behind those of the first. `mods`: for recorded_mods(); empty: no line.
     void use(platform::Pads &pads) { pads_ = &pads; }
-    void record(const std::filesystem::path &file);
+    void record(const std::filesystem::path &file, const std::string &mods, const std::string &fps);
     void rumble(unsigned port, bool small, std::uint8_t large) override;
     bool read_main(std::uint32_t address, std::span<std::uint8_t> to) override;
     DateTime now() override;
@@ -78,7 +89,7 @@ private:
     std::FILE *record_ = nullptr;
     Both now_;                     // what the pads send in this field: asked once, so that a repeated run gets the same
     std::uint64_t now_field_ = ~0ull;
-    std::string written_;
+    std::string written_, recorded_mods_, recorded_fps_ = "original";
 };
 
 DateTime date_of_windows();                      // now, as the PS2's clock has it

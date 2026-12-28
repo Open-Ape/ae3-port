@@ -5,7 +5,7 @@
 #pragma once
 
 #include "motors.h"
-#include "pad_state.h"
+#include "layout.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -19,7 +19,7 @@ enum class Model { dualsense, dualshock4 };
 enum class Link { usb, bluetooth };
 
 // Nothing if it is not a report with buttons, too short, or if its check sum is wrong.
-[[nodiscard]] std::optional<Controls> read_report(Model model, Link link, std::span<const std::uint8_t> report);
+[[nodiscard]] std::optional<Reading> read_report(Model model, Link link, std::span<const std::uint8_t> report);
 
 // `counter` goes up with each one: a DualSense throws away a report with the number of the last one. `new_firmware`: a DualSense
 // from 2.36 on has a better way to imitate the old motors.

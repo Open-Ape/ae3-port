@@ -10,6 +10,7 @@ class Speed {
 public:
     // From the function for the start of a field: when the game has finished one, when its picture is on its way, and when the game goes on
     void field_ends();
+    void menu(bool opened); // the player's time in the menu is not the cost of showing the field
     void shown(bool has_picture = true, std::optional<bool> late = {}); // no picture: it is left out. Without a word about `late` it is what takes longer than a field
     // Since the start of the program: how long the thread that runs the lists and the one that draws have worked, and how often that one had to
     // wait for something from the card
@@ -33,6 +34,7 @@ private:
 
     Part part_, all_;
     std::int64_t began_ = 0, ended_ = 0;
+    std::int64_t paused_ = 0;
     double recent_ = 0, show_ = 0;
     bool has_picture_ = true;
     std::optional<bool> late_;

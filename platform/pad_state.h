@@ -19,7 +19,7 @@ struct Stick {
     bool operator==(const Stick&) const = default;
 };
 
-// Eight bytes without a hole: a controller's thread hands them to the game in one piece, without a lock.
+// Console buttons, sticks and trigger pressures after applying a layout.
 struct Controls {
     std::uint16_t buttons = 0;
     Stick right, left;
@@ -36,9 +36,8 @@ static_assert(sizeof(Controls) == 8);
 // its two parts is as long as the tilt was. Straight up, down, left and right nothing changes.
 [[nodiscard]] Stick shape_stick(double x, double y, double rest);
 
-// Takes the triggers over, with their buttons. A finger that only rests on one is not meant.
+// A trigger counts as a button in a raw report at this point. The game has its own setting.
 constexpr std::uint8_t trigger_pressed = 30; // the threshold that Microsoft gives for XInput, for all of them
-void pull_triggers(Controls& controls, std::uint8_t l2, std::uint8_t r2);
 
 // Both at the same time: the buttons of both, and of each stick the one that is tilted further.
 [[nodiscard]] Controls together(const Controls& a, const Controls& b);

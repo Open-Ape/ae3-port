@@ -1,0 +1,9 @@
+[
+  { "at": "0062A0F0", "kind": "f32", "was": 1.0, "is": "$fall", "about": "how fast you fall" },
+  { "at": "0062A0F4", "kind": "s16", "was": [10, 20, 30], "is": [10, 25, 40] },
+  { "at": "0062A0FC", "kind": "u8", "was": 1, "is": "$extra" },
+  { "at": "0062A0FD", "kind": "u8", "was": 2, "is": { "$extra": { "yes": 20, "no": 2 } } },
+  { "at": "0062A100", "kind": "f32", "was": 6.0, "is": { "$height": { "low": 7.0, "high": 9.0, "moon": 15.0 } } },
+  { "at": "0062A104", "kind": "f32", "was": { "us": 1.0, "eu": 1.2, "jp": 1.0 }, "is": 2.0, "discs": ["us", "eu"] },
+  { "at": "0062A108", "kind": "u32", "was": 4294967295, "is": 0 }
+]

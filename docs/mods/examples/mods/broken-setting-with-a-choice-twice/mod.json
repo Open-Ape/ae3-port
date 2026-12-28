@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "id": "broken-setting-with-a-choice-twice",
+  "name": "Broken setting with a choice twice",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "settings": [
+    {
+      "key": "height",
+      "kind": "choice",
+      "name": "How high",
+      "usual": "low",
+      "choices": [
+        [
+          "low",
+          "A little"
+        ],
+        [
+          "low",
+          "Less"
+        ]
+      ]
+    }
+  ]
+}

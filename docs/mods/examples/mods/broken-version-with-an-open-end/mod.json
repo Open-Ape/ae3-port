@@ -1,0 +1,7 @@
+{
+  "format": 1,
+  "id": "broken-version-with-an-open-end",
+  "name": "Broken version with an open end",
+  "version": "1.0.0-",
+  "game": "ape-escape-3"
+}

@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "id": "higher-jumps",
+  "name": "Higher jumps",
+  "version": "1.0.0",
+  "author": "Open-Ape",
+  "about": "You jump higher. This is the example for makers of mods that changes a number of the game.",
+  "game": "ape-escape-3",
+  "changes": "progress",       // it can lead to places too early, so its saves are kept apart from the normal ones
+  "settings": [
+    // What the player can choose. values.json asks for it with "$height".
+    { "key": "height", "kind": "choice", "name": "How high", "usual": "higher",
+      "choices": [["higher", "Half as high again"], ["double", "Twice as high"], ["triple", "Three times as high"]] }
+  ]
+}

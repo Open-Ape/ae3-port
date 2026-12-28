@@ -23,6 +23,13 @@ void open_log(const std::filesystem::path &file)
         throw std::runtime_error("Cannot write " + file.string() + ".");
 }
 
+void close_log()
+{
+    if (log_file)
+        std::fclose(log_file);
+    log_file = nullptr;
+}
+
 void tell(const char *format, ...)
 {
     if (!log_file)

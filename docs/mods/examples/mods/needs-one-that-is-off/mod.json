@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "needs-one-that-is-off",
+  "name": "Needs one that is off",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "needs": [
+    {
+      "id": "old-menu"
+    }
+  ]
+}

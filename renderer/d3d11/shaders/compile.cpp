@@ -52,9 +52,25 @@ int wmain(int count, wchar_t** arguments) {
                          name.c_str(), i % 2 ? "}" : "", i % 4 == 3 ? "}" : "", i % 12 == 11 ? "}" : "");
         }
         std::fprintf(header, "};\n");
+        const D3D_SHADER_MACRO slanted[]{{"TEXTURED", "4"}, {"TARGET", "0"}, {"TESTED", "0"}, {"FACTOR", "0"}, {"SLANTED", "1"}, {}};
+        compile(header, folder / "draw_pixel.hlsl", "main", "ps_5_0", slanted, "slanted");
+        // Pictures of mods: the first three rows are for TEXTURED 3 with each TARGET, the last is for 4, which has only the first
+        std::string table = "inline constexpr struct { const unsigned char* code; unsigned size; } draw_replaced[4][2][2] = {";
+        for (int i = 0; i < 16; ++i) {
+            const std::string textured = i < 12 ? "3" : "4", target = std::to_string(i / 4 % 3), tested = std::to_string(i / 2 % 2), factor = std::to_string(i % 2);
+            const D3D_SHADER_MACRO macros[]{{"REPLACED", "1"},         {"TEXTURED", textured.c_str()}, {"TARGET", target.c_str()}, {"TESTED", tested.c_str()},
+                                            {"FACTOR", factor.c_str()}, {}};
+            const auto name = "draw_replaced_" + textured + target + tested + factor;
+            compile(header, folder / "draw_pixel.hlsl", "main", "ps_5_0", macros, name);
+            table += (i % 4 ? "" : "{") + std::string(i % 2 ? "" : "{") + "{" + name + ", sizeof " + name + "}" + (i % 2 ? "}" : "") + (i % 4 == 3 ? "}," : ",");
+        }
+        std::fprintf(header, "%s};\n", table.c_str());
+        const D3D_SHADER_MACRO slanted_replaced[]{{"REPLACED", "1"}, {"TEXTURED", "4"}, {"TARGET", "0"}, {"TESTED", "0"}, {"FACTOR", "0"}, {"SLANTED", "1"}, {}};
+        compile(header, folder / "draw_pixel.hlsl", "main", "ps_5_0", slanted_replaced, "slanted_replaced");
         compile(header, folder / "copy.hlsl", "vertex", "vs_5_0", nullptr, "copy_vertex");
         for (const char* entry : {"load_colour", "load_depth", "store_colour", "store_depth", "show", "show_field", "to_alpha", "enlarge"})
             compile(header, folder / "copy.hlsl", entry, "ps_5_0", nullptr, entry);
+        compile(header, folder / "look.hlsl", "look", "ps_5_0", nullptr, "look");
         std::fprintf(header, "}\n");
     } catch (HRESULT) {
         std::fclose(header);

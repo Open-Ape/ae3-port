@@ -1,4 +1,4 @@
-#include "pad_state.h"
+#include "layout.h"
 
 #include <algorithm>
 #include <cmath>
@@ -24,9 +24,25 @@ Stick shape_stick(double x, double y, double rest) {
     return {axis(x * scale), axis(y * scale)};
 }
 
-void pull_triggers(Controls& controls, std::uint8_t l2, std::uint8_t r2) {
-    if (l2 >= trigger_pressed) controls.l2 = l2, controls.buttons |= button::l2;
-    if (r2 >= trigger_pressed) controls.r2 = r2, controls.buttons |= button::r2;
+void Reading::sticks(double lx, double ly, double rx, double ry, double rest) {
+    const auto raw = [](double v) { return axis(std::clamp(v, -1.0, 1.0)); };
+    now.left = {raw(lx), raw(ly)};
+    now.right = {raw(rx), raw(ry)};
+    usual_left = shape_stick(lx, ly, rest);
+    usual_right = shape_stick(rx, ry, rest);
+}
+
+void Reading::triggers(std::uint8_t left, std::uint8_t right) {
+    now.l2 = left;
+    now.r2 = right;
+    now.buttons = now.pressed(trigger_pressed);
+}
+
+std::uint32_t Physical::pressed(unsigned trigger) const {
+    auto held = buttons & ~std::uint32_t{button::l2 | button::r2};
+    if (l2 >= trigger) held |= button::l2;
+    if (r2 >= trigger) held |= button::r2;
+    return held;
 }
 
 Controls together(const Controls& a, const Controls& b) {

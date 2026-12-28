@@ -71,12 +71,7 @@ bool same(std::string_view a, std::string_view b) {
 } // namespace
 
 std::string_view name_of(Action action) { return actions[static_cast<std::size_t>(action)].name; }
-
-std::optional<Action> action_of(std::string_view name) {
-    for (const auto& a : actions)
-        if (same(a.name, name)) return a.action;
-    return {};
-}
+std::uint16_t button_of(Action action) { return actions[static_cast<std::size_t>(action)].bit; }
 
 std::optional<std::uint8_t> key_of(std::string_view name) {
     if (name.size() == 1 && plain.find(large(name[0])) != plain.npos) return static_cast<std::uint8_t>(large(name[0]));

@@ -5,12 +5,13 @@ Everything between Windows and the port that is neither picture nor file. Only W
 | File | What |
 |---|---|
 | `pads.*` | `Pads`: what the program uses. The two pads of the console, from whatever is plugged in, and the keyboard |
-| `pad_state.*` | A pad's state in 8 bytes; the form of the sticks, the triggers, and the way into `ae3::Pad` |
+| `pad_state.*`, `layout.*` | Physical reports, stick and trigger response, button layout and the way into `ae3::Pad` |
+| `ports.*`, `controllers_list.*` | Who plays with which controller, and the launcher's live list |
 | `switch2.*`, `switch2_setup.h`, `switch2_controllers.*` | Nintendo Switch 2 Pro Controller over USB. WinUSB starts reports, HID carries buttons, sticks and rumble |
 | `sony.*` | The reports of DualSense and DualShock 4 as bytes, both ways, by USB and Bluetooth |
 | `sony_controllers.*` | Finds and opens these two; a thread for each one waits for its reports |
 | `polled_controllers.*`, `gaming_input.cpp` | Xbox controllers (XInput), and all others that `Windows.Gaming.Input` has a layout for |
-| `motors.h`, `ports.h`, `controller.*`, `keyboard.*` | When rumble starts and stops; who is player 1; what all controllers have in common; the keys |
+| `motors.h`, `controller.*`, `keyboard.*` | Rumble, the shared controller interface and the keyboard |
 | `speaker.*` | `Speaker`: what the program uses. The thread that feeds the sound card |
 | `sound_stream.*` | The buffer between the game's clock and the card's: speed, filter, fades. Knows neither device nor clock |
 | `wasapi.cpp`, `sound_format.*`, `sound_device.h` | Windows' side of it, and the card's format |
@@ -22,17 +23,17 @@ Everything between Windows and the port that is neither picture nor file. Only W
 ```cpp
 auto settings = platform::Settings::load(folder / "ae3-port.ini"); // show settings.complaints to the player
 platform::Speaker speaker(settings.volume / 100.0, settings.mute, platform::make_windows_sound, 1001.0 / 60000); // seconds of a picture; 1.0 / 50 with the European version
-platform::Pads pads({.keys = settings.keys, .in_background = settings.controllers_in_background});
+platform::Pads pads({.settings = &settings}); // settings must outlive pads
 
-// ae3::Outside
-ae3::Pad pad(unsigned port) override { return pads.read(port); }
-void rumble(unsigned port, bool small, std::uint8_t large) override { pads.rumble(port, small, large); }
+// At the first request for a live pad in a field
+const auto live = pads.read_both();
 
 // after each picture
 speaker.push(second_processor->take_sound());
 ```
 
-- All calls belong to the game's thread and return at once. No device is asked in them.
+- The game's thread reads both ports once per field, applies live settings and merges the keyboard into player 1.
+  `World::pad` records the result in the usual six bytes per pad. Replay uses those bytes directly. Neither path waits for a device.
 - `rumble` has to be repeated: an order counts for one second. The game's pad driver sends the motors' values with every picture anyway.
 - The window needs no connection to this. The focus is taken from Windows (the window in front belongs to this program), and
   the keyboard is read as it is at the moment, because `renderer::Window` only tells when a key goes down.
@@ -41,14 +42,61 @@ speaker.push(second_processor->take_sound());
 
 ## Controllers
 
-**Ports.** The first controller that sends something (a button, or a stick at least half way) is port 1, the next one port 2.
-It keeps its port until it is gone. The keyboard always belongs to port 1 as well, so port 1 is always connected. A Sony controller
-that is charged by cable while it plays by radio is there twice; its radio address shows that it is the same one, and it gets one port.
+**Choose a controller.** In `[controllers]`, set `player1` and `player2` to `automatic`, `none` or an ID from the list.
+Automatic gives the first open place to the first controller used, by a button or a stick at least halfway. It stays there until unplugged.
+A fixed controller gets its place even when untouched. While it is away that place works like automatic. When it comes back, whoever played there gets
+the other place, if that is free, with the next thing they press. The keyboard always stays with player 1.
+
+**Live list.** `pads.devices()` returns physical buttons, trigger travel and calibrated stick positions before the layout and dead zones, even for unassigned pads.
+The assignments come from the last game poll. `ae3-port --controllers json` prints the same list, without the players, as one UTF-8 JSON object per line.
+The first line can contain an empty list while Windows looks for devices. Changes follow at most 60 times a second. Close standard input to stop it.
+Stick coordinates run from 0 to 255, centred at 128, with right and down positive. A trigger counts as a physical button from 30.
+
+**Identity.** The ID of a Sony controller comes from its radio address: the same by cable, by radio and on another plug. A Switch 2 controller, and one without an address, has its device path instead.
+Windows.Gaming.Input supplies a local ID. These numbers and paths are hashed. XInput only gives a slot, so its ID can follow a different pad after a reconnect.
+XInput and Windows.Gaming.Input report the connection as `other`.
+
+**One controller, two connections.** A Sony controller that plays by radio and gets a cable is there twice, with the same address. Both connections share one place.
+The one in use stays in use until it is gone or silent for half a second. Then the other one goes on in the same field. In the list the spare one comes last, without a player, and `same_as` holds the ID of both.
+
+**Copies.** Steam, DS4Windows and others show a controller a second time, usually as one for the Xbox. Nothing tells for sure which one it copies, and it can also belong to a friend who plays from far away.
+So two different devices never become one, and nobody loses a place to such a rule. But what a program makes up gets a *free* place only with a press of its own: a button that goes down while no real
+controller has pressed anything from 0.1 seconds before to 0.05 seconds after it. The same holds for a real controller while a copy already plays.
+
+- A device is made up if a bus that exists only as software (`ROOT\...`) stands on top of it in Windows' device tree.
+- Steam's controllers exist only inside of the program that it has started, but their XInput slots tell a number of Valve's (28DE:11FF).
+- For all other slots XInput does not tell which device is behind them. They all count as made up while more of them are taken than devices are plugged in for XInput.
+- Without a real controller beside them, those that are made up get their places like all others.
+
+A copy that comes more than 0.1 seconds late can still take the second place, and so can one that presses a button over and over while the player holds it.
+For playing alone, set `player2 = none`.
+
+**Layouts.** Each line names a console button and one or more physical alternatives. A model section overrides only the lines in it.
+The model names are `dualsense`, `dualshock4`, `switch2`, `xbox` and `other`.
+
+```ini
+[controller]
+cross = circle
+circle = cross
+
+[controller switch2]
+r1 = r1 gr
+l2 = l2 gl
+```
+
+Keep a binding for cross, circle, Start and all four directions. The layout for all controllers may use a button that only some of them have, like `cross = touchpad`.
+If that leaves another model without one of these seven, this model has the usual layout, so that nobody is locked out of the game's menus. The port menu reads the physical directions and bottom and right face buttons
+even when the game uses different bindings. The game still shows its original button hints. Sony reports PS as `home`, the pad click as `touchpad`
+and, on full DualSense reports, the microphone button as `mute`. Some system buttons are reserved by Windows or Steam.
+
+In `[controllers]`, `swap_sticks = yes` exchanges sticks first. `dpad_stick = left` or `right` then exchanges the mapped directional buttons
+with that stick. Half travel on each axis counts as a direction. Opposite directions cancel when turned into a stick.
+The game's own option can reverse the vertical camera direction. The port has no setting for that: turning the stick itself round would also reverse gadgets, movement and menus.
 
 **Nintendo Switch 2 Pro Controller.** Connect it by USB and press a button. The driver matches only 057e:2069.
 B, A, Y and X follow the positions of cross, circle, square and triangle. Minus and plus are Select and Start.
 L and R are L1 and R1, ZL and ZR are digital L2 and R2, and the stick clicks are L3 and R3.
-Home, Capture, C, GL and GR are unused. Bluetooth, Joy-Con 2 and the original Switch Pro Controller are outside this driver.
+Home, C, GL and GR can be bound. Capture is unused. Bluetooth, Joy-Con 2 and the original Switch Pro Controller are outside this driver.
 
 Windows must expose the gamepad on interface 0 and WinUSB on interface 1. The two paths are matched by their USB parent.
 Setup waits until no old answer is on its way any more, and gives up after 16 of them. Then it asks one question after another. If an answer about the calibration is missing, it
@@ -57,7 +105,7 @@ controller is used without the rest of its calibration: a stick that has told no
 From the calibration come the centre and the travel of each stick, those of the user before those of the factory. The middle values are 2048 for both. Only 64-byte reports with ID 5 are accepted. The small motor drives the high
 frequency and the large motor the low frequency on both sides. While active, the wave is refreshed about every 12 ms.
 
-**Sticks.** The controllers of today move in a circle, so in a corner both axes stay short. A DualShock 2 comes (nearly) to
+**Original sticks.** The controllers of today move in a circle, so in a corner both axes stay short. A DualShock 2 comes (nearly) to
 the end of both. Here a tilt is made longer without changing its direction, until the longer axis shows how far the stick is tilted:
 a circle becomes a square. Straight directions keep all their steps. The same rule serves all controllers, because it
 is exact for a circle and stops at the end for sticks that come further. What it is based on, from three recorded sessions
@@ -76,11 +124,16 @@ modern sticks by a third for this reason (they stretch every direction and cut o
 **Rest.** Within 6.5 % of the way (Sony) or 8 % (all others) a stick is at 128. Behind that it begins at 128 without a jump. Microsoft
 recommends 24 % for XInput; the game has a dead zone of its own.
 
-**Triggers.** Their way is the pressure of L2 and R2, from 30 of 255 on (Microsoft's threshold); below it they are not pressed. Every other
-button gives 255. The game loads the driver without pressures (see `services/README.md`), so today it never sees them.
+**Direct sticks.** `stick = original` keeps the response above. The game then ignores the first 45 of 120 steps in every direction and stretches the rest.
+`stick = direct` begins where the game begins: a tilt behind the place of rest becomes `45 + 0.625 × tilt`, at most 120, in the same direction. So the game feels the first step
+already, half a tilt as half a tilt and the end as the end, also in the corners. The place of rest stays, because untouched sticks do not lie still in the middle (see the table), and the hero would walk by himself.
+Who gets a place and what counts as a direction for `dpad_stick` goes by the tilt itself, not by this answer. The ring in the menu is the part of the way that does nothing.
 
-**Rumble.** The large motor gets the game's 0 to 255, the small one is on or off. It stops with the game's order, without the
-focus, one second after the last order, and when the program ends in an orderly way. The order to stop is sent twice, because by radio one can get lost.
+**Triggers.** `trigger = 30` sets the point where the game counts a pull, from 1 to 255. Remapped triggers keep their pressure.
+A digital button bound to a trigger gives 255. The game loads the driver without pressures (see `services/README.md`), so today it never sees them.
+
+**Rumble.** `rumble = 100` scales both motors from 0 to 100 percent. The game orders 0 to 255 on the large motor and on or off on the small one.
+Rumble stops with the game's order, without the focus, one second after the last order, and when the program ends in an orderly way. The order to stop is sent twice, because by radio one can get lost.
 
 **Threads.** One looks for new Sony and Switch 2 controllers (when Windows announces a device, and every 5 seconds). One owns XInput and
 `Windows.Gaming.Input`: it asks connected ones every 2 ms and looks into empty places every 3 seconds. Each Sony and Switch 2 controller has its own thread. If one
@@ -127,8 +180,14 @@ nothing is learned about the clocks. When 55 ms have been played once more and s
 A sound that has just ended does not come back: the silence behind it (2 ms are enough) stays, for each side by itself, because on the other one something else may go
 on. If it was only a pause between two beats, the next one is missing, as it would be in a gap.
 
+**Other speeds.** When the player has chosen another speed, `stretch()` puts the sound together from pieces of 20 ms. Each begins up to 20 ms later than it is due, where
+10 ms of it look most like what follows the piece before, and a fade of 10 ms leads into it. How far apart they lie goes by the pace at which the game's sound really comes, so
+a PC that is slower than the wish has no holes. What waits already is cut as well, so the new speed is heard at once; back at 100 % one more such fade leads into the plain
+samples. The pitch stays. It costs 0.06 ms for each 10 ms of sound.
+
 **Gaps.** The last 2.7 ms are held back. If nothing new has come and nothing may be played again, they fade out, and when enough waits again it fades in.
 Samples are left out only in silence, or behind a fade: when more than 100 ms too much waits, or 20 ms in the half second after the card had a gap.
+While nobody can hear the sound, as in the port's menu, neither gaps nor repeats are counted.
 
 **Devices.** The default device of Windows, with its own rate and format (float, 16, 24, 32 bits; one speaker to eight). When another one is chosen,
 the sound fades out on the old one and starts on the new one. Without a device the sound is thrown away and the game runs on; a
@@ -139,13 +198,16 @@ new one is taken when Windows announces it, or at the latest after two seconds. 
 ## Settings
 
 `ae3-port.ini` holds everything that a player may change: disc image, memory cards, date, log folder, sound, picture, controllers and keys; and, at the end, the options of the
-command line that are for tests. It is written with explanations if it is not there. After that only one line is ever changed: `disc`, when the program has asked for the image
-(`Settings::remember_disc`). A line that is not understood is ignored and named:
+command line that are for tests. It is written with explanations if it is not there. After that only single values are ever changed: `disc`, when the program has asked for the image
+(`Settings::remember_disc`), and what the player chooses in the port's menu (`Settings::save_changes`) or in the launcher. Both functions read the file again, change only these lines, write
+the new text into `ae3-port.ini.saving` and put that in the place of the old file. While one program has this second file open, no other one saves: the launcher keeps to that as well. If the
+file is busy they try again for a second, and one that cannot be read stays as it is. A line that is not understood is ignored and named:
 `line 4: volume has to be a number from 0 to 100, not "loud"`. A key that stands at two buttons presses both, and is named as well.
 Notes begin with `;` or `#`. They can stand in a line of their own and behind a value that is a number, a yes or no, or one of a few words. Behind a path or another text there can be none,
 because folders may have such names; a text in quotes ends with the second one.
 
-`disc` can be the American, the European or the Japanese version. `pal_disc`, `jp_disc` and what stands below them in the file are for the American one only, see `docs/regional-content.md`.
+`disc` can be the American, the European or the Japanese version. `pal_disc`, `jp_disc` and what stands below them in the file are for the American one only, but for
+`jp_disc`: mods can take files from that image with the European one as well, see `docs/regional-content.md`.
 
 ## Tests
 
@@ -157,6 +219,12 @@ ctest --test-dir build/platform --output-on-failure -j 3
 
 None of them needs a device or makes a sound; together they take about half a minute. `test_sound` also runs in parts: `filter`, `stop`, `slow`, `faster`, `slower`, `screens`, `speaker`,
 and for the European version `european`, `european_slow` and `european_hours`.
+
+`platform_input` checks all 65,536 stick positions with the game's own formula, and plays through some evenings with made-up controllers: two players who press the same at the same time, controllers that come,
+go and fall silent, copies from other programs, two connections, and other threads that ask for the list meanwhile.
+`platform_tempo` puts tones and noise through every change from one speed to another: no click, no hole, the same pitch, also on a PC that is slower than the wish.
+`platform_comfort` compares the words, limits and usual values of the settings (`setting_words.cpp`) with what the file and the list for the launcher say.
+The runtime test `program_recorded_input` records a two-player layout and a disconnect, then replays with the default settings.
 
 Two programs try the real devices and are not part of the tests:
 `try_speaker [seconds] [stall]` plays zeros on the default device and ends at once if a sample is not zero; with `stall` it holds the sound thread for 60 ms and later
@@ -191,13 +259,15 @@ Two people have played with a DualSense, for more than eleven hours in all, and 
 low and high frequency pulses in a diagnostic build. To check the mapping, run `try_pads 60 rumble` and press B and ZR separately.
 Check both sticks, unplug and reconnect, then try a second controller. Those steps still need a physical test. The
 reports are built from public descriptions, and the tests are made from the same descriptions, so a mistake in them would not show. To try with
-`try_pads 60 rumble`: DualSense and DualShock 4 by cable and by Bluetooth, an Xbox controller by cable (it must appear once), unplugging in the middle of a rumble,
+`try_pads 60 rumble`: DualSense and DualShock 4 by cable and by Bluetooth, an Xbox controller by cable (it must appear once), Steam and DS4Windows beside a real controller (its copy must not become player 2), unplugging in the middle of a rumble,
 and the feeling of the sticks' corners. On the sound side: a card with another rate than 48,000, a real change of the default device, and headphones by Bluetooth.
 
 ## Credit
 
 - reape3 (GPL-3.0), `ps2_pad.cpp`: the idea that the controller somebody uses is the right one, not the first in the list, because an empty virtual one often comes first.
-  Its sound buffer (`ps2_spu2_playback.h`) was read; it stretches time by overlapping pieces, this one changes the speed. No code was taken.
+  Its sound buffer (`ps2_spu2_playback.h`) was read; it stretches time by overlapping pieces. At the usual speed this one plays a little faster or slower instead, and
+  at other speeds it overlaps pieces too, by a published method (WSOLA, see `CREDITS.md`). No code was taken.
 - SDL's Switch 2 driver describes the USB commands, calibration, input layout and rumble encoding. See `CREDITS.md`.
 - The Linux driver `hid-playstation.c` and SDL describe the reports of Sony's controllers. No code was taken.
+- SDL's XInput driver: the function that tells which slots are Steam's. No code was taken.
 - PCSX2 and DuckStation: that a DualShock 2 reaches the corners.

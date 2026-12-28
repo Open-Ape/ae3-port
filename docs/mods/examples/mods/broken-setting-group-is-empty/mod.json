@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "id": "broken-setting-group-is-empty",
+  "name": "Broken setting group is empty",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "settings": [
+    {
+      "key": "extra",
+      "kind": "tick",
+      "name": "Extra",
+      "group": " ",
+      "usual": true
+    }
+  ]
+}

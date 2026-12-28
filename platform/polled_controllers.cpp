@@ -16,14 +16,14 @@ constexpr double between_looks = 3.0;      // for empty places, in case Windows 
 
 class XinputController final : public Polled {
 public:
-    explicit XinputController(DWORD index) : Polled("Xbox controller"), index_(index) {}
+    explicit XinputController(DWORD index) : Polled("Xbox controller", "xbox", "other", std::to_string(index + 1)), index_(index) {}
     void poll(bool focused) override {
         XINPUT_STATE state{};
         if (XInputGetState(index_, &state) != ERROR_SUCCESS) return leave();
         const auto& g = state.Gamepad;
         publish(from_xinput(g.wButtons, g.bLeftTrigger, g.bRightTrigger, g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY));
         if (const auto force = force_due(focused)) {
-            XINPUT_VIBRATION v{static_cast<WORD>(force->large * 257), static_cast<WORD>(force->small ? 0xFFFF : 0)};
+            XINPUT_VIBRATION v{static_cast<WORD>(force->large * 257), static_cast<WORD>(force->small * 257)};
             XInputSetState(index_, &v);
         }
     }
@@ -32,9 +32,21 @@ private:
     DWORD index_;
 };
 
+// Steam makes its controllers inside of the program that it has started, so that Windows knows no device of them. But XInput's library can tell the maker and
+// the model behind a place, with a function that has a number instead of a name (since Windows 8), and Steam gives the numbers of its own. As in SDL.
+bool made_by_steam(DWORD place) {
+    struct Answer {
+        XINPUT_CAPABILITIES usual;
+        WORD maker, model, unknown[4];
+    } answer{};
+    using Ask = DWORD(WINAPI*)(DWORD always_one, DWORD place, DWORD flags, Answer*);
+    static const auto ask = reinterpret_cast<Ask>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"xinput1_4.dll"), MAKEINTRESOURCEA(108))));
+    return ask && ask(1, place, 0, &answer) == ERROR_SUCCESS && answer.maker == 0x28DE && answer.model == 0x11FF;
+}
+
 } // namespace
 
-Controls from_xinput(std::uint16_t buttons, std::uint8_t l2, std::uint8_t r2, std::int16_t lx, std::int16_t ly, std::int16_t rx,
+Reading from_xinput(std::uint16_t buttons, std::uint8_t l2, std::uint8_t r2, std::int16_t lx, std::int16_t ly, std::int16_t rx,
                      std::int16_t ry) {
     using namespace button;
     constexpr struct {
@@ -44,16 +56,15 @@ Controls from_xinput(std::uint16_t buttons, std::uint8_t l2, std::uint8_t r2, st
              {XINPUT_GAMEPAD_LEFT_THUMB, l3},       {XINPUT_GAMEPAD_RIGHT_THUMB, r3},        {XINPUT_GAMEPAD_LEFT_SHOULDER, l1},
              {XINPUT_GAMEPAD_RIGHT_SHOULDER, r1},   {XINPUT_GAMEPAD_A, cross},               {XINPUT_GAMEPAD_B, circle},
              {XINPUT_GAMEPAD_X, square},            {XINPUT_GAMEPAD_Y, triangle}};
-    Controls c;
+    Reading reading;
     for (const auto& b : same)
-        if (buttons & b.theirs) c.buttons |= b.ours;
-    pull_triggers(c, l2, r2);
+        if (buttons & b.theirs) reading.now.buttons |= b.ours;
+    reading.triggers(l2, r2);
     const auto part = [](std::int16_t v) { return v / (v < 0 ? 32768.0 : 32767.0); };
     // Microsoft recommends 0.24 of the way as dead. The game has a dead zone itself, so this is only what a worn stick needs.
     constexpr double rest = 0.08;
-    c.left = shape_stick(part(lx), -part(ly), rest); // up is positive here
-    c.right = shape_stick(part(rx), -part(ry), rest);
-    return c;
+    reading.sticks(part(lx), -part(ly), part(rx), -part(ry), rest); // up is positive here
+    return reading;
 }
 
 bool served_already(const std::vector<std::wstring>& paths, unsigned vendor, unsigned product) {
@@ -93,14 +104,24 @@ void PolledControllers::run() {
     for (;;) {
         if (const auto now = seconds(); now - looked > (soon ? 0.7 : between_looks)) {
             looked = now, soon = std::max(0, soon - 1);
+            std::vector<std::shared_ptr<Polled>> fresh;
             for (DWORD i = 0; i < places.size(); ++i) {
                 serve(); // whoever plays must not wait for the search
                 XINPUT_STATE state{};
                 if ((places[i] && !places[i]->gone()) || XInputGetState(i, &state) != ERROR_SUCCESS) continue;
-                active.push_back(places[i] = std::make_shared<XinputController>(i));
-                found_(places[i]);
+                fresh.push_back(places[i] = std::make_shared<XinputController>(i));
             }
             const auto paths = hid_paths();
+            // Of all others it is not known which device is behind which place. But when more places are taken than devices are plugged in for XInput,
+            // a program makes one of them up, and it can be any of them.
+            std::array<bool, XUSER_MAX_COUNT> steam{};
+            std::ptrdiff_t unknown = 0;
+            for (DWORD i = 0; i < places.size(); ++i)
+                if (places[i] && !places[i]->gone()) steam[i] = made_by_steam(i), unknown += !steam[i];
+            const auto plugged_in = std::ranges::count_if(paths, [](const auto& path) { return path.find(L"ig_") != path.npos && !made_up(path); });
+            for (DWORD i = 0; i < places.size(); ++i)
+                if (places[i]) places[i]->set_made_up(steam[i] || unknown > plugged_in);
+            for (auto& c : fresh) active.push_back(c), found_(c);
             serve();
             for (auto& other : others.look([&](unsigned v, unsigned p) { return served_already(paths, v, p); })) active.push_back(other), found_(other);
         }

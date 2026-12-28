@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "id": "needs-an-earlier-test-version",
+  "name": "Needs an earlier test version",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "needs": [
+    {
+      "id": "test-version",
+      "from": "2.0.0-beta.2"
+    }
+  ]
+}

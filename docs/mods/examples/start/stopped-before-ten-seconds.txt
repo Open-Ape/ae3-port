@@ -1,0 +1,8 @@
+bad starts 0
+port 0.1.4, 2026-12-27 21:30:00
+mods moon-jump 1.0.0, shared-menu 1.2.0
+begins
+loads moon-jump
+loads shared-menu
+loaded
+stopped moon-jump

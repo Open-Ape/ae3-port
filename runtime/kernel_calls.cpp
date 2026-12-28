@@ -330,7 +330,8 @@ const Door functions[] = {
      }},
 };
 
-Address long_jump = 0x0042B978; // void longjmp(jmp_buf, int): setjmp returns once more, never with 0
+constexpr Address american_long_jump = 0x0042B978; // void longjmp(jmp_buf, int): setjmp returns once more, never with 0
+Address long_jump = american_long_jump;
 
 Address first_door;
 std::vector<const Door *> by_address; // from the first door on, one for every 8 bytes
@@ -359,7 +360,7 @@ void answer(GameCall &call)
 
 } // namespace
 
-void answer_kernel_calls(const GameMap &map)
+void answer_kernel_calls(const GameMap &map, Jumps &jumps)
 {
     kernel_bytes.assign(kernel_memory.size(), 0);
     text_line = 0;
@@ -374,15 +375,28 @@ void answer_kernel_calls(const GameMap &map)
         if (by_address.size() <= index)
             by_address.resize(index + 1);
         by_address[index] = &door;
-        write_watch(here, answer);
+        jumps.answer(here, answer);
     }
     for (const Door &door : functions)
         if (const Address here = map.places.here(door.address); map.find(here)) {
             functions_here[here] = &door;
-            write_watch(here, answer);
+            jumps.answer(here, answer);
         }
     if (map.find(long_jump))
-        write_watch(long_jump, answer);
+        jumps.answer(long_jump, answer);
+}
+
+std::vector<Address> closed_for_mods()
+{
+    constexpr Address call_destructors = 0x00100000, destroy = 0x00628234; // they run around the whole program
+    constexpr Address loop_that_waits = 0x004388F8;                        // sceSifGetSreg
+    std::vector<Address> all{american_long_jump, call_destructors, destroy, loop_that_waits};
+    for (const Door &door : doors)
+        all.push_back(door.address);
+    for (const Door &door : functions)
+        all.push_back(door.address);
+    std::sort(all.begin(), all.end());
+    return all;
 }
 
 } // namespace ae3

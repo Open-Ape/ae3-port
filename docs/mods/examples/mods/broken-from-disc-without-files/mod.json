@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "broken-from-disc-without-files",
+  "name": "Broken from disc without files",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "from_disc": {
+    "disc": "jp",
+    "files": [],
+    "what": "Nothing"
+  }
+}

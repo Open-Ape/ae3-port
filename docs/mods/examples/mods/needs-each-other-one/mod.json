@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "needs-each-other-one",
+  "name": "Needs each other one",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "needs": [
+    {
+      "id": "needs-each-other-two"
+    }
+  ]
+}

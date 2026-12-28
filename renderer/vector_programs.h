@@ -30,6 +30,8 @@ public:
     // Only to start in the middle of the game: VU1's registers VF0 to VF31. The movie program keeps its constants there
     // from one start to the next.
     void restore(std::span<const std::array<std::uint32_t, 4>, 32> registers);
+    VectorPrograms(const VectorPrograms& from, std::span<std::uint8_t> data, Packets& packets);
+    void moved(bool yes) { moved_ = yes; } // for a picture between two steps, see vu::Output
 
 private:
     struct State; // the types of game/vu stay out of this header
@@ -37,6 +39,7 @@ private:
     std::span<std::uint8_t> data_;
     Packets& packets_;
     std::unique_ptr<State> state_;
+    bool moved_ = false;
 };
 
 } // namespace renderer

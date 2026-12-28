@@ -1,8 +1,9 @@
 // Damaged lists: whatever is wrong with a list, it has to end with a message, and the objects that ran it have to be good
 // for the next one. Takes a list apart as far as it needs to know what to damage: tags of the DMA chain, commands,
 // packet tags, registers of the GS. Most use comes from a build with the address sanitizer.
-//   fuzz <seconds> [seed=1] [rounds=0] [on=count|software|card] [nocases] [case=<name>] [folder]...
+//   fuzz <seconds> [seed=1] [rounds=0] [on=count|software|card] [nocases] [case=<name>] [textures=<folder>] [folder]...
 // A folder is one list of a recorded picture (pictures/<field>/kick0) or a film. Without one every list is made up.
+// `textures`: pictures of a mod for textures of the recorded lists. The card draws with them, whatever a damaged list does with a texture.
 // A round has its own objects and its own seed, which is printed: `seed=<that> rounds=1` repeats it alone.
 #include "film.h"
 #include "software.h"
@@ -10,6 +11,7 @@
 #ifdef _WIN32
 #include "d3d11.h"
 #include "device.h"
+#include "replacements.h"
 
 #include <psapi.h>
 #endif
@@ -536,6 +538,7 @@ ID3D11Device* card() {
     static const auto device = make_device("warp", false);
     return device.Get();
 }
+std::shared_ptr<Replacements> pictures; // null without `textures`
 std::size_t memory_used() {
     PROCESS_MEMORY_COUNTERS counters{};
     return K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof counters) ? counters.PeakPagefileUsage : 0;
@@ -584,8 +587,9 @@ void round(std::uint64_t seed, const std::vector<std::unique_ptr<Start>>& starts
 #ifdef _WIN32
     Direct3D11* direct = nullptr;
     if (on == On::card) {
-        auto made = std::make_unique<Direct3D11>(card(), *memory, r.of({1, 1, 1, 2}));
+        auto made = std::make_unique<Direct3D11>(card(), *memory, r.of({1, 1, 1, 2}), true, pictures);
         direct = made.get(), backend = std::move(made), pixels = 1 << 23;
+        if (r.one_in(4)) direct->set_slanted(r.of({2, 16}));
     }
 #endif
     if (!backend) backend = std::make_unique<Counting>();
@@ -891,6 +895,9 @@ int main(int count, char** arguments) try {
         else if (text == "on=count") on = On::count;
         else if (text == "on=software") on = On::software;
         else if (text == "on=card") on = On::card;
+#ifdef _WIN32
+        else if (text.starts_with("textures=")) pictures = std::make_shared<Replacements>(Replacements::Options{.folders = {text.substr(9)}, .out = {}, .area = {}});
+#endif
         else starts.push_back(std::make_unique<Start>(recorded(text)));
     }
     int wrong = 0;
@@ -933,6 +940,13 @@ int main(int count, char** arguments) try {
                 static_cast<unsigned long long>(number), passed(), static_cast<unsigned long long>(lists_run),
                 static_cast<unsigned long long>(lists_failed), slowest, memory_used() >> 20);
     for (const auto& [text, times] : endings) std::printf("%8llu  %s\n", static_cast<unsigned long long>(times), text.c_str());
+#ifdef _WIN32
+    if (pictures) {
+        const auto report = pictures->report();
+        for (const auto& line : report.front()) std::printf("%s\n", line.c_str());
+    }
+    pictures.reset(); // before the device
+#endif
     return wrong != 0;
 } catch (const std::exception& error) {
     std::cerr << "fuzz: " << error.what() << '\n';

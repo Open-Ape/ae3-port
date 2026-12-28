@@ -13,6 +13,7 @@ struct Range {
     Address start, end; // end does not belong to it
     constexpr std::uint32_t size() const { return end - start; }
     constexpr bool contains(std::uint64_t address) const { return address >= start && address < end; }
+    constexpr bool contains(std::uint64_t address, std::uint64_t bytes) const { return contains(address) && bytes <= end - address; }
 };
 
 inline constexpr Range null_range{0, 0x00010000};         // never mapped; reads give 0, writes do nothing (faults.h)
@@ -20,9 +21,17 @@ inline constexpr Range ram{0x00100000, 0x02000000};       // main memory
 inline constexpr Range ram_second{0x20100000, 0x22000000}; // the same memory: the uncached views of the PS2
 inline constexpr Range ram_third{0x30100000, 0x32000000};
 inline constexpr Range scratchpad{0x70000000, 0x70004000};
-inline constexpr Range image_range{0x03000000, 0x05000000}; // the compiled game
+inline constexpr Range image_range{0x03000000, 0x05000000}; // the compiled game, which ends below 0x03900000, and
+inline constexpr Range mods_range{0x04000000, 0x04800000};  // the code of mods, with its variables. Behind that lie corrected functions (program/patches.h)
 inline constexpr Range stack_range{0x05000000, 0x06000000}; // stacks of the game's threads
 inline constexpr Range entry_range{0x06000000, 0x06100000}; // where game code enters the runtime
+
+// Extra room for the game's drawing commands, only at the request of a mod. DMA takes the low 27 bits. The game writes
+// through both views. They stay reserved and empty until the first request.
+inline constexpr Range drawing_range{0x06800000, 0x07800000};
+inline constexpr Range drawing_third{0x36800000, 0x37800000};
+Range drawing_memory(); // what has been made usable, in the first view. On the game's thread, as is the collection of lists
+bool make_drawing_room(Address bytes); // per picture, for both pictures
 
 template <class T = std::uint8_t> T *at(std::uint64_t address)
 {

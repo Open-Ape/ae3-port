@@ -1,0 +1,60 @@
+{
+  "format": 1,
+  "id": "new-game-plus",
+  "name": "New Game Plus",
+  "version": "1.0.0",
+  "author": "Open-Ape",
+  "game": "ape-escape-3",
+  "discs": [
+    "us",
+    "eu",
+    "jp"
+  ],
+  "changes": "mode",
+  "from_disc": {
+    "disc": "jp",
+    "files": [
+      "stage/arabian_d",
+      "stage/asia_c",
+      "stage/tomo_d",
+      "stage/travel_c"
+    ],
+    "without": [
+      "stage/asia_c/text.bin"
+    ],
+    "what": "Four cut rooms (pirate harbor, fishing village, vent tunnel, twins' room)",
+    "needed": false
+  },
+  "about": "Adds a second story to the main menu: the whole game with cut content restored and finished. New Game stays the original.",
+  "settings": [
+    {"key": "carry", "group": "Your new story", "kind": "choice", "name": "What comes along", "usual": "nothing",
+     "choices": [["nothing", "Nothing"], ["gear", "Gadgets and morphs"], ["collection", "Gadgets, morphs, coins and purchases"], ["password", "All gear, mini games, DVDs and 9,999 coins"]],
+     "about": "Start empty, bring gear or purchases from your last story, or get all gear without a save. Three extra R.C. Cars stay in the shop."},
+    {"key": "faces", "group": "What is in it", "kind": "tick", "name": "New faces", "usual": true,
+     "about": "Seven extra monkeys. With the hall and Lost places you can find 16 in all. They never block the finale."},
+    {"key": "lost", "from_disc": true, "group": "What is in it", "kind": "tick", "name": "Lost places", "usual": true,
+     "about": "Not included without the Japanese disc: Four cut rooms (pirate harbor, fishing village, vent tunnel, twins' room). Everything else works with the disc you have."},
+    {"key": "hall", "group": "What is in it", "kind": "tick", "name": "The hall in the space station", "usual": true,
+     "about": "A robot boxing match and three monkeys behind the ring's great door. With New faces, catch the whole film crew for 100 coins."},
+    {"key": "battles", "group": "What is in it", "kind": "tick", "name": "Bigger battles", "usual": true,
+     "about": "Three robot machines each drop coins the first time you break them. A tank, a blue phone and 30 coins wait in the snow."},
+    {"key": "aki", "group": "What is in it", "kind": "tick", "name": "Aki's gadgets", "usual": true,
+     "about": "Eight blue phone spots, three energy machines and a wheel that drops ten coins."},
+    {"key": "world", "group": "What is in it", "kind": "tick", "name": "A livelier world", "usual": true,
+     "about": "Fireworks over the castle, arrows on the road, a kite that flies, and other small touches."},
+    {"key": "fights", "group": "What is in it", "kind": "tick", "name": "Robot taunts and dragon moves", "usual": true,
+     "about": "Some robots taunt you at the edge of their territory. White's dragon can flinch and sneeze."},
+    {"key": "sounds", "group": "What is in it", "kind": "tick", "name": "Missing sounds", "usual": true,
+     "about": "Hear car jumps, a fishing splash and the robot's boost returning. The last coin digit slides into place."},
+    {"key": "survival", "group": "Extras", "kind": "tick", "name": "Survival on the title screen", "usual": true,
+     "about": "Play it before you finish the story. You have all gadgets and morphs, and no spare lives."},
+    {"key": "second_pad", "group": "Extras", "kind": "tick", "name": "Mesal Gear Solid for two", "usual": false,
+     "about": "Player two taps the D-pad to pick the final boss's attacks. Wait two seconds and the boss chooses."},
+    {"key": "sunlight", "group": "Extras", "kind": "tick", "name": "Sunlight in Hide-N-Seek Forest", "usual": false,
+     "about": "Sunlight shines through the trees. You may see gaps in the light."},
+    {"key": "trials", "group": "Extras", "kind": "tick", "name": "Time Attack ahead of the story", "usual": false,
+     "about": "On the Warp Pad, pick a later stage and press Start. You borrow all gear, and nothing from the race is kept."},
+    {"key": "sight", "group": "Extras", "kind": "tick", "name": "Monkeys see 25% farther", "usual": false,
+     "about": "Monkeys can spot you sooner during the story."}
+  ]
+}

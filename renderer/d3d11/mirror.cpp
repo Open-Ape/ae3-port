@@ -1,10 +1,11 @@
 #include "mirror.h"
 
 #include "bytes.h"
+#include "texture_sum.h"
 
 #include <algorithm>
-#include <array>
 #include <cstring>
+#include <unordered_map>
 
 namespace renderer::d3d11 {
 namespace {
@@ -41,30 +42,6 @@ void put_block(Memory& memory, const Picture& p, std::uint32_t index) {
     const auto x1 = std::min<std::uint32_t>(x0 + size.width, a.x + a.width), y1 = std::min<std::uint32_t>(y0 + size.height, a.y + a.height);
     const auto x = std::max<std::uint32_t>(x0, a.x), y = std::max<std::uint32_t>(y0, a.y);
     memory.write_block(a.format, a.block, a.width64, x, y, x1, y1, p.data.data(), std::size_t{y - a.y} * a.width + x - a.x, a.width);
-}
-
-// 128 bits: two different pictures of a game never have the same. Four sums side by side, because one of them alone would wait for its
-// own multiplications.
-[[nodiscard]] std::array<std::uint64_t, 2> hash_of(std::span<const std::uint8_t> data) {
-    std::array<std::uint64_t, 2> h{0x9E3779B97F4A7C15u, 0xC2B2AE3D27D4EB4Fu};
-    const auto step = [&](std::uint64_t a, std::uint64_t b) {
-        h[0] = (h[0] ^ a) * 0x87C37B91114253D5u, h[1] = (h[1] ^ b) * 0x4CF5AD432745937Fu;
-        h[0] ^= h[0] >> 32, h[1] ^= h[1] >> 29;
-        h[0] += h[1];
-    };
-    std::size_t i = 0;
-    if (data.size() >= 64) {
-        std::uint64_t sums[8]{1, 2, 3, 4, 5, 6, 7, 8};
-        for (; i + 64 <= data.size(); i += 64)
-            for (unsigned k = 0; k < 8; ++k) {
-                sums[k] = (sums[k] ^ load<std::uint64_t>(data.data() + i + k * 8)) * 0x87C37B91114253D5u;
-                sums[k] ^= sums[k] >> 32;
-            }
-        for (unsigned k = 0; k < 8; k += 2) step(sums[k], sums[k + 1]);
-    }
-    for (; i + 16 <= data.size(); i += 16) step(load<std::uint64_t>(data.data() + i), load<std::uint64_t>(data.data() + i + 8));
-    for (; i < data.size(); ++i) step(data[i], i);
-    return h;
 }
 
 [[nodiscard]] bool names_one_twice(std::span<const BlockUse> blocks) {
@@ -149,7 +126,7 @@ bool Mirror::upload(const Upload& upload) {
     // their sum and the list of blocks are the same. A block that waits only uses the bytes, never the time.
     std::shared_ptr<Picture> picture;
     if (known && known->data.size() == upload.data.size() && !std::memcmp(known->data.data(), upload.data.data(), upload.data.size())) {
-        if (unchanged_since(known->time, known->blocks)) return false;
+        if (known->time && unchanged_since(known->time, known->blocks)) return false;
         picture = known;
     } else {
         picture.reset(new Picture, [bytes = bytes_, dropped = dropped_](Picture* p) {
@@ -160,7 +137,7 @@ bool Mirror::upload(const Upload& upload) {
         picture->area = a;
         picture->data.assign(upload.data.begin(), upload.data.end());
         *bytes_ += picture->data.size();
-        picture->hash = hash_of(upload.data);
+        picture->hash = texture_sum(upload.data);
         if (known) picture->blocks = known->blocks, picture->covers_itself = known->covers_itself;
         else picture->blocks = blocks_of(a), picture->covers_itself = names_one_twice(picture->blocks);
     }
@@ -176,7 +153,7 @@ bool Mirror::upload(const Upload& upload) {
         waiting.push_back({pending, i});
     }
     known = picture;
-    if (!a.x && !a.y && !picture->covers_itself) starting_at_[a.block] = picture;
+    if (!a.x && !a.y && !picture->covers_itself) starting_at_[a.block] = {picture, time_};
     for (int i = 0; i < 8 && (*bytes_ > (16u << 20) || pictures_.size() > 4096); ++i) look_at_oldest();
     return true;
 }
@@ -187,7 +164,7 @@ void Mirror::look_at_oldest() {
     const auto& oldest = pictures_.oldest();
     if (oldest && unchanged_since(oldest->time, oldest->blocks)) return pictures_.use_oldest();
     if (oldest)
-        if (const auto same = starting_at_.find(oldest->area.block); same != starting_at_.end() && same->second == oldest) starting_at_.erase(same);
+        if (const auto same = starting_at_.find(oldest->area.block); same != starting_at_.end() && same->second.picture == oldest) starting_at_.erase(same);
     pictures_.drop_oldest();
 }
 
@@ -253,17 +230,43 @@ Memory& Mirror::write(std::span<const BlockUse> blocks) {
 const Picture* Mirror::picture(std::uint32_t block, std::uint32_t width64, Format format) const {
     const auto at = starting_at_.find(block);
     if (at == starting_at_.end()) return nullptr;
-    const auto& p = *at->second;
+    const auto& p = *at->second.picture;
     // Inside one page the width is nothing.
     const bool one_page = p.area.width <= 64 && (p.blocks.back().number + block_count - block) % block_count < blocks_in_page;
     const bool fits = p.area.width64 == width64 || (width64 == 1 && one_page);
-    return fits && p.area.format == format && unchanged_since(p.time, p.blocks) ? &p : nullptr;
+    return fits && p.area.format == format && unchanged_since(at->second.time, p.blocks) ? &p : nullptr;
 }
 
 void Mirror::write_back() {
     std::vector<BlockUse> all(block_count);
     for (std::uint32_t i = 0; i < block_count; ++i) all[i] = {static_cast<std::uint16_t>(i), true};
     (void)read(all);
+}
+
+void Mirror::copy_from(const Mirror& s) {
+    // Most pending blocks are overwritten or sampled as a whole texture. Keep
+    // them pending here as well. Only the bytes are shared. Each copy has its
+    // own counts and iterators, so either queue can drain first.
+    memory_ = s.memory_;
+    time_ = s.time_;
+    uploaded_ = s.uploaded_, held_ = s.held_, added_ = s.added_, parts_ = s.parts_;
+    page_uploaded_ = s.page_uploaded_, drawn_ = s.drawn_;
+    pending_.clear();
+    std::unordered_map<const Pending*, std::list<Pending>::iterator> local;
+    local.reserve(s.pending_.size());
+    for (const auto& p : s.pending_) local.emplace(&p, pending_.insert(pending_.end(), p));
+    const Pending* last = nullptr;
+    auto here = pending_.end();
+    for (std::size_t i = 0; i < waiting_.size(); ++i) {
+        waiting_[i].clear();
+        for (const auto& w : s.waiting_[i]) {
+            if (last != &*w.upload) here = local.at(last = &*w.upload);
+            waiting_[i].push_back({here, w.index});
+        }
+    }
+    // Uploaded bytes can be reused by content, but their times were on a different timeline.
+    pictures_.each([](auto& p) { if (p) p->time = 0; });
+    starting_at_ = s.starting_at_;
 }
 
 void Mirror::forget() {

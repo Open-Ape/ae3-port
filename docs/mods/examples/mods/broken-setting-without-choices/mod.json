@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "id": "broken-setting-without-choices",
+  "name": "Broken setting without choices",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "settings": [
+    {
+      "key": "height",
+      "kind": "choice",
+      "name": "How high",
+      "usual": "low",
+      "choices": []
+    }
+  ]
+}

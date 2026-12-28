@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "id": "low-gravity",
+  "name": "Low gravity",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "changes": "play"
+}

@@ -28,34 +28,33 @@ void Calibration::load(std::span<const std::uint8_t> bytes) {
     negative = c;
 }
 
-Stick Calibration::stick(Pair position) const {
-    return shape_stick(axis(position.x, centre.x, positive.x, negative.x),
-                       -axis(position.y, centre.y, positive.y, negative.y), 0.08);
-}
+double Calibration::horizontal(int x) const { return axis(x, centre.x, positive.x, negative.x); }
+double Calibration::vertical(int y) const { return -axis(y, centre.y, positive.y, negative.y); }
 
-std::optional<Controls> read(std::span<const std::uint8_t> bytes, const Sticks& sticks) {
+std::optional<Reading> read(std::span<const std::uint8_t> bytes, const Sticks& sticks) {
     if (bytes.size() != 64 || bytes[0] != 5) return {};
     using namespace button;
-    // By position: Y X B A. Home, Capture, C and the back buttons have no PS2 equivalent.
-    constexpr std::uint16_t buttons[][8]{
+    // By position: Y X B A. Capture has no place in the layout.
+    constexpr std::uint32_t buttons[][8]{
         {square, triangle, cross, circle, 0, 0, r1, 0},
-        {select, start, r3, l3, 0, 0, 0, 0},
+        {select, start, r3, l3, home, 0, c, 0},
         {down, up, right, left, 0, 0, l1, 0},
+        {gr, gl, 0, 0, 0, 0, 0, 0},
     };
-    Controls result;
-    for (unsigned row = 0; row < 3; ++row)
+    Reading result;
+    for (unsigned row = 0; row < std::size(buttons); ++row)
         for (unsigned bit = 0; bit < 8; ++bit)
-            if (bytes[5 + row] & (1u << bit)) result.buttons |= buttons[row][bit];
-    pull_triggers(result, bytes[7] & 128 ? 255 : 0, bytes[5] & 128 ? 255 : 0);
-    result.left = sticks.left.stick(unpack(bytes.data() + 11));
-    result.right = sticks.right.stick(unpack(bytes.data() + 14));
+            if (bytes[5 + row] & (1u << bit)) result.now.buttons |= buttons[row][bit];
+    result.triggers(bytes[7] & 128 ? 255 : 0, bytes[5] & 128 ? 255 : 0);
+    const auto l = unpack(bytes.data() + 11), r = unpack(bytes.data() + 14);
+    result.sticks(sticks.left.horizontal(l.x), sticks.left.vertical(l.y), sticks.right.horizontal(r.x), sticks.right.vertical(r.y), 0.08);
     return result;
 }
 
 std::array<std::uint8_t, 64> rumble(Force force, unsigned sequence) {
     // Two 10-bit frequencies and two 10-bit amplitudes. Keep SDL's conservative amplitude limit.
     constexpr unsigned peak = 29000;
-    const unsigned high = force.small ? peak : 0, low = peak * force.large / 255;
+    const unsigned high = peak * force.small / 255, low = peak * force.large / 255;
     const std::uint64_t wave = 0x187ull | (std::uint64_t{high >> 6} << 10) |
                                (0x112ull << 20) | (std::uint64_t{low >> 6} << 30);
     std::array<std::uint8_t, 64> report{2};

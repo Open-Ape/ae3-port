@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "id": "look-with-files",
+  "name": "Look with files",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "changes": "look"
+}

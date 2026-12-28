@@ -1,8 +1,9 @@
 name: Release
 
 # The tag v<number> makes a release: GitHub builds the program and the game, once for the disc of each region, from the tagged source, packs
-# them, and opens the release as a draft with the text in docs/releases/. Only the owners see a draft. One of them, who has the three discs, checks
-# the archive with `python tools/release.py --check` and then publishes it (docs/RELEASING.md).
+# them, makes the kit for makers of mods from the same build, and opens the release as a draft with the text in docs/releases/. Only the owners
+# see a draft. One of them, who has the three discs, checks both archives with `python tools/release.py --check` and then publishes it
+# (docs/RELEASING.md).
 on:
   push:
     tags: ['v*']
@@ -24,24 +25,27 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Tag, version.txt and text belong together
         run: |
           [ "$TAG" = "v$(tr -d '\r\n' < version.txt)" ] || { echo "::error::The tag is $TAG, version.txt says $(cat version.txt)"; exit 1; }
           [ -f "docs/releases/$TAG.md" ] || { echo "::error::There is no docs/releases/$TAG.md"; exit 1; }
+          if grep -n -i -E 'this is a draft|is not released|\]\(\.\.?/' "docs/releases/$TAG.md"; then   # a link like ../x leads nowhere on the page of a release
+            echo "::error::docs/releases/$TAG.md still calls itself a draft, or has a link that only works in the repository"; exit 1; fi
       - uses: ./.github/actions/clang
+        with:
+          cache: 'false'  # always check the downloaded archive before signing a release
       - run: python build.py --test
-      - run: python -m pip install numpy
-      - name: The archive
+      - name: The archive, and the kit for makers of mods
         run: |
           python tools/release.py --not-compared --date "$(git log -1 --format=%cs)" --build build/runtime --image build/ae3-port/image --decomp build/game/decomp-* --out build/release
           sha256sum build/release/*.zip build/release/*.json build/ae3-port/image/*/* | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: symbols   # needed to read the log of a player; keep them for as long as somebody uses the version
           path: build/release/symbols
           retention-days: 90
-      - uses: actions/attest@v4
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         if: ${{ !github.event.repository.private }}   # GitHub signs only in public repositories
         continue-on-error: true
         with:

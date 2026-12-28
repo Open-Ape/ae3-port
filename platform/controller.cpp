@@ -7,9 +7,29 @@ namespace platform {
 
 double seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
-Controller::Controller(std::string name, std::string serial) : name_(std::move(name)), serial_(std::move(serial)) {
-    static std::atomic<std::uint32_t> last{0};
-    id_ = ++last;
+std::string device_token(std::wstring_view path) {
+    // FNV-1a on the code units. Unlike std::hash, the result has to survive a change of compiler.
+    std::uint64_t hash = 14695981039346656037ull;
+    for (const auto c : path) hash = (hash ^ static_cast<std::uint32_t>(c)) * 1099511628211ull;
+    return std::to_string(hash);
+}
+
+Controller::Controller(std::string label, std::string kind, std::string link, std::string token)
+    : name(std::move(label)), model(std::move(kind)), connection(std::move(link)), id(model + ":" + token) {}
+
+void Controller::publish(const Reading& reading, double when) {
+    const std::lock_guard hold(lock_);
+    const auto fresh = reading.now.buttons & ~latest_.reading.now.buttons & ~std::uint32_t{button::l2 | button::r2};
+    // What is held already when a controller comes is no press.
+    if (fresh && !latest_.silent) latest_.press = fresh, latest_.pressed = when;
+    latest_.reading = reading;
+    latest_.silent = false;
+}
+
+void Controller::fall_silent() {
+    const std::lock_guard hold(lock_);
+    latest_.reading = {}; // whatever was pressed at the end is not held for ever
+    latest_.silent = true;
 }
 
 void Controller::order(Force force) {
@@ -18,7 +38,7 @@ void Controller::order(Force force) {
 }
 
 void Controller::leave() {
-    publish({}); // whatever was pressed at the end is not held for ever
+    fall_silent();
     gone_.store(true, std::memory_order_release);
 }
 

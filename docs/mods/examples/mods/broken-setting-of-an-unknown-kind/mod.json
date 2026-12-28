@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "id": "broken-setting-of-an-unknown-kind",
+  "name": "Broken setting of an unknown kind",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "settings": [
+    {
+      "key": "extra",
+      "kind": "colour",
+      "name": "Extra",
+      "usual": true
+    }
+  ]
+}

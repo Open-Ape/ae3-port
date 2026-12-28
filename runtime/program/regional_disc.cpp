@@ -7,8 +7,11 @@
 #include <zlib.h>
 #include <algorithm>
 #include <cstring>
+#include <future>
 #include <stdexcept>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <utility>
 
 namespace ae3 {
@@ -58,14 +61,15 @@ struct Index {
     Bytes table;
     std::map<std::string, unsigned, std::less<>> entries;
 
-    Index(DiscImage &source, File container, std::uint32_t fingerprint) : disc(source), archive(container)
+    // Without a fingerprint: for whoever only wants to know the names, whatever disc it is
+    Index(DiscImage &source, File container, std::optional<std::uint32_t> fingerprint) : disc(source), archive(container)
     {
         require(container.size >= sector_size && std::uint64_t(container.sector) + blocks(container.size) <= disc.sectors());
         const auto first = load(disc, {container.sector, sector_size});
         const auto count = number(first, 8);
         require(number(first, 0) == 0x494656 && count > 0 && count <= 128 && count * sector_size <= container.size);
         table = load(disc, {container.sector, count * sector_size});
-        require(crc32_z(0, table.data(), table.size()) == fingerprint);
+        require(!fingerprint || crc32_z(0, table.data(), table.size()) == *fingerprint);
         const auto name = [&](unsigned pos, unsigned end) {
             require(pos < end && end <= table.size());
             const auto zero = std::find(table.begin() + pos, table.begin() + end, 0);
@@ -182,7 +186,198 @@ const std::map<std::string, std::uint32_t> sound_indices{
 
 } // namespace
 
-RegionalDisc::RegionalDisc(DiscImage &base, const platform::Settings &s, const std::filesystem::path &folder)
+// Where the settings say that an image is
+static std::filesystem::path path_of_image(const std::string &name, const std::filesystem::path &folder, const char *setting)
+{
+    try {
+        return folder / std::filesystem::path(std::u8string(name.begin(), name.end()));
+    } catch (const std::system_error &) { // some editors save a file in the alphabet of this Windows
+        const std::string why = std::string("Nobody can read the path behind ") + setting + " in ae3-port.ini. The file has to be saved as UTF-8.";
+        throw NoSecondDisc(why, why);
+    }
+}
+
+mods::NamesOnDisc names_on(DiscImage &disc)
+{
+    mods::NamesOnDisc names;
+    try {
+        const Index index(disc, disc.find("DATA.BIN").value_or(File{}), std::nullopt);
+        for (const auto &[path, place] : index.entries)
+            names.add(path);
+    } catch (const std::exception &) {
+        return {};
+    }
+    return names;
+}
+
+// Everything here can take long if the drive is away, so it has nothing of the one who waits for it.
+JapaneseDisc::Seen JapaneseDisc::look_at(const std::string &name, const std::filesystem::path &folder)
+{
+    Seen seen;
+    std::error_code problem;
+    std::filesystem::path path;
+    const auto is_gone = [&] { return !path.empty() && !std::filesystem::exists(path, problem); };
+    std::string why, found;
+    try {
+        path = path_of_image(name, folder, "jp_disc");
+        if (is_gone()) {
+            seen.state.state = mods::DiscState::gone;
+            return seen;
+        }
+        why = why_not_this_disc(path, &found);
+        if (why.empty() && found != japanese)
+            why = "This is " + std::string(release_of(found)->name) + ".";
+        why.resize(std::min(why.size(), why.find(" Choose the image of your own disc"))); // of any version: not here
+        if (why.empty()) {
+            seen.image = std::make_shared<DiscImage>(path);
+            const Index index(*seen.image, seen.image->find("DATA.BIN").value_or(File{}), release_of(japanese)->index);
+            for (const auto &[file, place] : index.entries)
+                seen.files.emplace(file, index.file(file)), seen.names.add(file);
+        }
+    } catch (const NoSecondDisc &problem_with_it) {
+        why = path.empty() ? problem_with_it.why : "The files on it are not as expected. Make the image again from your disc."; // from require()
+    } catch (const std::exception &) {
+        why = "Windows cannot read it to its end.";
+    }
+    if (why.empty()) {
+        seen.state.state = mods::DiscState::here;
+        return seen;
+    }
+    Seen without;
+    without.state.state = is_gone() ? mods::DiscState::gone : mods::DiscState::wrong;
+    if (without.state.state == mods::DiscState::wrong)
+        without.state.why = why;
+    return without;
+}
+
+const mods::SecondDisc &JapaneseDisc::look()
+{
+    if (seen_)
+        return seen_->state;
+    if (name_.empty())
+        return seen_.emplace().state;
+    try {
+        // Windows can wait for a long time for a computer in the network that is off, and nobody can shorten that.
+        std::packaged_task<Seen()> task([name = name_, folder = folder_] { return look_at(name, folder); });
+        std::future<Seen> its = task.get_future();
+        std::thread other(std::move(task));
+        if (its.wait_for(patience_) == std::future_status::ready) {
+            other.join();
+            seen_ = its.get();
+        } else {
+            let_end(other);
+        }
+    } catch (const std::exception &) { // there is no thread or no memory left for it
+    }
+    if (!seen_) {
+        seen_.emplace().state.state = mods::DiscState::gone;
+        seen_->state.why = "its drive does not answer";
+    }
+    if (const auto its = std::exchange(seen_->image, nullptr); its && !image_)
+        image_ = its;
+    if (seen_->state.state == mods::DiscState::here)
+        image_->has_to_stay_as_it_is();
+    return seen_->state;
+}
+
+mods::SecondDisc JapaneseDisc::look_for(const mods::FromDisc &wanted, const mods::NamesOnDisc *game, mods::Disc which)
+{
+    mods::SecondDisc result = look();
+    if (result.state != mods::DiscState::here)
+        return result;
+    const auto look_for_name = [&](const std::string &name, const char *where) {
+        if (seen_->names.all_in("debug/jp/" + name).empty())
+            result.remarks.push_back("the Japanese disc has no " + name + where);
+    };
+    for (const std::string &name : wanted.files)
+        look_for_name(name, "");
+    for (const std::string &name : wanted.without)
+        look_for_name(name, ", which stands behind \"without\"");
+    if (!game)
+        return result;
+    std::set<std::string> in_known_areas;
+    try {
+        for (std::size_t entry = 0; entry < wanted.files.size(); entry++)
+            for (const std::string &path : mods::brought_by(wanted, entry, seen_->names, *game, which)) {
+                if (mods::is_in_a_known_area(path, *game, which))
+                    in_known_areas.insert(path);
+                if (!file(path)) {
+                    result.damaged.push_back(entry);
+                    result.remarks.push_back("nothing of " + wanted.files[entry] + " comes from the Japanese disc, because " + path +
+                                             " is damaged there. Make the image again from your disc");
+                    break;
+                }
+            }
+        if (!in_known_areas.empty())
+            result.remarks.push_back("the disc in the game lacks " + *in_known_areas.begin() +
+                                     (in_known_areas.size() == 1 ? "" : " and " + std::to_string(in_known_areas.size() - 1) + " more like it") +
+                                     ", but it has the area, so what the Japanese disc adds there can change a finished place. Name only what the mod needs");
+        return result;
+    } catch (const std::exception &) { // it was there a moment ago
+        return {mods::DiscState::gone, "its drive does not answer"};
+    }
+}
+
+std::shared_ptr<DiscImage> JapaneseDisc::image()
+{
+    if (!image_)
+        image_ = std::make_shared<DiscImage>(path_of_image(name_, folder_, "jp_disc"));
+    return image_;
+}
+
+const mods::NamesOnDisc &JapaneseDisc::names()
+{
+    look();
+    return seen_->names;
+}
+
+// Whether a file is whole, and what the game gets of it. A packed one has its sum at its end.
+static std::optional<FileOnSecond> look_through(DiscImage &disc, const std::string &path, File place)
+{
+    if (!place.size)
+        return {};
+    FileOnSecond result{place, place.size, {}};
+    const bool is_packed = path.ends_with(".sz");
+    const auto sum = is_packed ? std::nullopt : sum_of_japanese(path);
+    if (!is_packed && !sum)
+        return result;
+    if (place.size > mods::largest_contents)
+        return {};
+    Bytes bytes(std::size_t{blocks(place.size)} * sector_size);
+    const std::function<bool()> stop = [tries = 0]() mutable { return ++tries > 6; }; // three seconds for a file
+    constexpr std::uint32_t most = 16 * 1024; // sectors, for one read
+    for (std::uint32_t done = 0; done < blocks(place.size); done += most)
+        if (!disc.read(place.sector + done, std::min(most, blocks(place.size) - done), bytes.data() + std::size_t{done} * sector_size, stop))
+            return {}; // it lies behind the end
+    bytes.resize(place.size);
+    if (sum)
+        return crc32_z(0, bytes.data(), bytes.size()) == *sum ? std::optional(std::move(result)) : std::nullopt;
+    if (bytes.size() <= sizeof result.unpacked)
+        return {};
+    std::memcpy(&result.unpacked, bytes.data(), sizeof result.unpacked);
+    if (!result.unpacked || result.unpacked > mods::largest_contents)
+        return {};
+    mods::Unpacked unpacked = mods::unpack(bytes);
+    if (unpacked.contents.empty() || !mods::has_its_sum(bytes, unpacked.contents))
+        return {};
+    if (!unpacked.fits)
+        result.packed_again = mods::pack(std::move(unpacked.contents));
+    return result;
+}
+
+const FileOnSecond *JapaneseDisc::file(const std::string &path)
+{
+    look();
+    const auto found = seen_->files.find(path);
+    if (found == seen_->files.end())
+        return nullptr;
+    auto known = looked_through_.find(path);
+    if (known == looked_through_.end())
+        known = looked_through_.emplace(path, look_through(*image_, path, found->second)).first;
+    return known->second ? &*known->second : nullptr;
+}
+
+RegionalDisc::RegionalDisc(DiscImage &base, const platform::Settings &s, const std::filesystem::path &folder, JapaneseDisc *japanese_disc)
     : base_(base), end_(base.sectors())
 {
     // The European file of tape 30 is another film, in another size and with 25 pictures a second, which the American program cannot show.
@@ -192,13 +387,13 @@ RegionalDisc::RegionalDisc(DiscImage &base, const platform::Settings &s, const s
     const bool need_pal = s.ratchet == "uk" || sound_indices.contains(s.voices) || sound_indices.contains(s.dialogue) || s.monkey_text != "us";
     if (!need_pal && !need_jp) return;
     notes_.push_back(regional_notice + s.regional_selection());
-    const auto attach = [&](bool jp, std::unique_ptr<DiscImage> &image) {
+    const auto attach = [&](bool jp, std::shared_ptr<DiscImage> &image) {
         const auto &name = jp ? s.jp_disc : s.pal_disc;
         const std::string kind = jp ? "Japanese" : "European", or_not = " in Open-Ape, or turn off the settings that take something from it.";
         if (name.empty())
             throw NoSecondDisc("Your settings take something from the " + kind + " disc, and the program does not know where its image is. Choose it" + or_not,
                                "The program does not know where the image of the " + kind + " disc is.");
-        const auto path = folder / std::filesystem::path(std::u8string(name.begin(), name.end()));
+        const auto path = path_of_image(name, folder, jp ? "jp_disc" : "pal_disc");
         std::string found, why = why_not_this_disc(path, &found);
         if (why.empty() && found != (jp ? japanese : european))
             why = "This is " + std::string(release_of(found)->name) + ".";
@@ -206,10 +401,10 @@ RegionalDisc::RegionalDisc(DiscImage &base, const platform::Settings &s, const s
             throw NoSecondDisc("The image of the " + kind + " disc, from which your settings take something, cannot be used:\n" + name + "\n\n" + why +
                                "\n\nChoose another one" + or_not,
                                "The image of the " + kind + " disc cannot be used:\n" + name + "\n\n" + why);
-        image = std::make_unique<DiscImage>(path);
-        return Index(*image, image->find("DATA.BIN").value_or(File{}), jp ? 0x1b614a16 : 0x2d17b8db);
+        image = jp && japanese_disc ? japanese_disc->image() : std::make_shared<DiscImage>(path);
+        return Index(*image, image->find("DATA.BIN").value_or(File{}), release_of(found)->index);
     };
-    Index us(base, base.find("DATA.BIN").value_or(File{}), 0xcffd75f6);
+    Index us(base, base.find("DATA.BIN").value_or(File{}), release_of(american)->index);
     std::optional<Index> jp, pal;
     if (need_jp) jp.emplace(attach(true, japan_));
     if (need_pal) pal.emplace(attach(false, europe_));
@@ -223,6 +418,7 @@ RegionalDisc::RegionalDisc(DiscImage &base, const platform::Settings &s, const s
         if (!disc) memory.resize(count * sector_size);
         files_.emplace(end_, Source{disc, file.sector, count, std::move(memory)});
         end_ += count;
+        replaced_.insert(dst);
     };
     const auto replace = [&](const std::string &path, const std::string &region) {
         auto &src = region == "jp" ? *jp : *pal;
@@ -341,15 +537,130 @@ void RegionalDisc::tell_choices() const
         tell("%s", note.c_str());
 }
 
+// Into the log: what each mod gets from the Japanese disc, or why it gets nothing. `names` are those on that disc, and `disc` those on the one in the game.
+static void tell_what_comes(const mods::List &list, const mods::NamesOnDisc &names, const mods::NamesOnDisc &disc)
+{
+    for (std::size_t i = 0; i < list.on.size(); i++) {
+        const mods::Mod &mod = list.on[i];
+        if (!mod.from_disc)
+            continue;
+        const char *const id = mod.id.c_str(), *const what = mod.from_disc->what.c_str();
+        const mods::DiscState state = mod.from_disc->disc.state;
+        if (state == mods::DiscState::here)
+            tell("Mod %s: files from the Japanese disc: %zu (%s)", id, mods::from_disc_for(list, i, names, disc).size(), what);
+        else if (state == mods::DiscState::own)
+            tell("Mod %s: the Japanese disc is the one in the game, so nothing is added (%s)", id, what);
+        else
+            tell("Mod %s: no files from the Japanese disc (%s). %s%s", id, what, mods::why_not_there(mod.from_disc->disc).c_str(),
+                 state == mods::DiscState::none ? " Its place is jp_disc in ae3-port.ini." : "");
+    }
+}
+
+void RegionalDisc::add_files_of_mods(const mods::List &list, JapaneseDisc *japanese_disc)
+{
+    const auto wants_disc = [](const mods::Mod &mod) { return mod.from_disc && mod.from_disc->disc.state == mods::DiscState::here; };
+    if (std::none_of(list.on.begin(), list.on.end(), [&](const mods::Mod &mod) { return mod.has_files || wants_disc(mod); })) {
+        tell_what_comes(list, {}, {});
+        return;
+    }
+    constexpr const char *unknown = "The files of mods are left out, because the archive of this disc is not as expected";
+    std::optional<Index> index;
+    mods::NamesOnDisc names;
+    try {
+        index.emplace(base_, base_.find("DATA.BIN").value_or(File{}), std::nullopt);
+        for (const auto &[path, place] : index->entries)
+            names.add(path);
+    } catch (const std::exception &) {
+        tell("%s", unknown);
+        return;
+    }
+    const auto sizes_in = [&](const std::string &folder) { // nothing of a second disc lies in a folder for which somebody asks this
+        std::map<std::string, std::uint64_t> sizes;
+        for (auto at = index->entries.lower_bound(folder); at != index->entries.end() && at->first.starts_with(folder); ++at) {
+            if (at->first.find('/', folder.size()) != std::string::npos)
+                continue;
+            const File file = index->file(at->first);
+            Bytes begin(sector_size);
+            sizes[at->first] = at->first.ends_with(".sz") && base_.read(file.sector, 1, begin.data()) ? number(begin, 0) : file.size;
+        }
+        return sizes;
+    };
+    try {
+        SecondDisc second;
+        const mods::NamesOnDisc *its_names = nullptr;
+        if (japanese_disc && std::any_of(list.on.begin(), list.on.end(), wants_disc)) {
+            japan_ = japanese_disc->image();
+            its_names = &japanese_disc->names();
+            second = {japan_.get(), [&](const std::string &path) { return japanese_disc->file(path); }};
+        }
+        std::vector<std::string> remarks;
+        auto files = mods::files_of(list, names, remarks, its_names);
+        for (const std::string &remark : remarks)
+            tell("%s", remark.c_str());
+        of_mods_ = std::make_unique<FilesOfMods>(std::move(files), list, end_, sizes_in, second);
+        tell_what_comes(list, its_names ? *its_names : mods::NamesOnDisc(), names);
+        if (of_mods_->end() == end_) { // there is not a single file
+            of_mods_.reset();
+            return;
+        }
+    } catch (const NoSecondDisc &) { // from require(), whose sentence is for those who use a second one
+        tell("%s", unknown);
+        return;
+    } catch (const std::exception &problem) {
+        tell("The files of mods are left out: %s", problem.what());
+        return;
+    }
+    std::string both;
+    std::size_t count = 0;
+    constexpr std::size_t named = 10;
+    for (const std::string &path : replaced_)
+        if (of_mods_->has(path) && ++count <= named)
+            both += (both.empty() ? "" : ", ") + path;
+    if (count > named)
+        both += " and " + std::to_string(count - named) + " more";
+    if (count)
+        tell("Files of mods lie over these that the settings take from the second disc: %s", both.c_str());
+}
+
+bool RegionalDisc::has_file(const std::string &path)
+{
+    if (of_mods_ && of_mods_->has_ready(path))
+        return true;
+    if (!names_) {
+        names_.emplace();
+        try {
+            const Index index(base_, base_.find("DATA.BIN").value_or(File{}), std::nullopt);
+            for (const auto &[name, place] : index.entries)
+                names_->insert(name);
+        } catch (const std::exception &) { // nobody knows the archive of this disc
+        }
+    }
+    return names_->contains(path);
+}
+
 void RegionalDisc::wait_until_it_is_back(const std::function<bool()> &given_up)
 {
     for (DiscImage *const image : {&base_, europe_.get(), japan_.get()})
         if (image)
             image->wait_until_it_is_back(given_up);
+    if (of_mods_)
+        of_mods_->wait_until_it_is_back(given_up);
 }
 
 bool RegionalDisc::read(std::uint32_t sector, std::uint32_t count, std::uint8_t *to)
 {
+    if (of_mods_ && std::uint64_t(sector) + count > end_) {
+        if (!count || count > 16384 || std::uint64_t(sector) + count > of_mods_->end()) return false;
+        if (sector < end_) {
+            const auto n = end_ - sector;
+            if (!read(sector, n, to)) return false;
+            sector += n;
+            count -= n;
+            to += n * sector_size;
+        }
+        of_mods_->read(sector, count, to);
+        return true;
+    }
     if (patches_.empty()) return base_.read(sector, count, to);
     if (!count || count > 16384 || std::uint64_t(sector) + count > end_) return false;
     if (sector < base_.sectors()) {
@@ -385,7 +696,10 @@ bool RegionalDisc::read(std::uint32_t sector, std::uint32_t count, std::uint8_t 
 void RegionalDisc::expect(std::uint32_t sector, std::uint32_t count)
 {
     if (sector < base_.sectors()) return base_.expect(sector, count);
-    if (sector >= end_) return;
+    if (sector >= end_) {
+        if (of_mods_) of_mods_->expect(sector, count);
+        return;
+    }
     const auto &[at, src] = *std::prev(files_.upper_bound(sector));
     if (src.disc) src.disc->expect(src.start + (sector - at), count);
 }

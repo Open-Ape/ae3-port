@@ -1,6 +1,7 @@
 #include "textures.h"
 
 #include "bytes.h"
+#include "texture_sum.h"
 
 #include <algorithm>
 #include <cstring>
@@ -36,6 +37,7 @@ Loaded& Textures::get(Format format, std::uint32_t block, std::uint32_t width64,
         auto& t = sent_[{std::uint64_t(format), width, height, picture->area.width, picture->area.height, picture->hash[0], picture->hash[1]}];
         t.last_use = uses_;
         if (t.view) return t;
+        look_for_name(t, picture);
         make(t, format, width, height);
         texels_.assign(std::size_t{width} * height * texel_size, 0);
         unpack(*picture, width, std::min<std::uint32_t>(picture->area.height, height), texels_.data());
@@ -55,12 +57,13 @@ Loaded& Textures::get(Format format, std::uint32_t block, std::uint32_t width64,
                 if (parts(static_cast<std::size_t>(y / high * columns + x)) & parts_of(format, read.y0 - y, read.y1 - y)) return true;
         return false;
     };
-    if (t.view && mirror_.unchanged_since(t.time, t.blocks) && (t.holes.empty() || !reads([&](std::size_t i) { return t.holes[i]; }))) return t;
+    if (t.view && t.time && mirror_.unchanged_since(t.time, t.blocks) && (t.holes.empty() || !reads([&](std::size_t i) { return t.holes[i]; }))) return t;
     if (!t.view) {
         t.blocks = blocks_of({static_cast<std::uint16_t>(block), static_cast<std::uint8_t>(width64), format, 0, 0,
                               static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height)});
         make(t, format, width, height);
     }
+    look_for_name(t, picture);
     // Beside what the draw reads there may be another picture, or the depth, and getting that back from the card would be for nothing.
     const auto missing = [&](std::size_t i) { return static_cast<Parts>(mirror_.missing(t.blocks[i].number) & t.blocks[i].parts()); };
     const auto& memory = reads(missing) ? mirror_.read(t.blocks) : mirror_.read_here(t.blocks);
@@ -74,6 +77,17 @@ Loaded& Textures::get(Format format, std::uint32_t block, std::uint32_t width64,
     send(t, format, width);
     t.time = mirror_.now();
     return t;
+}
+
+// Mods know a texture by the upload with which it begins. What a draw reads can be less than that or more, but it is the same texture.
+void Textures::look_for_name(Loaded& t, const Picture* picture) const {
+    if (!replacements_) return;
+    t.known = nullptr;
+    if (!picture) return;
+    const auto& a = picture->area;
+    if ((a.format != Format::P8 && a.format != Format::P4 && a.format != Format::C32) || a.width * bits_in_transfer(a.format) % 8) return;
+    t.known = replacements_->texture({picture->hash, a.width, a.height, a.format, 0}, picture->data);
+    t.sent_width = a.width, t.sent_height = a.height;
 }
 
 // A film brings a large texture with every second field, and a driver can take a millisecond for making one and another for giving it back. So a new one gets
@@ -145,31 +159,25 @@ void Textures::field_ends() {
 }
 
 const Finished* Textures::finished(Loaded& t, std::span<Loaded* const> smaller, const std::array<std::uint32_t, 256>* colours, std::uint64_t palette,
-                                   const AlphaExpansion& alpha) {
+                                   const AlphaExpansion& alpha, bool needed) {
     if (t.texels.empty()) return nullptr;
     constexpr std::uint64_t while_counting = 5000; // uses, some thirty pictures
     constexpr std::uint32_t most_palettes = 16;
-    const auto how = std::uint64_t{alpha.bits} | std::uint64_t{alpha.alpha0} << 8 | std::uint64_t{alpha.alpha1} << 16 |
-                     std::uint64_t{alpha.black_is_clear} << 24 | std::uint64_t{colours != nullptr} << 25;
+    const auto how = std::uint64_t{alpha.number()} | std::uint64_t{colours != nullptr} << 25;
     auto content = t.content;
     for (const auto* s : smaller) content = (content ^ s->content) * 0x9E3779B97F4A7C15u + 1;
     const std::array key{content, colours ? palette : 0, how};
     if (auto* const known = finished_.find(key)) return known->last_use = uses_, known;
 
     if (t.counting_since + while_counting < uses_) t.counting_since = uses_, t.new_palettes = 0;
-    if (smaller.empty() && t.new_palettes >= most_palettes) return nullptr; // the shader can apply a palette, but knows no smaller pictures
+    if (smaller.empty() && t.new_palettes >= most_palettes && !needed) return nullptr; // the shader can apply a palette, but knows no smaller pictures
     ++t.new_palettes;
     auto count = std::size_t{t.width} * t.height;
     for (const auto* s : smaller) count += std::size_t{s->width} * s->height;
     for (int i = 0; finished_.size() && too_many(i, finished_bytes_ + count * 4, finished_.size() + 1); ++i)
         finished_bytes_ -= finished_.oldest().bytes, ++dropped_, finished_.drop_oldest();
 
-    const auto expanded = [&](std::uint32_t c) {
-        if (alpha.bits == 8) return c;
-        const bool set = alpha.bits == 1 && c >> 31;
-        const std::uint32_t a = set ? alpha.alpha1 : alpha.black_is_clear && !(c & 0xFFFFFF) ? 0 : alpha.alpha0;
-        return (c & 0xFFFFFF) | a << 24;
-    };
+    const auto expanded = [&](std::uint32_t c) { return alpha.expanded(c); };
     colours_.resize(count);
     Finished f;
     if (colours) {
@@ -364,6 +372,23 @@ void Palettes::bring(std::uint16_t mark) {
     }
 }
 
+void Palettes::copy_from(const Palettes& source) {
+    done_.clear();
+    last_use_.reset();
+    memory_ = source.memory_;
+    from_card_ = source.from_card_;
+    any_from_card_ = source.any_from_card_;
+    if (!any_from_card_) return;
+    const auto size = static_cast<UINT>(16 * scale_);
+    for (std::size_t i = 0; i < source.aside_.size(); ++i) {
+        if (i == aside_.size())
+            aside_.push_back({{}, pipeline_.texture(DXGI_FORMAT_R8G8B8A8_UNORM, size, size, 0, D3D11_USAGE_STAGING)});
+        const auto& src = source.aside_[i];
+        aside_[i].load = src.load, aside_[i].time = src.time;
+        pipeline_.context->CopyResource(aside_[i].colours.Get(), src.colours.Get());
+    }
+}
+
 void Palettes::finish_waiting() {
     for (const auto& number : from_card_)
         if (number) bring(number);
@@ -380,27 +405,25 @@ Palettes::Row Palettes::row(const PaletteUse& use, bool four_bit, bool alpha) {
         else last_alpha_ = false;
     }
     std::array<std::uint32_t, 256> colours{};
-    std::uint64_t hash = 1469598103934665603u;
     std::uint32_t lowest = 255, highest = 0;
     for (std::uint32_t i = 0; i < (four_bit ? 16u : 256u); ++i) {
         const auto entry = palette_entry(memory_, use, four_bit, i);
         colours[i] = is_16bit(use.format) ? from_5551(entry) : entry;
-        hash = (hash ^ colours[i]) * 1099511628211u;
-        hash ^= hash >> 29;
         lowest = std::min(lowest, colours[i] >> 24), highest = std::max(highest, colours[i] >> 24);
     }
-    auto known = known_.find(hash);
+    const auto sum = palette_sum(std::span(colours).first(four_bit ? 16 : 256));
+    auto known = known_.find(sum);
     if (known == known_.end() || known->second.colours != colours) {
         // When all rows are used it starts again; the draws before have their colours already.
         if (known_.size() == rows) known_.clear(), known = known_.end();
         const auto row = known == known_.end() ? static_cast<std::uint32_t>(known_.size()) : known->second.row.row;
-        known = known_.insert_or_assign(hash, Known{{row, lowest, highest}, colours}).first;
+        known = known_.insert_or_assign(sum, Known{{row, lowest, highest}, colours}).first;
         ++made_;
         const D3D11_BOX box{0, row, 0, 256, row + 1, 1};
         pipeline_.context->UpdateSubresource(texture_.Get(), 0, &box, colours.data(), 1024, 0);
         ++counts_.uploads;
         counts_.uploaded_bytes += 1024;
-        known->second.row.colours = &known->second.colours, known->second.row.sum = hash;
+        known->second.row.colours = &known->second.colours, known->second.row.sum = sum;
     }
     last_use_ = {use, four_bit};
     return last_row_ = known->second.row;

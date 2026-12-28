@@ -5,6 +5,7 @@
     3. every module through the passes and clang to an object                               (cache/obj)
     4. the PS2 instructions of game/ee/ and the helpers of game/fixes/
     5. link, game.json, reports
+    6. facts.json.xz for the kit of the makers of mods, and with it moments.o from game/mods/
 
 A cache key holds everything that can change a result: the text of the source and of all headers it can see, the rules,
 the options, the compiler, and in step 3 what the passes ask about the rest of the program.
@@ -17,7 +18,7 @@ import time
 import zlib
 from concurrent.futures import ProcessPoolExecutor
 
-from . import eelib, elf, facts, fixes, frontend, ir, link, passes, report, sources, toolchain
+from . import constants, eelib, elf, facts, fixes, frontend, ir, kit_facts, link, moments, passes, report, sources, toolchain
 from .data_map import DataMap, file_of
 from .symbols import END_OF_CODE, Symbols, has_address
 from .versions import Version
@@ -190,6 +191,7 @@ class Build:
         if self.data_map.commit != self.options.commit:
             self.say(f"The map of the data was made for the commit {self.data_map.commit}: strings and tables that are new stay in the "
                      "image. Make it again with data_map.py.")
+        self.constants = constants.Constants(constants.file_of(self.version.name))
         self.sources, extras = sources.list_sources(self.tree)
         self.read_sources(extras)
         corrections, self.problems = fixes.place(fixes.load(), self.defined, self.symbols, self.source_text)
@@ -208,6 +210,8 @@ class Build:
         report.write(self)
         self.say(f"code and data of the image: {link.loaded((self.out / 'game.elf').read_bytes())}")
         self.memory.save()
+        if not self.options.only:
+            self.problems += moments.write(self, kit_facts.write(self))
         self.problems += [f"{name} does not compile: {result['errors'][0]}" for name, result in sorted(self.failed.items())]
         report.save(self.out / "reports" / "problems.txt", "".join(f"{problem}\n" for problem in self.problems))
         for problem in self.problems[:20]:

@@ -47,7 +47,7 @@ struct Picture {
     std::vector<BlockUse> blocks;
     bool covers_itself = false; // wider than its buffer: later rows have replaced earlier ones in the memory
     std::uint64_t time = 0;
-    std::array<std::uint64_t, 2> hash{}; // of the data
+    std::array<std::uint64_t, 2> hash{}; // texture_sum() of the data
 };
 
 class Mirror {
@@ -85,6 +85,7 @@ public:
     [[nodiscard]] Memory& memory() { return memory_; } // as it is, for fetch only
 
     void write_back(); // puts everything into the memory
+    void copy_from(const Mirror& source); // for a temporary drawing on the same thread
     void forget();     // the memory has been changed from outside
     [[nodiscard]] Direct3D11::Kept::Group kept() const { return {made_ - *dropped_, *bytes_, made_, *dropped_}; }
 
@@ -107,7 +108,13 @@ private:
     std::shared_ptr<std::uint64_t> dropped_ = std::make_shared<std::uint64_t>();
     std::uint64_t made_ = 0;
     ByUse<Key, std::shared_ptr<Picture>> pictures_;
-    std::map<std::uint32_t, std::shared_ptr<Picture>> starting_at_;
+    // A later upload of identical bytes may update Picture::time while a private
+    // pass still uses those bytes on its own timeline.
+    struct Sent {
+        std::shared_ptr<const Picture> picture;
+        std::uint64_t time;
+    };
+    std::map<std::uint32_t, Sent> starting_at_;
     // An upload for which blocks still wait, and how many. Thousands can wait for one, so they do not hold it each.
     struct Pending {
         std::shared_ptr<const Picture> picture;

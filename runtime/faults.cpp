@@ -36,6 +36,7 @@ struct Pending {
     bool set = false;
     const GameStack *stack;
     CONTEXT registers;
+    bool behind_call; // the instruction pointer stands behind the call of a function of this program, and not at an instruction
     Fault::Kind kind;
     std::uint64_t address;
     std::string sentence;
@@ -311,8 +312,12 @@ const char *what_is_at(std::uint64_t a)
         return "a piece of data that is missing in the game image";
     if ((a >= 0x10000000 && a < 0x20000000) || (a >= 0xA0000000 && a < 0xC0000000))
         return "a register of the PS2's hardware";
+    if (drawing_range.contains(a) || drawing_third.contains(a))
+        return "outside the room for the drawing commands";
     if (stack_range.contains(a))
         return "the end of the game's stack";
+    if (MEMORY_BASIC_INFORMATION info{}; mods_range.contains(a) && VirtualQuery(at<void>(a), &info, sizeof info) && info.State == MEM_COMMIT)
+        return "the code or a constant of a mod";
     return "no memory of the game";
 }
 
@@ -342,13 +347,17 @@ std::string tell(const EXCEPTION_RECORD &e, const CONTEXT &c, Fault::Kind &kind,
     }
     kind = Fault::Kind::instruction;
     address = reinterpret_cast<std::uint64_t>(e.ExceptionAddress);
-    if (e.ExceptionCode == EXCEPTION_BREAKPOINT && ram.contains(address)) {
+    const bool in_a_mod = mods_range.contains(address);
+    if (e.ExceptionCode == EXCEPTION_BREAKPOINT && (ram.contains(address) || (in_a_mod && !game->containing(static_cast<Address>(address))))) {
         kind = Fault::Kind::jump;
-        address &= ~3ull; // 4 bytes behind a start lies the last byte of the jump, which can be carried out before the stop
+        if (!in_a_mod)
+            address &= ~3ull; // 4 bytes behind a start lies the last byte of the jump, which can be carried out before the stop
         return "jumps to " + hex(address) + ", where no function starts";
     }
     if (e.ExceptionCode == EXCEPTION_INT_DIVIDE_BY_ZERO) // the original has a check there and stops as well; where it has none, the image gives what the PS2 gives
         return "divides by zero";
+    if (in_a_mod && (e.ExceptionCode == EXCEPTION_ILLEGAL_INSTRUCTION || e.ExceptionCode == EXCEPTION_BREAKPOINT))
+        return "reaches a place where the mod stops by itself, or that its compiler held for unreachable";
     if (e.ExceptionCode == EXCEPTION_ILLEGAL_INSTRUCTION) // two such places are a `break` of the original, in its sound library
         return "reaches a place where the original stops by itself, or that the compiler held for unreachable";
     return "causes the Windows exception " + hex(e.ExceptionCode);
@@ -363,12 +372,16 @@ void enter_interrupted(CONTEXT &c)
 
 void (*own_fault_handler)(const std::string &);
 
+// The handler ends the program. It comes back only while another thread still says why: then this one ends alone.
 void tell_own_fault(const char *text) // the stack of this thread may be used up
 {
     if (!own_fault_handler)
         return;
-    if (const HANDLE thread = CreateThread(nullptr, 0, [](void *t) -> DWORD { own_fault_handler(static_cast<const char *>(t)); return 0; }, const_cast<char *>(text), 0, nullptr))
+    if (const HANDLE thread = CreateThread(nullptr, 0, [](void *t) -> DWORD { own_fault_handler(static_cast<const char *>(t)); return 0; }, const_cast<char *>(text), 0, nullptr)) {
         WaitForSingleObject(thread, INFINITE);
+        CloseHandle(thread);
+        ExitThread(4);
+    }
 }
 
 LONG CALLBACK handle(EXCEPTION_POINTERS *exception)
@@ -387,13 +400,18 @@ LONG CALLBACK handle(EXCEPTION_POINTERS *exception)
         if (e.ExceptionCode == EXCEPTION_ACCESS_VIOLATION &&
             GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                                static_cast<const wchar_t *>(e.ExceptionAddress), &module) && module == GetModuleHandleW(nullptr)) {
-            static char text[160];
-            std::snprintf(text, sizeof text, "The game has stopped: this program has a mistake: its code at +0x%llX used the address 0x%llX.",
-                          static_cast<unsigned long long>(c.Rip - reinterpret_cast<std::uint64_t>(module)),
-                          static_cast<unsigned long long>(e.ExceptionInformation[1]));
-            std::fprintf(stderr, "%s\n", text);
+            char text[160];
+            const int length = std::snprintf(text, sizeof text, "The game has stopped: this program has a mistake: its code at +0x%llX used the address 0x%llX.",
+                                             static_cast<unsigned long long>(c.Rip - reinterpret_cast<std::uint64_t>(module)),
+                                             static_cast<unsigned long long>(e.ExceptionInformation[1]));
+            DWORD count; // at once, because all that comes behind this needs the heap, and the mistake can have damaged that
+            WriteFile(GetStdHandle(STD_ERROR_HANDLE), text, static_cast<DWORD>(length), &count, nullptr);
+            std::string calls;
+            if (const auto [caller, others] = place_in_game(); !caller.empty()) // a mod can be among them
+                calls = " It was answering a call of " + caller + others + ". The wrong address can come from there.";
+            std::fprintf(stderr, "%s\n", calls.c_str());
             std::fflush(stderr);
-            tell_own_fault(text);
+            tell_own_fault((text + calls).c_str());
             ExitProcess(4);
         }
         return EXCEPTION_CONTINUE_SEARCH;
@@ -432,6 +450,7 @@ LONG CALLBACK handle(EXCEPTION_POINTERS *exception)
     pending.set = true;
     pending.stack = stack_in_use();
     pending.registers = c;
+    pending.behind_call = false;
     if (interrupted) {
         pending.kind = Fault::Kind::interrupted;
         pending.address = 0;
@@ -444,62 +463,84 @@ LONG CALLBACK handle(EXCEPTION_POINTERS *exception)
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 
-// Is this the address behind a call instruction?
-bool behind_call(Address a)
+// The function of the game or of a mod whose call has this return address. Null: it is none. The call can be the last thing in a function, if what it calls
+// never comes back. Then another function begins at the return address, so the one that holds the byte before counts. Nothing in front of that function is
+// read: in front of the first one of a mod there is no memory.
+const Function *caller_before(std::uint64_t value)
 {
-    const auto *p = at<const std::uint8_t>(a);
-    if (p[-5] == 0xE8)
-        return true;
-    for (int length : {2, 3, 4, 6, 7}) // call through a register or memory
-        if (p[-length] == 0xFF && ((p[1 - length] >> 3) & 7) == 2)
-            return true;
-    return false;
+    if (!image_range.contains(value))
+        return nullptr;
+    const auto a = static_cast<Address>(value);
+    const Function *const f = game->containing(a - 1);
+    const Address room = f ? a - f->at : 0;
+    const auto *const p = at<const std::uint8_t>(a);
+    if (room >= 5 && p[-5] == 0xE8)
+        return f;
+    for (const int length : {2, 3, 4, 6, 7}) // call through a register or memory
+        if (room >= static_cast<Address>(length) && p[-length] == 0xFF && ((p[1 - length] >> 3) & 7) == 2)
+            return f;
+    return nullptr;
 }
 
-bool leads_back(std::uint64_t value) // is this the return address of a call that the game made?
+// The function that the call before this place goes to. Null: through a register or memory, so nobody can tell afterwards.
+const Function *called_before(Address back, const Function &caller)
 {
-    return image_range.contains(value) && game->containing(static_cast<Address>(value)) && behind_call(static_cast<Address>(value));
+    if (back - caller.at < 5 || *at(back - 5) != 0xE8)
+        return nullptr;
+    std::int32_t distance;
+    std::memcpy(&distance, at(back - 4), 4);
+    const Address target = back + static_cast<Address>(distance);
+    return ram.contains(target) ? game->find(target) : game->containing(target);
+}
+
+std::string describe_caller(Address back)
+{
+    return game->describe(game->containing(back) == game->containing(back - 1) ? back : back - 1);
 }
 
 // Which function did it? After a jump the processor stands at its target, and nothing says where it came from: a function that
 // ends with a jump to another one leaves no trace. What is known then is the last call: the function that was called there
-// did it, or one that this function ends with a jump to.
-std::string culprit(const CONTEXT &c, Fault::Kind kind, const GameStack *stack)
+// did it, or one that this function ends with a jump to. The fault gets the place, or that function as the first on its stack.
+std::string culprit(const CONTEXT &c, const GameStack *stack, Fault &fault)
 {
     const auto place = static_cast<Address>(c.Rip);
-    if (kind != Fault::Kind::jump && kind != Fault::Kind::missing_piece && image_range.contains(c.Rip))
-        return game->describe(place);
+    if (fault.kind != Fault::Kind::jump && fault.kind != Fault::Kind::missing_piece && image_range.contains(c.Rip)) {
+        fault.place = pending.behind_call ? place - 1 : place;
+        return pending.behind_call ? describe_caller(place) : game->describe(place);
+    }
     const auto back = stack && c.Rsp % 8 == 0 && c.Rsp >= stack->bottom && c.Rsp < stack->game_sp ? *at<const std::uint64_t>(c.Rsp) : 0;
     const Function *called = nullptr;
     if (back == reinterpret_cast<std::uint64_t>(&ae3_game_returned)) {
         called = game->containing(stack->function);
-    } else if (leads_back(back)) {
-        std::int32_t distance;
-        std::memcpy(&distance, at(back - 4), 4);
-        const auto target = static_cast<Address>(back + static_cast<std::uint64_t>(std::int64_t{distance}));
-        if (*at(back - 5) == 0xE8)
-            called = ram.contains(target) ? game->find(target) : game->containing(target);
-        if (!called)
-            return game->describe(static_cast<Address>(back)); // it called the wrong address itself, or through a pointer
+    } else if (const Function *const caller = caller_before(back)) {
+        called = called_before(static_cast<Address>(back), *caller);
+        if (!called) { // it called the wrong address itself, or through a pointer
+            fault.place = static_cast<Address>(back) - 1;
+            return describe_caller(static_cast<Address>(back));
+        }
     }
-    return called ? game->describe(called->at) + ", or one that it ends with a jump to" : "not known";
+    if (!called)
+        return "not known";
+    fault.stack.push_back({called->at, 0});
+    return game->describe(called->at) + ", or one that it ends with a jump to";
 }
 
-// The functions on the stack. The image has no information for unwinding, so every return address counts, also one that is
+// The return addresses on the stack. The image has no information for unwinding, so each of them counts, also one that is
 // left over from a call that is finished.
-std::vector<std::string> places_on_stack(std::uint64_t from, std::uint64_t to, std::size_t most)
+std::vector<Address> calls_on_stack(std::uint64_t from, std::uint64_t to, std::size_t most)
 {
-    std::vector<std::string> result;
+    std::vector<Address> result;
     for (std::uint64_t a = from & ~7ull; a + 8 <= to && result.size() < most; a += 8)
-        if (const auto value = *at<const std::uint64_t>(a); leads_back(value))
-            result.push_back(game->describe(static_cast<Address>(value)));
+        if (const auto value = *at<const std::uint64_t>(a); caller_before(value))
+            result.push_back(static_cast<Address>(value));
     return result;
 }
-std::string callers(std::uint64_t from, std::uint64_t to)
+constexpr std::size_t calls_in_report = 24;
+std::string describe_calls(const std::vector<Address> &calls)
 {
     std::string result;
-    for (const std::string &place : places_on_stack(from, to, 24))
-        result += "    " + place + "\n";
+    for (const Address back : calls)
+        result += "    " + describe_caller(back) + "\n";
     return result.empty() ? "    none\n" : result;
 }
 
@@ -563,8 +604,8 @@ std::pair<std::string, std::string> place_in_game()
         places.push_back(game->describe(static_cast<Address>(at<const Interrupted>(call->integers[0])->rip)));
         stack = call->integers[0] + sizeof(Interrupted);
     }
-    for (std::string &place : places_on_stack(stack, reinterpret_cast<std::uint64_t>(call->game_stack), 3 - places.size()))
-        places.push_back(std::move(place));
+    for (const Address back : calls_on_stack(stack, reinterpret_cast<std::uint64_t>(call->game_stack), 3 - places.size()))
+        places.push_back(describe_caller(back));
     std::pair<std::string, std::string> result;
     for (const std::string &place : places)
         result.first.empty() ? result.first = place : result.second += ", called by " + place;
@@ -577,6 +618,7 @@ void stop_game(GameCall &call, Fault::Kind kind, const std::string &sentence)
     pending.stack = call.game_stack;
     pending.registers = {};
     pending.registers.Rip = call.return_address;
+    pending.behind_call = true;
     pending.registers.Rsp = reinterpret_cast<std::uint64_t>(&call.return_address);
     pending.registers.Rdi = call.integers[0];
     pending.registers.Rsi = call.integers[1];
@@ -592,7 +634,7 @@ void stop_game(GameCall &call, Fault::Kind kind, const std::string &sentence)
 
 std::string functions_on_stack(const GameCall &call)
 {
-    return callers(reinterpret_cast<std::uint64_t>(&call.return_address), reinterpret_cast<std::uint64_t>(call.game_stack));
+    return describe_calls(calls_on_stack(reinterpret_cast<std::uint64_t>(&call.return_address), reinterpret_cast<std::uint64_t>(call.game_stack), calls_in_report));
 }
 
 void on_hardware(Entry function) { ae3_interrupted_entry = add_entry(function); }
@@ -607,6 +649,7 @@ void stop_interrupted(GameCall &call, Fault::Kind kind, const std::string &sente
     c.R8 = i.r8; c.R9 = i.r9; c.R10 = i.r10; c.R11 = i.r11; c.R12 = i.r12; c.R13 = i.r13; c.R14 = i.r14; c.R15 = i.r15;
     c.Rip = i.rip;
     c.Rsp = call.integers[0] + sizeof(Interrupted);
+    pending.behind_call = false;
 }
 
 bool interrupt_game(void *thread, std::string sentence)
@@ -626,6 +669,7 @@ bool interrupt_game(void *thread, std::string sentence)
         for (MEMORY_BASIC_INFORMATION info{}; stack_range.contains(c.Rsp) && !pending.stack && VirtualQuery(at<void>(c.Rsp), &info, sizeof info);)
             pending.stack = at<const GameStack>(reinterpret_cast<std::uint64_t>(info.BaseAddress) + info.RegionSize - sizeof(GameStack));
         pending.registers = c;
+        pending.behind_call = false;
         pending.kind = Fault::Kind::interrupted;
         pending.address = 0;
         pending.sentence.swap(sentence);
@@ -650,12 +694,15 @@ void report_pending_fault()
         return;
     pending.set = false;
     const CONTEXT &c = pending.registers;
-    Fault fault{pending.kind, pending.address, pending.sentence, {}};
-    const std::string place = culprit(c, pending.kind, pending.stack);
-    const std::uint64_t top = pending.stack ? reinterpret_cast<std::uint64_t>(pending.stack) : c.Rsp;
-    fault.report = "The game has stopped. It " + fault.sentence + ".\n  Function: " + place + "\n  Registers:\n" + registers(c) +
-                   "  Functions on the stack, the last call first (a line can be left over from an earlier call):\n" +
-                   callers(c.Rsp, top);
+    Fault fault{pending.kind, pending.address, pending.sentence, {}, 0, {}};
+    const std::string place = culprit(c, pending.stack, fault);
+    const auto calls = calls_on_stack(c.Rsp, pending.stack ? reinterpret_cast<std::uint64_t>(pending.stack) : c.Rsp, calls_in_report);
+    for (const Address back : calls) {
+        const Function *const called = called_before(back, *caller_before(back));
+        fault.stack.push_back({back - 1, called ? called->address : 0});
+    }
+    fault.report = "The game has stopped. It " + fault.sentence + (fault.sentence.ends_with('.') ? "" : ".") + "\n  Function: " + place + "\n  Registers:\n" + registers(c) +
+                   "  Functions on the stack, the last call first (a line can be left over from an earlier call):\n" + describe_calls(calls);
     if (pending.stack)
         guard_stack(*pending.stack); // only now: when a stack is full, the stack pointer lies in this page
     (fault_handler ? fault_handler : end_with_report)(fault);

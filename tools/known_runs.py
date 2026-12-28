@@ -3,6 +3,7 @@
 Tables are calculated here or read from the source of the port, so it is visible that they do not come from a disc. A run may also have zeros
 in front of it and behind it: what lies beside a table differs from build to build.
 """
+import codecs
 import re
 import struct
 import zlib
@@ -11,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 LEAST = 16  # a run that can be packed into fewer bytes says nothing: zeros with something between them, one value many times, counting up
+PADDING = 'numbers and padding, fewer than 16 nonzero bytes'
 NOTHING = f'nothing in it: it can be packed into fewer than {LEAST} bytes'
 
 
@@ -45,6 +47,13 @@ def room_effects():
     table = source[source.index('constexpr Preset presets[10] = {'):]
     rows = re.findall(r'\{([^{}]*)\}', table[:table.index('};')])
     return b''.join(struct.pack(f'<{len(n)}H', *n) for n in ([int(x, 16) for x in re.findall(r'0x[0-9A-Fa-f]+', row)] for row in rows) if n)
+
+
+def folders_for_all_languages():
+    """Parts of paths in the game's archive, from the source of the port: what the European disc has once for all languages."""
+    source = (ROOT / 'runtime/mods/files.cpp').read_text(encoding='utf-8')
+    code = source[source.index('bool is_for_all_languages('):]
+    return re.findall(r'"(/[^"]+)"', code[:code.index('\n}\n')])
 
 
 def zlib_pieces():
@@ -137,6 +146,7 @@ TABLES = [  # (what it is and where it comes from, the bytes)
     ('table for the check sum CRC-16, the same in every program that uses it (calculated)', crc16_table()),
     ('days of a year before each month, from the C library (calculated)', days_of_year()),
     ('the numbers 0, 1, 2, 3 ... (calculated)', struct.pack('<64I', *range(64))),
+    ("the numbers 0, 1, 2, 3 ... as in the tables of the menu's font (calculated)", struct.pack('>512H', *range(512))),
     ("the ten room effects of the PlayStation's sound library, as published in psx-spx (sound/libsd.cpp)", room_effects()),
 ]
 
@@ -152,14 +162,82 @@ TEXTS = [  # (what it is and where it comes from, the texts). A run is explained
         + [(n, f'St19{way}buf_iteratorIcSt11char_traitsIcEE') for n in ('num_get', 'num_put', 'time_get', 'time_put', 'money_get', 'money_put') for way in ('istream', 'ostream')]]),
     ("names of two functions of the PlayStation's movie library, as the source of ae3-decomp has them", ['_pictureSpatialScalableExtension', '_pictureTemporalScalableExtension']),
     ('the name of a file of the game that the port opens (runtime/program/regional_disc.cpp)', ['etc/monkeybook/monkeytext.bin.sz']),
+    ('names of folders of the game, for which the port looks in the paths of mods (runtime/mods/files.cpp)', folders_for_all_languages()),
+    ('what Windows says about a full drive, in a line of the log that docs/mods/FORMATS.md shows', ['There is not enough space on the disk']),
     ('names of two pictures of the fortune teller, as the source of ae3-decomp has them', ['fortune_12signs', 'fortune_synastry']),
 ]
 
 
-def explanation(data):
+FUNCTIONS = 'names of functions and classes of the game, as the source of ae3-decomp has them. The original program has them in its own messages'
+FILES = 'names of files of the game'
+CODE = re.compile(r'\w+|::|[*&~,()<>]| ')
+BEFORE_A_NAME = {'static', 'virtual', 'const', 'unsigned', 'signed', 'struct'}
+TYPES = {'void', 'bool', 'char', 'short', 'int', 'long', 'float', 'const', 'unsigned'}
+
+
+def is_declaration(text):
+    """A piece of a declaration in C++, as "void Animator::reservePostureArray(int)" or only "*, unsigned int, MonkeyDB::ModeID)", or one long name. In a sentence two
+    words follow each other that cannot do that in a declaration."""
+    parts = CODE.findall(text)
+    if ''.join(parts) != text:
+        return False
+    for first, blank, second, behind in zip(parts, parts[1:], parts[2:], [*parts[3:], '']):
+        if blank == ' ' and first.isidentifier() and second.isidentifier() and first not in BEFORE_A_NAME and behind not in ('::', '('):
+            return False
+    return '::' in parts or '(' in parts and bool(TYPES & set(parts)) or len(parts) == 1 and len(text) >= 20
+
+
+XML_ATTRIBUTES = 'attributes in a longer XML tag of this mod, each value at most 16 characters'
+XML_NAME = r'[A-Za-z_:][\w:.-]*'
+XML_KEY = rf' +{XML_NAME} *= *'
+# A match may start at the previous value's closing quote and end inside the next value.
+XML_TAG = re.compile(rf"""(?:<{XML_NAME}|["'])(?:{XML_KEY}(?:"[^"<>]{{0,16}}"|'[^'<>]{{0,16}}'))+"""
+                     rf"""(?: */?>|{XML_KEY}(?:"[^"<>]{{0,16}}|'[^'<>]{{0,16}}))?""")
+
+
+MOD_NAMES = 'names and scene lines used in the source of this mod'
+MOD_FILE = re.compile(r'((?:mods|ae3-modkit/examples)/[^/]+)/(source/.*\.(?:c|cpp|h|hpp)|code/.*\.o)$')
+NAME = rb'!?[A-Za-z0-9_./-]+'
+ANIMATION = rb'anim_tex_(?:node|mat|layer|mod_[uv])_\d+=' + NAME
+SCENE = re.compile(rb'i3c geom=' + NAME + rb' parent=' + NAME + rb'|(?:i3r prio=-?\d+ start=-?\d+ end=-?\d+|' + ANIMATION + rb')(?: ' + ANIMATION + rb')*')
+
+
+def mod_names(files):
+    """For each source or object, whole names and scene lines quoted by that mod in this archive."""
+    by_mod, result = {}, {}
+    for path, data in files.items():
+        if match := MOD_FILE.fullmatch(path):
+            names = by_mod.setdefault(match[1], set())
+            result[path] = data, names, b'"' if match[2].startswith('source/') else b'\0'
+            if match[2].startswith('source/'):
+                for text in re.findall(rb'"([^"\\\r\n]+)"', data):
+                    if re.fullmatch(NAME, text) or SCENE.fullmatch(text):
+                        names.add(text)
+    return result
+
+
+SHORT_TEXT = 'a few words in a longer sentence of this mod, fewer than 16 letters and at most half of it'
+
+
+def letters(data):
+    """How many letters a text has. Of {word|how to read it} only the word counts, also if an end is cut off. None if this is no text."""
+    # Drop leading continuation bytes and let the decoder keep an unfinished last character.
+    data = re.sub(rb'^[\x80-\xbf]{1,3}', b'', data)
+    try:
+        text, _ = codecs.utf_8_decode(data, 'strict', False)
+    except UnicodeDecodeError:
+        return None
+    if not all(c.isprintable() or c in '\r\n\t' for c in text):
+        return None
+    return len(''.join(re.sub(r'\{([^{}|\uff5c]*)(?:[|\uff5c][^{}]*)?\}?|[|\uff5c]?[^{}]*\}', r'\1', text).split()))
+
+
+def explanation(data, mod=None, start=0):
     """Why this run is no reason to worry; None if nobody has said so."""
     if packed(data) < LEAST:
         return NOTHING
+    if len(data) - data.count(0) < 16:
+        return PADDING
     core = data.strip(b'\0')
     for name, table in TABLES:
         if core in table or data in table:
@@ -173,4 +251,29 @@ def explanation(data):
             known = any(t.endswith(words[0]) for t in texts) and all(word in texts for word in words[1:-1]) and any(t.startswith(words[-1]) for t in texts)
         if known:
             return name
-    return ZLIB if made_of(data, ZLIB_PIECES) else None
+    if made_of(data, ZLIB_PIECES):
+        return ZLIB
+    if mod is not None:
+        file, names, separator = mod
+        # Words and rows that this mod goes on with in its own way. A whole text or a whole row of a disc stays refused, however short it is.
+        at = start + data.find(core)
+        end = file.find(separator, at + len(core))
+        string = file[file.rfind(separator, 0, at) + 1:len(file) if end < 0 else end]
+        few = letters(core)
+        if few and few < 16 and 2 * few <= (letters(string) or 0):
+            return SHORT_TEXT
+        if len(core) < len(string) and b'=' in core:
+            text = core.decode('utf-8', 'surrogateescape')
+            if text.isprintable() and XML_TAG.fullmatch(text):
+                return XML_ATTRIBUTES
+        # The comparison can start or end partway through a name. Check the whole string in the file, including both ends.
+        first = file.rfind(separator, 0, start + 1) + 1
+        last = file.find(separator, start + len(data) - 1)
+        whole = file[first:len(file) if last < 0 else last]
+        if separator == b'"':
+            return MOD_NAMES if b'"' not in data and whole in names else None
+        return MOD_NAMES if whole and all(word in names for word in whole.split(b'\0') if word) else None
+    text = core.strip().decode('latin1')
+    if is_declaration(text):
+        return FUNCTIONS
+    return FILES if re.fullmatch(r'[\w.]+(?:/[\w.]+)+', text) else None

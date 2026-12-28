@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "broken-disc-unknown",
+  "name": "Broken disc unknown",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "discs": [
+    "kr"
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "broken-setting-with-step-0",
+  "name": "Broken setting with step 0",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "settings": [
+    {
+      "key": "fall",
+      "kind": "number",
+      "name": "Falling",
+      "from": 0,
+      "to": 1,
+      "step": 0,
+      "usual": 1
+    }
+  ]
+}

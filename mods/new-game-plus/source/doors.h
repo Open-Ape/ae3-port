@@ -1,0 +1,11 @@
+/* One DOOR(symbol) per entrance, in setup order. Doors use their place's bit. */
+DOOR(hall_door)
+DOOR(asia_raft)
+DOOR(tank_in)
+DOOR(tank_phone)
+DOOR(tomo_c_in)
+DOOR(tomo_e_back)
+DOOR(west_gate)
+DOOR(twins_door)
+DOOR(twins_ring)
+DOOR(twins_shelves)

@@ -51,7 +51,7 @@ class Kernel {
 public:
     static constexpr std::int32_t thread_count = 256, semaphore_count = 256, priority_count = 128;
 
-    // Puts the kernel behind the game's kernel calls. Before close_jumps().
+    // Puts the kernel behind the game's kernel calls. Before Jumps::write_all().
     void install(const GameMap &map);
 
     // The first thread carries out these calls in their order. Returns when one of them ends the program: false, if it was a fault.

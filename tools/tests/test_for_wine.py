@@ -41,8 +41,8 @@ class ForWine(unittest.TestCase):
         size, = struct.unpack_from('<I', self.new, 0x98 + 56)
         self.assertEqual((base, size), (0, END))
         header = (release.ROOT / 'runtime/memory.h').read_text(encoding='utf-8')
-        self.assertIn('ram_third{0x30100000, 0x32000000}', header)  # the highest one but the scratchpad, which END has to reach
-        self.assertGreater(END, 0x32000000)
+        self.assertIn('drawing_third{0x36800000, 0x37800000}', header)  # the highest one but the scratchpad, which END has to reach
+        self.assertGreater(END, 0x37800000)
 
     def test_sections(self):
         count, = struct.unpack_from('<H', self.new, 0x80 + 6)

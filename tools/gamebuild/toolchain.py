@@ -16,8 +16,8 @@ LOW_PRIORITY = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0)
 
 
 @functools.lru_cache(maxsize=None)
-def program(name):
-    """Full path of clang, ld.lld or another tool of LLVM."""
+def find(name):
+    """Full path of clang, ld.lld or another tool of LLVM, or None."""
     folder = os.environ.get("GAMEBUILD_LLVM")
     if not folder and WINDOWS_FOLDER.is_dir():
         folder = str(WINDOWS_FOLDER)
@@ -25,10 +25,12 @@ def program(name):
         path = pathlib.Path(folder) / (name + (".exe" if sys.platform == "win32" else ""))
         if path.exists():
             return str(path)
-    found = shutil.which(name)
-    if not found:
-        sys.exit(f"{name} not found: install LLVM, or name its folder in GAMEBUILD_LLVM")
-    return found
+    return shutil.which(name)
+
+
+def program(name):
+    """The same path, or the end of the build with a sentence."""
+    return find(name) or sys.exit(f"{name} not found: install LLVM, or name its folder in GAMEBUILD_LLVM")
 
 
 def run(arguments, text=None, cwd=None):

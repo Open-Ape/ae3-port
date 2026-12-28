@@ -7,6 +7,7 @@
 #include <exception>
 #include <functional>
 #include <string>
+#include <utility>
 
 struct HWND__;
 
@@ -22,6 +23,8 @@ public:
     struct Events { // called from pump(), on its thread
         // A virtual key of Windows. `repeated`: it is held down.
         std::function<void(unsigned key, bool repeated)> key;
+        std::function<void(int x, int y, int wheel, bool choose, bool back)> mouse; // only while the pointer is shown. wheel: 120 for a notch
+        std::function<void(bool on)> full_screen; // the player has changed it with Alt+Enter
         // Windows has taken over the loop, or the window needs a picture at once. `needed`: draw and present now, because the
         // size has changed or the picture was lost. Otherwise it is only a chance to go on while the user holds the frame or a
         // menu, about every 15 ms.
@@ -47,6 +50,12 @@ public:
 
     void set_full_screen(bool on); // not while it is minimized
     [[nodiscard]] bool full_screen() const { return full_screen_; }
+    void show_pointer(bool show); // also in full screen, where the player does not see it otherwise
+    // The size of the ordinary window in the units of Options, also while it is something else: full screen, maximized or minimized. Around the same middle;
+    // where the screen is too small for it, it keeps the form that was asked for.
+    void resize(unsigned width, unsigned height);
+    [[nodiscard]] std::pair<unsigned, unsigned> size() const;
+    [[nodiscard]] unsigned highest(double form) const; // that fits on the screen, if it is `form` times as wide as high
     void set_title(const std::wstring& title);
     // A few lines in a box over the middle of the picture, for a time in which no new one comes. It takes no key and no click away from the window. Empty: it goes.
     void set_notice(const std::wstring& text);
@@ -63,6 +72,16 @@ public:
 private:
     struct Procedure; // what Windows calls
     long long message(unsigned what, unsigned long long w, long long l);
+    struct Place {
+        int left = 0, top = 0, right = 0, bottom = 0;
+        bool maximized = false;
+    };
+    struct Frame { // how much the frame adds, and how much room the screen has for both
+        int width, height, most_width, most_height;
+    };
+    [[nodiscard]] Place ordinary() const;
+    [[nodiscard]] Frame frame() const;
+    void set_inside(double width, double height, bool shows_it);
     void fill_screen();
     void place_notice();
 
@@ -73,11 +92,8 @@ private:
     std::exception_ptr error_;
     std::atomic<std::uint32_t> width_ = 0, height_ = 0;
     std::atomic<bool> minimized_ = false;
-    bool hidden_, closed_ = false, full_screen_ = false, changing_ = false;
-    struct {
-        int left = 0, top = 0, right = 0, bottom = 0; // where it goes when it leaves the full screen
-        bool maximized = false;
-    } before_;
+    bool hidden_, closed_ = false, full_screen_ = false, changing_ = false, pointer_ = false;
+    Place before_; // where it goes when it leaves the full screen
 };
 
 } // namespace renderer

@@ -1,10 +1,12 @@
 // Tests of the parts of the program that need no game: program_tests <case>
 #include "check.h"
 #include "clock.h"
+#include "graphics.h"
 #include "hardware.h"
 #include "log.h"
 #include "timers.h"
 
+#include "program/frame_rate.h"
 #include "program/patches.h"
 #include "program/player.h"
 #include "program/stage_entry.h"
@@ -20,6 +22,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <bit>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -351,8 +354,9 @@ void picture_clock()
         std::uint64_t blank;           // lines of them that are not visible
     };
     CHECK(PictureClock::standard() == Standard::ntsc); // without a word
-    for (const auto &[standard, fields, seconds, lines, blank] : {Kind{Standard::ntsc, 60'000, 1'001, 2625, 225}, Kind{Standard::pal, 50, 1, 3125, 245}}) {
-        PictureClock::set(standard);
+    for (const auto &[standard, fields, seconds, lines, blank] : {Kind{Standard::ntsc, 60'000, 1'001, 2625, 225}, Kind{Standard::pal, 50, 1, 3125, 245},
+                                                                Kind{Standard::pal, 60'000, 1'001, 3125, 245}}) {
+        PictureClock::set(standard, fields != 50);
         CHECK(PictureClock::standard() == standard && PictureClock::field_start(0) == 0 && PictureClock::field_at(0) == 0);
         CHECK(PictureClock::field_start(fields) == seconds * second);
         const std::uint64_t whole = 100 * hour / (seconds * second); // a hundred hours, without a cycle too much
@@ -367,7 +371,7 @@ void picture_clock()
         CHECK(std::abs(PictureClock::seconds_of_a_field() * static_cast<double>(fields) / static_cast<double>(seconds) - 1) < 1e-12);
         CHECK(PictureClock::cycles_of_ten_fields() == PictureClock::field_start(10) && PictureClock::lines_of_ten_fields() == lines);
         CHECK(PictureClock::blank() == PictureClock::cycles_of_ten_fields() * blank / (lines * 10));
-        CHECK(PictureClock::fields_in_a_minute() == (standard == Standard::pal ? 3000u : 3600u));
+        CHECK(PictureClock::fields_in_a_minute() == (fields == 50 ? 3000u : 3600u));
 
         // A timer that counts lines gives as many of them, also after hours
         for (const std::uint64_t begin : {std::uint64_t{0}, whole * seconds * second}) {
@@ -380,6 +384,25 @@ void picture_clock()
             CHECK(timer.read(0) == lines * 10);
         }
     }
+    for (bool european : {false, true}) {
+        frame_rate::PictureOptions stage{0, 1, 1, 1, 0}, film{1, 2, 0, 0, 1};
+        CHECK(!stage.keep_every_picture(european));
+        CHECK(film.keep_every_picture(european) == european);
+        CHECK(!stage.may_drop && stage.blends && stage.fields_per_picture == 1 && !stage.always_waits && !stage.field);
+        CHECK(!film.may_drop && !film.blends && film.fields_per_picture == (european ? 1u : 2u) && film.always_waits && film.field == !european);
+    }
+    CHECK(std::abs(60'000.0 / 1'001 * EuropeanTime::sequence_scale / 60 - 1.0) < 1e-12);
+    CHECK(std::bit_cast<std::uint32_t>(EuropeanTime::rate) == 0x426FC28F && std::bit_cast<std::uint32_t>(EuropeanTime::step) == 0x3C88AB85); // as in the American and the Japanese program
+    EuropeanTime time;
+    std::uint64_t saved = 0;
+    for (std::uint64_t i = 1; i <= 60'000; ++i) {
+        if (time.count_saved_field()) ++saved;
+        CHECK(saved == EuropeanTime::movie_field(i));
+        const auto pictures = EuropeanTime::movie_field(i) / 2;
+        CHECK(pictures * 2400 <= i * 1001 && (pictures + 1) * 2400 > i * 1001);
+    }
+    CHECK(saved == 50'050);
+    PictureClock::set(Standard::pal);
     CHECK(ae3::StageEntry().display(0) == false);
     StageEntry entry; // two fields of 20 ms: what is late for an American game is not late here
     entry.begin();
@@ -394,6 +417,29 @@ void picture_clock()
     hardware.run_to(10 * second);
     CHECK(hardware.fields() == 500 && counted == 500);
     hardware.on_field({});
+}
+
+// With --draw none the game still asks for pictures. A transfer of three pixels can end in the middle of a byte.
+void black_picture()
+{
+    Graphics drawing;
+    const auto packet = [&](std::uint64_t value, std::uint64_t name) {
+        const std::uint64_t words[] = {value, name};
+        drawing.write_packets({reinterpret_cast<const std::uint8_t *>(words), sizeof words});
+    };
+    for (const auto &[format, bytes] : {std::pair{0u, 12u}, {1u, 9u}, {2u, 6u}, {19u, 3u}, {20u, 2u}, {49u, 9u}}) {
+        packet(1ull << 60 | 0x8004, 0xE); // four writes to registers
+        packet(std::uint64_t{format} << 24 | 1ull << 16, 0x50);
+        packet(0, 0x51);
+        packet(1ull << 32 | 3, 0x52);
+        packet(1, 0x53);
+        drawing.turn(true);
+        CHECK(drawing.picture_left() == bytes);
+        std::vector<std::uint8_t> picture(bytes, 1);
+        drawing.read_picture(picture.data(), bytes);
+        CHECK(!drawing.picture_left() && picture == std::vector<std::uint8_t>(bytes));
+        drawing.turn(false);
+    }
 }
 
 // Corrections are made for one release of the game. In front of another one they stay where they are.
@@ -416,12 +462,23 @@ void patches()
     std::filesystem::remove_all(folder);
 }
 
+// Windows keeps std::set_terminate for one thread only, so whatever another thread does not catch ends in abort().
+[[noreturn]] void another_thread()
+{
+    ae3::no_silent_end([](const std::string &sentence) { std::puts(sentence.c_str()), std::fflush(stdout); });
+    std::thread([] { throw std::runtime_error("the drive with the pictures is away"); }).join();
+    std::abort();
+}
+
 } // namespace
 
 int main(int count, char **words)
 {
+    if (count == 2 && std::string(words[1]) == "another_thread")
+        another_thread();
     const std::map<std::string, std::function<void()>> cases = {{"stillness", stillness}, {"disc", [] { disc(), rejected(); }}, {"expected", expected},
-                                                               {"slow_drive", slow_drive}, {"stage_entry", stage_entry}, {"picture_clock", picture_clock}, {"patches", patches}};
+                                                               {"slow_drive", slow_drive}, {"stage_entry", stage_entry}, {"picture_clock", picture_clock},
+                                                               {"black_picture", black_picture}, {"patches", patches}};
     CHECK(count == 2 && cases.contains(words[1]));
     cases.at(words[1])();
 }

@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "id": "from-the-japanese-disc",
+  "name": "From the Japanese disc",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "from_disc": {
+    "disc": "jp",
+    "files": [
+      "stage/asia_c",
+      "stage/tomo_d"
+    ],
+    "without": [
+      "stage/asia_c/text.bin"
+    ],
+    "what": "Two more places",
+    "needed": false
+  }
+}

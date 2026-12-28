@@ -1017,7 +1017,7 @@ def warp(g, target):
 
 def card_state(g):
     r = []
-    for d, _, fs in os.walk(g.cards):
+    for d, _, fs in os.walk(g.card_folder()):
         r += [
             (os.path.join(d, x), os.path.getmtime(os.path.join(d, x)), os.path.getsize(os.path.join(d, x)))
             for x in fs

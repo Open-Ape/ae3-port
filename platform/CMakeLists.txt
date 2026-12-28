@@ -3,7 +3,8 @@ project(ae3_platform LANGUAGES CXX)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>") # Microsoft's library goes into the program: a player has to install nothing
 
 add_library(platform STATIC
-    controller.cpp gaming_input.cpp keyboard.cpp pad_state.cpp pads.cpp polled_controllers.cpp settings.cpp sony.cpp
+    controller.cpp controllers_list.cpp gaming_input.cpp keyboard.cpp layout.cpp pad_state.cpp pads.cpp polled_controllers.cpp
+    ports.cpp settings.cpp setting_words.cpp sony.cpp
     sony_controllers.cpp switch2.cpp switch2_controllers.cpp sound_format.cpp sound_stream.cpp speaker.cpp wasapi.cpp)
 target_compile_features(platform PUBLIC cxx_std_20)
 set_target_properties(platform PROPERTIES CXX_EXTENSIONS OFF)
@@ -25,13 +26,16 @@ if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     return()
 endif()
 enable_testing()
-foreach(name pads sound settings switch2)
+foreach(name pads sound settings switch2 comfort input tempo)
     add_executable(test_${name} tests/test_${name}.cpp)
     target_link_libraries(test_${name} PRIVATE platform platform_warnings)
 endforeach()
 add_test(NAME platform_pads COMMAND test_pads)
+add_test(NAME platform_input COMMAND test_input)
 add_test(NAME platform_switch2 COMMAND test_switch2)
 add_test(NAME platform_settings COMMAND test_settings)
+add_test(NAME platform_comfort COMMAND test_comfort)
+add_test(NAME platform_tempo COMMAND test_tempo)
 foreach(part filter stop slow faster slower screens speaker european european_slow european_hours)
     add_test(NAME platform_sound_${part} COMMAND test_sound ${part})
 endforeach()

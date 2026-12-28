@@ -56,6 +56,7 @@ public:
     };
     void on_field(std::function<void()> action) { field_starts_ = std::move(action); }
     void stop_at_field(std::uint64_t field) { last_field_ = field; } // the game ends there with a report
+    bool stopped_at_field() const { return field_ == last_field_; }  // it has ended because of that
     void set_picture_mode(PictureMode mode);
     PictureMode picture_mode() const { return mode_; }
 

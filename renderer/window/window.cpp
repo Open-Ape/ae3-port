@@ -1,6 +1,7 @@
 #include "window.h"
 
 #include <windows.h>
+#include <imm.h>
 
 #include <algorithm>
 #include <cmath>
@@ -57,6 +58,7 @@ Window::Window(const Options& options) : hidden_(options.hidden) {
         throw std::runtime_error("no window: error " + std::to_string(GetLastError()));
     }
     window_ = made;
+    ImmAssociateContext(made, nullptr); // an input method, as for Japanese, would take the letters, and nobody writes a text here
     // Which screen it is on, and so its density, is only known now.
     const UINT density = GetDpiForWindow(made);
     RECT outside{0, 0, MulDiv(int(options.width), int(density), 96), MulDiv(int(options.height), int(density), 96)};
@@ -144,39 +146,84 @@ void Window::place_notice() {
     InvalidateRect(notice_, nullptr, TRUE);
 }
 
-void Window::change_form(double from, double to) {
+Window::Place Window::ordinary() const {
+    if (full_screen_) return before_;
     WINDOWPLACEMENT place{};
     place.length = sizeof place;
     GetWindowPlacement(window_, &place);
-    RECT r = place.rcNormalPosition; // the ordinary window, whatever it is now
-    if (full_screen_) r = {before_.left, before_.top, before_.right, before_.bottom};
+    const RECT& r = place.rcNormalPosition;
+    return {r.left, r.top, r.right, r.bottom};
+}
+
+Window::Frame Window::frame() const {
     RECT frame{};
     AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForWindow(window_));
-    const int across = frame.right - frame.left, down = frame.bottom - frame.top;
-    const double height = r.bottom - r.top - down;
-    if (height <= 0 || std::abs((r.right - r.left - across) / height / from - 1) > 0.02) return;
     const RECT free = screen_of(window_, true);
-    const double h = std::min({height, static_cast<double>(free.bottom - free.top - down), (free.right - free.left - across) / to});
-    const int wide = static_cast<int>(std::lround(h * to)) + across, high = static_cast<int>(std::lround(h)) + down;
+    return {frame.right - frame.left, frame.bottom - frame.top, free.right - free.left, free.bottom - free.top};
+}
+
+void Window::change_form(double from, double to) {
+    const Place r = ordinary();
+    const Frame f = frame();
+    const double height = r.bottom - r.top - f.height;
+    if (height <= 0 || std::abs((r.right - r.left - f.width) / height / from - 1) > 0.02) return;
+    set_inside(height * to, height, false);
+}
+
+void Window::resize(unsigned width, unsigned height) {
+    const double density = GetDpiForWindow(window_) / 96.0;
+    set_inside(width * density, height * density, true);
+}
+
+std::pair<unsigned, unsigned> Window::size() const {
+    const Place r = ordinary();
+    const Frame f = frame();
+    const auto usual = [density = int(GetDpiForWindow(window_))](int n) { return static_cast<unsigned>(std::max(1, MulDiv(n, 96, density))); };
+    return {usual(r.right - r.left - f.width), usual(r.bottom - r.top - f.height)};
+}
+
+unsigned Window::highest(double form) const {
+    const Frame f = frame();
+    const double height = std::min<double>(f.most_height - f.height, (f.most_width - f.width) / form);
+    return static_cast<unsigned>(std::max(1.0, height * 96 / GetDpiForWindow(window_)));
+}
+
+// In pixels, or as much of it as the screen allows. `shows_it`: a maximized window becomes an ordinary one again.
+void Window::set_inside(double width, double height, bool shows_it) {
+    const Frame f = frame();
+    const double part = std::min({1.0, (f.most_width - f.width) / width, (f.most_height - f.height) / height});
+    const int wide = static_cast<int>(std::lround(width * part)) + f.width, high = static_cast<int>(std::lround(height * part)) + f.height;
     // Around the same middle, but on the screen. The places of ordinary windows count from the corner of the part without the taskbar.
     MONITORINFO info{};
     info.cbSize = sizeof info;
     GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &info);
     const int x0 = info.rcMonitor.left, y0 = info.rcMonitor.top;
-    r.left = std::clamp<int>((r.left + r.right - wide) / 2, x0, std::max<int>(x0, x0 + (free.right - free.left) - wide));
-    r.top = std::clamp<int>((r.top + r.bottom - high) / 2, y0, std::max<int>(y0, y0 + (free.bottom - free.top) - high));
+    Place r = ordinary();
+    r.left = std::clamp<int>((r.left + r.right - wide) / 2, x0, std::max(x0, x0 + f.most_width - wide));
+    r.top = std::clamp<int>((r.top + r.bottom - high) / 2, y0, std::max(y0, y0 + f.most_height - high));
     r.right = r.left + wide, r.bottom = r.top + high;
     if (full_screen_) {
-        before_.left = r.left, before_.top = r.top, before_.right = r.right, before_.bottom = r.bottom;
+        before_ = r;
+        before_.maximized = before_.maximized && !shows_it;
         return;
     }
     // As it is now, without becoming the window in front.
-    place.showCmd = static_cast<UINT>(!IsWindowVisible(window_) ? SW_HIDE
-                                      : IsIconic(window_)       ? SW_SHOWMINNOACTIVE
-                                      : IsZoomed(window_)       ? SW_SHOWMAXIMIZED
-                                                                : SW_SHOWNOACTIVATE);
-    place.rcNormalPosition = r;
+    WINDOWPLACEMENT place{};
+    place.length = sizeof place;
+    GetWindowPlacement(window_, &place);
+    place.showCmd = static_cast<UINT>(!IsWindowVisible(window_)           ? SW_HIDE
+                                      : IsIconic(window_)                 ? SW_SHOWMINNOACTIVE
+                                      : IsZoomed(window_) && !shows_it    ? SW_SHOWMAXIMIZED
+                                                                          : SW_SHOWNOACTIVATE);
+    place.rcNormalPosition = {r.left, r.top, r.right, r.bottom};
     SetWindowPlacement(window_, &place);
+}
+
+void Window::show_pointer(bool show) {
+    if (std::exchange(pointer_, show) == show) return;
+    // Windows asks for the pointer only when the mouse moves.
+    POINT at{};
+    if (GetCursorPos(&at) && WindowFromPoint(at) == window_) SendMessageW(window_, WM_SETCURSOR, reinterpret_cast<WPARAM>(window_), MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
 }
 
 void Window::fill_screen() {
@@ -192,11 +239,8 @@ void Window::set_full_screen(bool on) {
     const auto style = GetWindowLongPtrW(window_, GWL_STYLE);
     changing_ = true; // one picture at the end, not one for each step
     if (on) {
-        WINDOWPLACEMENT place{};
-        place.length = sizeof place;
-        GetWindowPlacement(window_, &place);
-        const auto& r = place.rcNormalPosition;
-        before_ = {r.left, r.top, r.right, r.bottom, (style & WS_MAXIMIZE) != 0};
+        before_ = ordinary();
+        before_.maximized = (style & WS_MAXIMIZE) != 0;
         full_screen_ = true;
         SetWindowLongPtrW(window_, GWL_STYLE, style & ~LONG_PTR{WS_OVERLAPPEDWINDOW | WS_MAXIMIZE});
         fill_screen();
@@ -256,8 +300,15 @@ long long Window::message(unsigned what, unsigned long long w, long long l) {
         if (events.screens_changed) events.screens_changed();
         return 0;
     case WM_SYSKEYDOWN:
+        if (w == VK_F10 && !(l & (1 << 29))) { // Windows treats F10 alone as a system key.
+            if (events.key) events.key(VK_F10, repeated);
+            return 0;
+        }
         if (w != VK_RETURN) break;
-        if (!repeated) set_full_screen(!full_screen_);
+        if (!repeated) {
+            set_full_screen(!full_screen_);
+            if (events.full_screen) events.full_screen(full_screen_);
+        }
         return 0;
     case WM_SYSCHAR:
         if (w == VK_RETURN) return 0; // Windows would sound a warning
@@ -266,11 +317,21 @@ long long Window::message(unsigned what, unsigned long long w, long long l) {
         if ((w & 0xFFF0) == SC_KEYMENU && l != ' ') return 0; // Alt alone would stop everything until the next key
         break;
     case WM_SETCURSOR:
-        if (!full_screen_ || LOWORD(l) != HTCLIENT) break;
+        if (!full_screen_ || pointer_ || LOWORD(l) != HTCLIENT) break;
         SetCursor(nullptr);
         return 1;
     case WM_KEYDOWN:
+        if (w == VK_SHIFT) w = MapVirtualKeyW((l >> 16) & 255, MAPVK_VSC_TO_VK_EX);
+        if (w == VK_CONTROL) w = l & (1 << 24) ? VK_RCONTROL : VK_LCONTROL;
         if (events.key) events.key(static_cast<unsigned>(w), repeated);
+        return 0;
+    case WM_LBUTTONDOWN:
+    case WM_RBUTTONDOWN:
+    case WM_MOUSEMOVE:
+    case WM_MOUSEWHEEL:
+        if (events.mouse && pointer_)
+            events.mouse(static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l)), what == WM_MOUSEWHEEL ? GET_WHEEL_DELTA_WPARAM(w) : 0,
+                         what == WM_LBUTTONDOWN, what == WM_RBUTTONDOWN);
         return 0;
     default: break;
     }

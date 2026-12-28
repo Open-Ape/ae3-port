@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "broken-setting-number-too-long",
+  "name": "Broken setting number too long",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "settings": [
+    {
+      "key": "fall",
+      "kind": "number",
+      "name": "Falling",
+      "from": 0,
+      "to": 1e+300,
+      "step": 0.1,
+      "usual": 0.5
+    }
+  ]
+}

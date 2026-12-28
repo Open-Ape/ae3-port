@@ -1,12 +1,12 @@
 #include "image.h"
 
-#include "call.h"
 #include "json.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <numeric>
 #include <stdexcept>
 
@@ -156,6 +156,10 @@ const Function *GameMap::find(Address address) const
 
 const Function *GameMap::containing(Address image) const
 {
+    if (mods_range.contains(image)) {
+        const auto next = std::upper_bound(of_mods_.begin(), of_mods_.end(), image, [](Address a, const Function &f) { return a < f.at; });
+        return next != of_mods_.begin() && image - (next - 1)->at < std::max((next - 1)->size, 1u) ? &*(next - 1) : nullptr;
+    }
     auto next = std::upper_bound(by_image_.begin(), by_image_.end(), image,
                                  [this](Address a, std::uint32_t i) { return a < functions[i].at; });
     if (next == by_image_.begin())
@@ -168,8 +172,9 @@ std::string GameMap::describe(Address image) const
 {
     char distance[24];
     if (const Function *f = containing(image)) {
-        char start[24];
-        std::snprintf(start, sizeof start, "%08X ", f->address);
+        char start[24] = "";
+        if (f->address) // a function of a mod has none
+            std::snprintf(start, sizeof start, "%08X ", f->address);
         std::snprintf(distance, sizeof distance, " +0x%X", image - f->at);
         return start + f->name + " (" + f->source + ")" + distance;
     }
@@ -206,6 +211,12 @@ void GameMap::sort()
     std::sort(by_image_.begin(), by_image_.end(), [this](std::uint32_t a, std::uint32_t b) { return functions[a].at < functions[b].at; });
 }
 
+void GameMap::add_functions_of_mods(std::vector<Function> more)
+{
+    of_mods_.insert(of_mods_.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
+    std::sort(of_mods_.begin(), of_mods_.end(), [](const Function &a, const Function &b) { return a.at < b.at; });
+}
+
 // An image from before there were several says nothing, and is American.
 static Places places_from(const Json &json)
 {
@@ -218,7 +229,8 @@ static Places places_from(const Json &json)
             if (part.items().size() != 2)
                 throw std::runtime_error("the places of this release of the game are not pairs");
             const Json &distance = part.items()[1];
-            parts->push_back({static_cast<Address>(part.items()[0].hex()), distance.is_null() ? std::nullopt : std::optional(distance.signed_number())});
+            parts->push_back({static_cast<Address>(part.items()[0].hex()),
+                              distance.is_null() ? std::nullopt : std::optional(distance.signed_number())});
             if (parts->size() > 1 && parts->back().start <= (parts->end() - 2)->start)
                 throw std::runtime_error("the places of this release of the game are not in order");
         }
@@ -270,6 +282,12 @@ static GameMap map_from(std::string_view text)
             f.missing.push_back(f.name);
             map.functions.push_back(std::move(f));
         }
+    for (const Json &range : json["constants"].items()) {
+        if (range.items().size() != 2)
+            throw std::runtime_error("the places of the numbers in its calculations are not pairs");
+        map.constants.push_back({static_cast<Address>(range.items()[0].hex()), static_cast<Address>(range.items()[1].hex())});
+    }
+    std::sort(map.constants.begin(), map.constants.end(), [](const Range &a, const Range &b) { return a.start < b.start; });
     map.sort();
     return map;
 }
@@ -326,13 +344,18 @@ void load_image(const std::filesystem::path &game_elf, GameMap &map)
 
 void load_program(const std::filesystem::path &program) { load_program(program.filename().string(), read_file(program)); }
 
+static Range contents;
+Range contents_of_program() { return contents; }
+
 void load_program(std::string name, std::string bytes)
 {
     Elf elf(std::move(name), std::move(bytes), machine_mips, "a PlayStation 2 program");
+    contents = {ram.end, ram.start};
     for (const ElfSegment &s : elf.load_segments()) {
         if (!inside(ram, s))
             elf.fail("has a segment outside of the PS2's memory");
         elf.copy(s);
+        contents = {std::min(contents.start, s.address), std::max(contents.end, s.address + s.file_size)};
     }
 }
 
@@ -347,22 +370,6 @@ void clear_code(const GameMap &map)
 {
     if (!map.functions.empty()) // 8 bytes: the shortest function. What follows the last one can already be data.
         std::memset(at(ram.start), 0xCC, map.functions.back().address + 8 - ram.start);
-}
-
-void write_jumps(const GameMap &map)
-{
-    for (const Function &f : map.functions)
-        write_jump(f.address, f.at);
-}
-
-void close_jumps(const GameMap &map)
-{
-    Range pages = jump_pages(map);
-    if (!pages.size())
-        return;
-    protect(pages, Access::execute);
-    for (std::uint32_t view : {ram_second.start, ram_third.start})
-        protect({view + (pages.start - ram.start), view + (pages.end - ram.start)}, Access::read);
 }
 
 } // namespace ae3

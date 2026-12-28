@@ -674,10 +674,16 @@ void test_speaker() {
         s.chosen = 2, s.pulled = true;                    // pulled out, and nobody says so
         play(1);
         CHECK(speaker.state().device == "card 2" && speaker.state().playing), SAME(s.opened.load(), 3);
+        const auto stand_still = [&](double seconds) {
+            for (next += seconds; seconds_now() - begun < next;) Sleep(1);
+        };
         speaker.set_mute(true), play(0.3);
-        play(0.3);
-        SAME(speaker.state().lost, 0u);
+        const auto muted = speaker.state();
+        stand_still(0.2), play(0.3); // the port's menu was open: that is no gap
+        SAME(speaker.state().gaps, muted.gaps), SAME(speaker.state().again, muted.again), SAME(speaker.state().lost, 0u);
         speaker.set_mute(false), speaker.set_volume(0.5), play(0.3);
+        stand_still(0.2), play(0.3);
+        CHECK(speaker.state().gaps > muted.gaps && speaker.state().again > muted.again);
         s.chosen = -1, s.pulled = true, play(0.4);        // the last one is gone
         CHECK(speaker.state().device.empty() && speaker.delay() == 0);
         const auto t = GetTickCount64();
@@ -707,6 +713,28 @@ void test_speaker() {
         std::printf("  the European version: %.1f ms from the game to the ear, %u gaps, %u left out\n", state.delay * 1e3, state.gaps, state.leaps);
         CHECK(state.playing && state.leaps == 0 && state.lost == 0 && state.delay > 0.030 && state.delay < 0.090);
     }
+    // The game runs twice as fast, and goes on so on another card: the same tone, not a higher one, and nothing left out.
+    Shared f;
+    f.chosen = 0;
+    {
+        Speaker speaker(1, false, [&f](std::function<void()> changed) {
+            f.changed = std::move(changed);
+            return std::make_unique<Cards>(f);
+        });
+        speaker.set_speed(200);
+        const double begun = seconds_now();
+        for (int i = 0; i < 180; ++i) {
+            while (seconds_now() - begun < i * field / 2) Sleep(1);
+            std::vector<std::int16_t> lump;
+            for (int k = 0; k < 801; ++k) lump.insert(lump.end(), 2, static_cast<std::int16_t>(16000 * std::sin(2 * pi * 440 / 48000 * (801 * i + k))));
+            speaker.push(lump);
+            if (i == 90) f.chosen = 1, f.changed();
+        }
+        const auto state = speaker.state();
+        std::printf("  twice as fast: %.1f ms from the game to the ear, %u gaps, %u again, %u left out\n", state.delay * 1e3, state.gaps, state.again, state.leaps);
+        CHECK(state.playing && state.leaps == 0 && state.lost == 0 && state.delay < 0.120);
+    }
+    for (int card = 0; card < 2; ++card) CHECK(f.heard[card].size() > 40000 && loudest_step(f.heard[card]) < natural_step * 1.2);
     // Volume 0 is silence to the last bit.
     Shared z;
     z.chosen = 0;

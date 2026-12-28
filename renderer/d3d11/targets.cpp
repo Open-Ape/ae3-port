@@ -56,15 +56,6 @@ std::vector<Cell> cells_of(Format format, int page_height) {
 
 } // namespace
 
-PixelRect intersection(const PixelRect& a, const PixelRect& b) {
-    return {std::max(a.x0, b.x0), std::max(a.y0, b.y0), std::min(a.x1, b.x1), std::min(a.y1, b.y1)};
-}
-PixelRect bounds(const PixelRect& a, const PixelRect& b) {
-    if (a.empty()) return b;
-    if (b.empty()) return a;
-    return {std::min(a.x0, b.x0), std::min(a.y0, b.y0), std::max(a.x1, b.x1), std::max(a.y1, b.y1)};
-}
-
 Target& Targets::get(std::uint32_t page, std::uint32_t width64, Format format, bool depth, int height) {
     if (format == Format::C24) format = Format::C32;
     page %= page_count;
@@ -520,6 +511,30 @@ void Targets::fetch(std::span<const std::uint16_t> pages) {
             }
         }
         pipeline_.context->Unmap(words_read_.Get(), 0);
+    }
+}
+
+void Targets::copy_from(const Targets& source) {
+    // Preserve order as well as ownership. Two overlapping targets need not
+    // have the same width, or even be both colour pictures.
+    owner_.fill(nullptr);
+    uses_ = source.uses_;
+    targets_.resize(source.targets_.size());
+    for (std::size_t i = 0; i < targets_.size(); ++i) {
+        const Target& from = *source.targets_[i];
+        auto& slot = targets_[i];
+        if (!slot || slot->width != from.width || slot->height != from.height || slot->depth != from.depth || slot->format != from.format) {
+            slot = std::make_unique<Target>();
+            slot->width = from.width, slot->width64 = from.width64, slot->format = from.format, slot->depth = from.depth;
+            make(*slot, from.height);
+        }
+        Target& to = *slot;
+        to.page = from.page, to.last_use = from.last_use;
+        to.seen = from.seen, to.used_height = from.used_height, to.highest_alpha = from.highest_alpha;
+        to.copy_time = 0;
+        pipeline_.context->CopyResource(to.texture.Get(), from.texture.Get());
+        for (std::size_t page = 0; page < owner_.size(); ++page)
+            if (source.owner_[page] == &from) owner_[page] = &to;
     }
 }
 

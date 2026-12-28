@@ -44,7 +44,7 @@ Pipeline::Pipeline(ID3D11Device* d) : device(d) {
         {shaders::load_colour, sizeof shaders::load_colour}, {shaders::load_depth, sizeof shaders::load_depth},
         {shaders::store_colour, sizeof shaders::store_colour}, {shaders::store_depth, sizeof shaders::store_depth},
         {shaders::show, sizeof shaders::show}, {shaders::show_field, sizeof shaders::show_field}, {shaders::to_alpha, sizeof shaders::to_alpha},
-        {shaders::enlarge, sizeof shaders::enlarge}};
+        {shaders::enlarge, sizeof shaders::enlarge}, {shaders::look, sizeof shaders::look}};
     static_assert(std::size(copies) == std::extent_v<decltype(copy_pixel_)>);
     for (std::size_t i = 0; i < std::size(copies); ++i)
         check(d->CreatePixelShader(copies[i].first, copies[i].second, nullptr, &copy_pixel_[i]), d, "pixel shader");
@@ -84,6 +84,11 @@ Pipeline::Pipeline(ID3D11Device* d) : device(d) {
         desc.DepthWriteMask = i & 2 ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
         check(d->CreateDepthStencilState(&desc, &depth_states_[i >> 2][i >> 1 & 1][i & 1]), d, "depth state");
     }
+}
+
+void Pipeline::make_slanted() {
+    if (slanted) return;
+    check(device->CreatePixelShader(shaders::slanted, sizeof shaders::slanted, nullptr, &slanted), device.Get(), "pixel shader");
 }
 
 ComPtr<ID3D11Texture2D> Pipeline::texture(DXGI_FORMAT format, UINT width, UINT height, UINT bind, D3D11_USAGE usage) {
@@ -251,6 +256,17 @@ void Pipeline::copy_to_alpha(int channel, ID3D11ShaderResourceView* from, std::s
     draw_quads(CopyKind::to_alpha, from, quads, constants, false, true);
 }
 
+void Pipeline::set_look(const Look& look) {
+    const auto part = [](unsigned value) { return static_cast<float>(std::min(value, 200u)) / 100; };
+    const float values[]{part(look.brightness), part(look.contrast), part(look.colour), static_cast<float>(look.television)};
+    if (!look_constants_) look_constants_ = buffer(sizeof values, D3D11_BIND_CONSTANT_BUFFER);
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    check(context->Map(look_constants_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped), device.Get(), "Map");
+    std::memcpy(mapped.pData, values, sizeof values);
+    context->Unmap(look_constants_.Get(), 0);
+    context->PSSetConstantBuffers(1, 1, look_constants_.GetAddressOf());
+}
+
 void Pipeline::show(CopyKind kind, ID3D11ShaderResourceView* from, const CopyConstants& constants, const Rectangle& where, float right, float down) {
     const D3D11_VIEWPORT view{static_cast<float>(where.x) + right, static_cast<float>(where.y) + down, static_cast<float>(where.width),
                               static_cast<float>(where.height), 0, 1};
@@ -258,6 +274,10 @@ void Pipeline::show(CopyKind kind, ID3D11ShaderResourceView* from, const CopyCon
     width_ = where.width, height_ = where.height;
     const Quad all{0, 0, static_cast<float>(where.width), static_cast<float>(where.height), 0, 0, 0, 0};
     draw_quads(kind, from, {&all, 1}, constants);
+    if (kind == CopyKind::look) {
+        ID3D11Buffer* none = nullptr;
+        context->PSSetConstantBuffers(1, 1, &none);
+    }
 }
 
 void Pipeline::draw_quads(CopyKind kind, ID3D11ShaderResourceView* from, std::span<const Quad> quads,
@@ -300,8 +320,8 @@ void Pipeline::draw_quads(CopyKind kind, ID3D11ShaderResourceView* from, std::sp
 }
 
 void Pipeline::unbind() {
-    ID3D11ShaderResourceView* const nothing[4]{};
-    context->PSSetShaderResources(0, 4, nothing);
+    ID3D11ShaderResourceView* const nothing[6]{}; // with the two of Replaced::bind()
+    context->PSSetShaderResources(0, 6, nothing);
     context->OMSetRenderTargets(0, nullptr, nullptr);
 }
 

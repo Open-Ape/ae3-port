@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "mods": [
+    {
+      "id": "low-gravity",
+      "on": true
+    },
+    {
+      "id": "moon-jump",
+      "on": true
+    },
+    {
+      "id": "shared-menu",
+      "on": true
+    }
+  ]
+}

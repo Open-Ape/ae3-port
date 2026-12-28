@@ -4,7 +4,9 @@
 #include <windows.h>
 
 #include <functional>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -36,5 +38,11 @@ using Focused = std::function<bool()>;
 
 [[nodiscard]] std::vector<std::wstring> interface_paths(GUID kind);
 [[nodiscard]] std::vector<std::wstring> hid_paths(); // all devices of this kind that are plugged in now, in small letters
+[[nodiscard]] std::optional<DWORD> device_node(const std::wstring& path); // the device in Windows' tree that offers this
+
+// Whether a program makes this device up. ViGEm (which DS4Windows uses), Parsec and others like them bring a bus of their own, and nothing stands above it
+// but the root of the tree. Above everything that is plugged in stands the computer's own hardware. False if Windows does not tell.
+[[nodiscard]] bool made_up(const std::wstring& path);
+[[nodiscard]] bool software_bus(std::wstring_view highest); // the name of the device directly below the root, like ROOT\SYSTEM\0002
 
 } // namespace platform

@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "broken-setting-usual-too-large",
+  "name": "Broken setting usual too large",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "settings": [
+    {
+      "key": "fall",
+      "kind": "number",
+      "name": "Falling",
+      "from": 0,
+      "to": 1,
+      "step": 0.5,
+      "usual": 3
+    }
+  ]
+}

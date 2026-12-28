@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "broken-setting-from-larger-than-to",
+  "name": "Broken setting from larger than to",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "settings": [
+    {
+      "key": "fall",
+      "kind": "number",
+      "name": "Falling",
+      "from": 2,
+      "to": 1,
+      "step": 0.5,
+      "usual": 1
+    }
+  ]
+}

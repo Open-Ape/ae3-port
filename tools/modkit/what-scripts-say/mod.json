@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "what-scripts-say",
+  "name": "What scripts say",
+  "version": "1.0.0",
+  "author": "Open-Ape",
+  "about": "For makers of mods: the mistakes in scripts of the game, and what they print, stand in the log.",
+  "game": "ape-escape-3",
+  "changes": "play"
+}

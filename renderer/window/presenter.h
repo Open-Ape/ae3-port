@@ -39,6 +39,17 @@ enum class Form { normal, wide }; // 4:3, 16:9
 // The largest rectangle of that form in the middle of a surface.
 [[nodiscard]] Rectangle television(std::uint32_t width, std::uint32_t height, Form form = Form::normal);
 
+// ResizeBuffers and a change of queue depth go together. Growing the queue
+// releases another place on the signal. Shrinking it does not take it back. While the screen is switched off nothing gives a signal: then
+// one more is `owed`.
+template <class Chain>
+HRESULT change_latency(Chain& chain, unsigned from, unsigned to, HANDLE signal, unsigned& owed) {
+    const auto set = chain.SetMaximumFrameLatency(to);
+    if (set == E_NOTIMPL) return S_FALSE; // Wine without DXVK waits in Present(), as at construction
+    if (SUCCEEDED(set) && to < from && WaitForSingleObject(signal, 100) != WAIT_OBJECT_0) ++owed;
+    return set;
+}
+
 // Throws DeviceLost when the device is gone. Then drop this and everything else of the device, and make them new for the same
 // window. The window must live longer, and can have only one of these at a time.
 class Presenter {
@@ -53,9 +64,16 @@ public:
         ID3D11RenderTargetView* view; // R8G8B8A8, black everywhere
         Rectangle picture;            // where the game's picture belongs
     };
-    // The surface for the next picture, as large as the window is now. Waits until the picture before the last one has left the
-    // queue, so that the player never sees more than one picture late. Not for a minimized window.
+    // Two places in the queue for consecutive refreshes on fast screens. At
+    // normal speed there is only ever one. Takes effect at the next begin().
+    void queue_extras(bool two) { wanted_ = two ? 2u : 1u; }
+    [[nodiscard]] bool two_places() const { return latency_ == 2; }
+    // The surface for the next picture, as large as the window is now.
+    // Waits for room in the queue. Not for a minimized window.
     [[nodiscard]] Surface begin(Form form = Form::normal);
+    // For an optional picture. Keep a signal for begin() even if the deadline passes.
+    // `had_to_wait`: the picture before had not been taken by the screen yet.
+    bool room_for_extra(double earliest, double deadline, bool* had_to_wait = nullptr);
     [[nodiscard]] double waited() const { return waited_; } // so many seconds, the last time
     // `at_once`: do not wait for the last picture's turn. For drawing while the user changes the size.
     void present(bool at_once = false);
@@ -82,14 +100,16 @@ private:
     Microsoft::WRL::ComPtr<IDXGISwapChain2> chain_;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> texture_;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> view_;
-    HANDLE room_ = nullptr, timer_ = nullptr;
+    HANDLE room_ = nullptr, timer_ = nullptr, extra_timer_ = nullptr;
     bool has_room_ = false;
+    unsigned wanted_ = 1, latency_ = 1;
     double waited_ = 0;
     unsigned owed_ = 0; // waits that ended without a signal: it comes later
     std::atomic<double> taken_ = 0; // when the screen has taken a picture for which the next one had to wait, for the thread in wait_for_refresh
     std::uint32_t width_ = 0, height_ = 0;
 
     HMONITOR screen_ = nullptr;
+    std::atomic<DWORD> screen_thread_ = 0; // checked in strict mode
     Microsoft::WRL::ComPtr<IDXGIOutput> output_;
     double refresh_ = 1.0 / 60;
     Refreshes refreshes_;

@@ -15,7 +15,7 @@ import json
 import re
 import zlib
 
-from . import elf, link, signatures
+from . import constants, data_places, elf, link, signatures
 
 
 NO_ADDRESS = "function without a PS2 address"
@@ -46,6 +46,22 @@ def interface(signature):
     the address of a structure that the called function has written somewhere. Then it is "left"."""
     arguments, back = signatures.readable(re.sub(r"\+[?h]$", "", signature))
     return arguments, back or ("left" if re.search(r">v\+[?h]$", signature) else "")
+
+
+def places(build):
+    """Where each American address lies in this version, for game.json. Mods name any address, and the map of the decompilation is only sure about the data that
+    its sources name. So the parts for the data are those of data_places.py, and what the sources of this version use has an entry of its own where these parts
+    do not know it."""
+    table = build.version.table()
+    if build.version.is_base:
+        return table
+    table["data"] = data_places.of(build.version.name)
+    here = data_places.lookup([(int(start, 16), distance) for start, distance in table["data"]])
+    for name in sorted({name for module in build.modules.values() for name in module["facts"]["uses_data"]}):
+        american, address = build.symbols.american_address(name), build.symbols.address(name)
+        if american is not None and address is not None and data_places.FIRST <= american < data_places.LAST and here(american) != address:
+            table["single"][f"{american:08X}"] = f"{address:08X}"
+    return table
 
 
 def group(text):
@@ -113,11 +129,12 @@ def write(build):
         "remarks about calls": dict(sorted(collections.Counter(remark[3] for remark in remarks).items())),
         "code bytes": sum(f["size"] for f in functions.values()), "image bytes": len(data)}
     game = {
-        "decompilation": build.options.commit, "version": build.version.name, "places": build.version.table(),
+        "decompilation": build.options.commit, "version": build.version.name, "places": places(build),
         "arithmetic": build.options.arith, "link": build.options.link,
         "image_base": f"{link.IMAGE_BASE:08X}", "runtime_missing": f"{link.RUNTIME_MISSING:08X}", "totals": totals,
         "functions": functions, "missing": pieces,
         "missing_data": {name: f"{address:08X}" for name, address in build.missing_data.items()},
+        "constants": [[f"{first:08X}", f"{end:08X}"] for first, end in constants.ranges(build.constants.readers(data))],
         "failed": {name: r["errors"] for name, r in sorted(build.failed.items())},
         "rules": {name: r["rules"] for name, r in sorted(build.modules.items()) if r["rules"]}}
     save(build.out / "game.json", json.dumps(game, indent=1, sort_keys=True) + "\n")

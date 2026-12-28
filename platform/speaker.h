@@ -31,6 +31,7 @@ public:
 
     void set_volume(double volume) { volume_.store(volume, std::memory_order_relaxed); }
     void set_mute(bool on) { mute_.store(on, std::memory_order_relaxed); }
+    void set_speed(unsigned percent) { pace_.store(percent, std::memory_order_relaxed); } // game thread
 
     struct State {
         std::string device;   // empty: none
@@ -38,6 +39,7 @@ public:
         double delay = 0;     // see delay()
         double waiting = 0;   // the part of it that is ours: what waits here when the device asks, on average
         double target = 0, speed = 1;
+        // These two only while there is something to hear. In the port's menu the game stands still, and that is no mistake.
         unsigned gaps = 0;    // the game's sound ran out: it stopped, or was very late
         unsigned again = 0;   // it was late, and a little was played once more
         unsigned leaps = 0;   // far too much had come, a part was left out
@@ -66,6 +68,7 @@ private:
     const double lump_;
     std::atomic<double> volume_, delay_{0};
     std::atomic<bool> mute_;
+    std::atomic<unsigned> pace_{100};
     std::atomic<std::uint64_t> lost_{0};
     mutable std::mutex lock_; // only for state_
     State state_;

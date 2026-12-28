@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "broken-from-disc-with-a-star",
+  "name": "Broken from disc with a star",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "from_disc": {
+    "disc": "jp",
+    "files": [
+      "stage/asia_c/*.luc"
+    ],
+    "what": "More places to visit"
+  }
+}

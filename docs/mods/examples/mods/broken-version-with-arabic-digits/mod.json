@@ -1,0 +1,7 @@
+{
+  "format": 1,
+  "id": "broken-version-with-arabic-digits",
+  "name": "Broken version with arabic digits",
+  "version": "\u0661.0.0",
+  "game": "ape-escape-3"
+}

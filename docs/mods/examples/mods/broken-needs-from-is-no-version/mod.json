@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "id": "broken-needs-from-is-no-version",
+  "name": "Broken needs from is no version",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "needs": [
+    {
+      "id": "shared-menu",
+      "from": "1.2"
+    }
+  ]
+}

@@ -210,4 +210,23 @@ std::string ArchiveIndex::file_name(std::int32_t file) const {
     return name(files() + static_cast<std::uint32_t>(file) + file_entry::name);
 }
 
+std::string ArchiveIndex::path(Address path) const {
+    std::string result;
+    for (path = without_leading_slashes(path); const std::uint8_t c = byte(path);) {
+        result += static_cast<char>(c);
+        ++path;
+        if (c == '/') path = without_leading_slashes(path);
+    }
+    return result;
+}
+
+std::string ArchiveIndex::directory_path(std::int32_t directory, std::size_t names) const {
+    std::string path = directory_name(directory);
+    while (names-- > 1) {
+        directory = half(directories() + static_cast<std::uint32_t>(directory) + directory_entry::above);
+        path = directory_name(directory) + '/' + path;
+    }
+    return path;
+}
+
 } // namespace services

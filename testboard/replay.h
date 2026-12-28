@@ -57,7 +57,7 @@ public:
     // complete, and a difference before was the recording's.
     Outcome run(const Recording &recording);
 
-    static void called_by_game(ae3::GameCall &call); // for ae3::write_watch, at the PS2 address of every function
+    static void called_by_game(ae3::GameCall &call); // for ae3::Jumps::watch, at the PS2 address of every function
 
 private:
     struct Body { // code that belongs to the function: its own, and functions that it ends with a direct jump to

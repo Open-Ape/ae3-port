@@ -5,6 +5,7 @@
 //   TARGET    0, 1: needs the target's alpha, 2: needs its colour and blends by itself
 //   TESTED    0, 1: may drop pixels
 //   FACTOR    0, 1: gives the blending its factor in a second output
+//   REPLACED  for 3 and 4: a picture of a mod in the place of the texture (replaced.hlsli)
 // Whole numbers are floats without a fraction: up to 2^24 they are exact, and Intel's cards multiply them faster.
 #include "constants.hlsli"
 #include "draw.hlsli"
@@ -38,24 +39,10 @@ float level(float q) {
 }
 
 #endif
-#if TEXTURED == 3
+#if (TEXTURED && TEXTURED < 3) || (TEXTURED == 3 && defined(REPLACED))
 
-float4 sampled(float3 place) {
-    float2 at = place_of(place);
-    const float number = level(place.z);
-    if (!filter_linear) at = trunc(at + float2(sign(at)) / 256) + 0.5; // the middle of a texel: nothing to filter
-    at = clamp(at + origin, inside.xy, inside.zw);
-    return whole(colours.SampleLevel(filter, at * to_unit, number));
-}
-
-#elif TEXTURED == 4
-
-float4 sampled(float3 place) { return whole(colours.SampleLevel(filter, place.xy / place.z, level(place.z))); }
-
-#elif TEXTURED
-
-int wrapped(int c, uint mode, int size, int low, int high) {
-    const int scale = texture_scale;
+// `scale`: so many points stand for one texel
+int wrapped(int c, uint mode, int size, int low, int high, const int scale) {
     switch (mode) {
     case 0:
         if (scale == 1) return c & (size - 1);
@@ -69,9 +56,57 @@ int wrapped(int c, uint mode, int size, int low, int high) {
     }
 }
 
+#endif
+#ifdef REPLACED
+#include "replaced.hlsli"
+#elif TEXTURED == 3
+
+float4 sampled(float3 place) {
+    float2 at = place_of(place);
+    const float number = level(place.z);
+    if (!filter_linear) at = trunc(at + float2(sign(at)) / 256) + 0.5; // the middle of a texel: nothing to filter
+    at = clamp(at + origin, inside.xy, inside.zw);
+    return whole(colours.SampleLevel(filter, at * to_unit, number));
+}
+
+#elif TEXTURED == 4
+
+#ifdef SLANTED
+// Far away on a slanted surface a pixel covers a row of texels. The usual shader shows one of them, so that thin lines on the ground break up and
+// flicker. This one shows the mean of the row, out of the same smaller picture that the game's formula takes. Where a pixel covers no more than one
+// texel, nothing changes.
+float4 sampled(float3 place) {
+    const float2 uv = place.xy / place.z;
+    const float number = level(place.z);
+    const float4 middle = colours.SampleLevel(filter, uv, number);
+    // How many texels it is to the next pixels. Before the division by Q everything grows evenly on the screen, so this is also right in the last
+    // pixel of a triangle.
+    const float2 right = (ddx(place.xy) - uv * ddx(place.z)) / (place.z * to_unit), down = (ddy(place.xy) - uv * ddy(place.z)) / (place.z * to_unit);
+    // A pixel covers an ellipse. This is its long axis, by the one of two ways that does not subtract nearly equal numbers, and how much longer than
+    // the short one it is.
+    const float a = dot(right, right), b = dot(right, down), d = dot(down, down), apart = length(float2(a - d, 2 * b));
+    const float2 axis = a >= d ? (apart + a - d) * right + 2 * b * down : (apart + d - a) * down + 2 * b * right;
+    const float slant = smoothstep(0.4, 0.9, apart / max(a + d, 1e-12)); // from 1.5 to 4.4 times
+    const float texel = exp2(number), covered = min(sqrt((a + d + apart) / 2) / texel, float(ordinary));
+    float3 mean = middle.rgb;
+    [branch] if (covered > 1 && slant > 0) {
+        const float2 along = normalize(axis) * texel * to_unit;
+        const int n = int(ceil(covered));
+        float3 sum = 0;
+        for (int i = 0; i < n; ++i) sum += colours.SampleLevel(filter, uv + ((i + 0.5) / n - 0.5) * covered * along, number).rgb;
+        mean = lerp(mean, sum / n, saturate(covered - 1) * slant);
+    }
+    return whole(float4(mean, use_alpha ? middle.a : 128.0 / 255)); // without an alpha of its own a texture is solid
+}
+#else
+float4 sampled(float3 place) { return whole(colours.SampleLevel(filter, place.xy / place.z, level(place.z))); }
+#endif
+
+#elif TEXTURED
+
 float4 texel(int2 at) {
-    const int3 place = int3(origin + int2(wrapped(at.x, wrap_mode.x, int(texture_size.x), wrap_region.x, wrap_region.y),
-                                          wrapped(at.y, wrap_mode.y, int(texture_size.y), wrap_region.z, wrap_region.w)), 0);
+    const int3 place = int3(origin + int2(wrapped(at.x, wrap_mode.x, int(texture_size.x), wrap_region.x, wrap_region.y, texture_scale),
+                                          wrapped(at.y, wrap_mode.y, int(texture_size.y), wrap_region.z, wrap_region.w, texture_scale)), 0);
 #if TEXTURED == 2
     uint index;
     if (index_place == 0) index = indices.Load(place);

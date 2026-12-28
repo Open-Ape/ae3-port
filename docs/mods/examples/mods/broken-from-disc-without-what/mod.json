@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "id": "broken-from-disc-without-what",
+  "name": "Broken from disc without what",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "from_disc": {
+    "disc": "jp",
+    "files": [
+      "stage/asia_c"
+    ]
+  }
+}

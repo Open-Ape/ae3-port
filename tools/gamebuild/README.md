@@ -3,6 +3,9 @@
 Makes the game image `game.elf` and its map `game.json` from the sources of the decompilation, for each of the three versions of the game. No file of the
 game is needed. [ARCHITECTURE.md](../../docs/ARCHITECTURE.md), section 4, explains the design.
 
+Two files for mods lie beside them: `moments.o`, the code of the port that tells a mod when something has happened in the game (`game/mods/`), and
+`facts.json.xz`, what the [kit for makers of mods](../modkit/README.md) knows about this version: names, addresses, types, and how each function is called.
+
     cd tools
     python -m gamebuild --decomp <tree of the commit in decomp.lock> --version SCES_536.42 --out <folder outside of the repository>
 
@@ -10,7 +13,7 @@ game is needed. [ARCHITECTURE.md](../../docs/ARCHITECTURE.md), section 4, explai
 |---|---|
 | `--version <program>` | The version of the game, by the name of the program on its disc: `SCUS_975.01` (American, without this option), `SCES_536.42` (European), `SCPS_150.96` (Japanese) |
 | `--arith fast` / `exact` | Float arithmetic of the PC, or bit for bit that of the PS2 |
-| `--link game` / `board` | Calls go straight to the functions, or over the jumps at the PS2 addresses, for the test board |
+| `--link game` / `board` | Calls go straight to the functions, or over the jumps at the PS2 addresses: so for playing (`gamebuild.commit` does it by itself) and for the test board |
 | `--unset zero` / `mark` | What a variable holds that no source sets: 0, or the bytes 7D. The test board recognises the mark, so an image for it is built with `--link board --unset mark` |
 | `--only <text>` | Only sources whose name contains the text, or one function by its name or PS2 address |
 | `--cache <folder>` | Intermediate results, `<out>/cache` by default. The fast and the exact build can share one, and so can the three versions |
@@ -42,6 +45,9 @@ the keys of `game.json`, the reports and the messages of the checks. What people
 
 They are empty in the American image. `Version.of_image()` reads them again.
 
+The parts for the functions come from the decompilation, those for the data from `game/data-places.json`. The decompilation has such parts for the data too, but they are
+only sure where its sources name something, and a mod can name any address. `data_places.py` says how the better ones are found, and how well they fit.
+
 **What a version does not have.** 211 functions of the American version are not in the Japanese one, although their sources are. `passes.of_this_version` leaves them out
 before anything else happens. If something called one of them, it would show as a missing piece and in `reports/problems.txt`. Functions that only the Japanese version has
 are called `func_JP_XXXXXXXX`, with the address there.
@@ -53,7 +59,8 @@ are called `func_JP_XXXXXXXX`, with the address there.
     python -m gamebuild.commit --repository <clone> --commit <hash> --work <folder> --version <program> --objects <compiled tree> --program <file of that name>
 
 takes the sources of the commit out of the clone, builds the image for this version, makes its data map again, builds what that changes, and checks the result. Run it once for each
-version with the same `--work`: the images are `image/`, `image-SCES_536.42/` and `image-SCPS_150.96/` in it, the logs have the same endings, and most of the first step is done only once. The
+version with the same `--work`: the images are `image/`, `image-SCES_536.42/` and `image-SCPS_150.96/` in it, the logs have the same endings, and most of the first step is done only once.
+`game/data-places.json` and `game/constants*.json.gz` stay as they are, because they say something about the programs on the discs and nothing about the sources. The
 last two options need private files and may be left out:
 
 - `--objects` is the same commit compiled with the original compilers for this version (`tools/build.sh` there, with `VERSION=<program>` for the European and the Japanese one), with the
@@ -121,6 +128,11 @@ helpers for numbers of 64 bits in the original, where the PC has instructions of
 | PS2 instructions from `game/ee/`, and the programs of VU0 from `game/vu/` | `eelib.py` |
 | Missing pieces and the linker | `link.py`, `elf.py` |
 | `game.json` and the lists in `<out>/reports/` | `report.py` |
+| Numbers that the compiled game has in its own code: a mod that changes them in the memory would change nothing, so `game.json` lists where they lie | `constants.py` |
+| Where data lies in the European and the Japanese version | `data_places.py` |
+| What the kit for makers of mods has to know | `kit_facts.py` |
+| Program code that joins a finished image: `game/mods/` here, and mods in the exact form in the kit | `alone.py`, `moments.py` |
+| What such code believes about the functions of the game, compared with what the build knows, and what two of its sources take at once. The kit takes the same for every mod | `agree.py` |
 | The order of all this, and the cache | `build.py` |
 | Where clang and lld are, and how they run | `toolchain.py` |
 | From a commit to a checked image | `commit.py` |
@@ -134,6 +146,8 @@ Tools for developers that read private files and are no part of the build:
 | `check_pointers.py` | Calls through pointers that lack an argument which the original has in its register. Needs `rabbitizer` |
 | `check_code.py` | The calls, their order and the float constants of every function, against the original's machine code |
 | `check_coverage.py` | Which functions of the original are missing: 5 in each version, see below |
+| `constants.py` | Finds the numbers in the program of the original that `game.json` has to list, and writes `game/constants*.json.gz`: addresses only |
+| `data_places.py` | Makes `game/data-places.json` out of the programs of the three discs: addresses only |
 
 The checks have found mistakes that no message had shown, so run them after a new commit of the decompilation and after every change that has to do with
 names, constants, order or calls.

@@ -29,13 +29,15 @@ static_assert(offsetof(GameCall, rbp) == 272 && offsetof(Interrupted, flags) == 
 namespace {
 
 constexpr std::uint32_t page = 0x1000;
-constexpr std::uint32_t entry_size = 16, entry_count = 1024;
-// Behind the entry points stands a jump to call.S, which lies too far away for a direct call.
-constexpr Address way_out = entry_range.start + entry_size * entry_count;
+// All entry points call way_out, where a jump to call.S stands: that lies too far away for a direct call. The first ones are enough for a game
+// without mods. The page of way_out comes next, then those that mods need as well, and behind these lie pages of faults.cpp.
+constexpr std::uint32_t entry_size = 16;
+constexpr Address way_out = entry_range.start + 0x4000;
+constexpr Range first_entries{entry_range.start, way_out}, more_entries{way_out + page, entry_range.start + 0x20000};
 constexpr std::uint32_t game_mxcsr = 0xFFC0; // truncate, denormals are zero in both directions, nothing is reported
 
-Entry entries[entry_count];
-std::uint32_t entries_used;
+Entry entries[(more_entries.end - entry_range.start) / entry_size]; // those of the page between them stay empty
+Address next_entry = first_entries.start;
 Entry watcher;                    // of nearly all watched places
 std::map<Address, Entry> watchers; // of the others
 Address stacks_used = stack_range.start;
@@ -51,20 +53,25 @@ void write_code(Address where, std::uint8_t opcode, Address to)
     std::memcpy(at(where), code, 5);
 }
 
-void open_entries()
+void open_way_out()
 {
-    Range code{entry_range.start, way_out + page};
+    const Range code{way_out, way_out + page};
     commit(code, Access::read_write);
-    for (std::uint32_t i = 0; i < entry_count; i++) {
-        const Address entry = entry_range.start + i * entry_size;
-        write_code(entry, 0xE8, way_out);
-        *at(entry + return_door) = 0x50; // push rax
-        write_code(entry + return_door + 1, 0xE8, way_out);
-    }
     const std::uint8_t far_jump[6] = {0xFF, 0x25, 0, 0, 0, 0}; // jmp [the 8 bytes behind it]
     std::memcpy(at(way_out), far_jump, 6);
     void (*target)() = ae3_leave_to_windows;
     std::memcpy(at(way_out + 6), &target, 8);
+    protect(code, Access::execute);
+}
+
+void open_entries(Range code)
+{
+    commit(code, Access::read_write);
+    for (Address entry = code.start; entry < code.end; entry += entry_size) {
+        write_code(entry, 0xE8, way_out);
+        *at(entry + return_door) = 0x50; // push rax
+        write_code(entry + return_door + 1, 0xE8, way_out);
+    }
     protect(code, Access::execute);
 }
 
@@ -96,12 +103,17 @@ void guard_stack(const GameStack &stack)
 
 Address add_entry(Entry function)
 {
-    if (!entries_used)
-        open_entries();
-    if (entries_used == entry_count)
+    if (next_entry == first_entries.start) {
+        open_way_out();
+        open_entries(first_entries);
+    } else if (next_entry == first_entries.end) {
+        open_entries(more_entries);
+        next_entry = more_entries.start;
+    }
+    if (next_entry == more_entries.end)
         throw std::runtime_error("There are no entry points left.");
-    entries[entries_used] = function;
-    return entry_range.start + entry_size * entries_used++;
+    entries[(next_entry - entry_range.start) / entry_size] = function;
+    return std::exchange(next_entry, next_entry + entry_size);
 }
 
 void write_jump(Address where, Address to) { write_code(where, 0xE9, to); }

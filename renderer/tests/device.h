@@ -102,6 +102,10 @@ struct Screen {
         D3D11_TEXTURE2D_DESC desc{w, h, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
         succeed(device->CreateTexture2D(&desc, nullptr, &texture), "CreateTexture2D");
         succeed(device->CreateRenderTargetView(texture.Get(), nullptr, &view), "CreateRenderTargetView");
+        ComPtr<ID3D11DeviceContext> context;
+        device->GetImmediateContext(&context);
+        const float black[4]{};
+        context->ClearRenderTargetView(view.Get(), black); // a new texture holds whatever was in that memory before, with WARP only now and then
         desc.Usage = D3D11_USAGE_STAGING, desc.BindFlags = 0, desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         succeed(device->CreateTexture2D(&desc, nullptr, &copy), "CreateTexture2D");
     }

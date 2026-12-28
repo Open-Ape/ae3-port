@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "interface": 0,
+  "made_with": "kit 0.1.4, clang 21",
+  "discs": [
+    "jp"
+  ],
+  "forms": {
+    "0051E198": {
+      "in": [
+        "a0"
+      ],
+      "out": "left"
+    },
+    "004DD63C": {
+      "in": [
+        "a0",
+        "f12"
+      ],
+      "out": ""
+    }
+  },
+  "calls_only": []
+}

@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "mods": [
+    {
+      "id": "broken-comma-missing",
+      "on": true
+    },
+    {
+      "id": "newer-format",
+      "on": true
+    },
+    {
+      "id": "disc-japanese",
+      "on": true
+    },
+    {
+      "id": "smallest",
+      "on": true
+    }
+  ]
+}

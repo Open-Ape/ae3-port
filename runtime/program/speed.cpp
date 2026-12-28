@@ -59,6 +59,12 @@ void Speed::field_ends()
     ended_ = now();
     cycles_at_end_ = cycles_of_thread();
     show_ = 0;
+    paused_ = 0;
+}
+
+void Speed::menu(bool opened)
+{
+    paused_ = opened ? now() : now() - paused_;
 }
 
 void Speed::other_threads(std::int64_t lists, std::int64_t drawing, std::uint64_t read_backs)
@@ -70,7 +76,7 @@ void Speed::other_threads(std::int64_t lists, std::int64_t drawing, std::uint64_
 
 void Speed::shown(bool has_picture, std::optional<bool> late)
 {
-    show_ = milliseconds(now() - ended_);
+    show_ = milliseconds(now() - ended_ - paused_);
     has_picture_ = has_picture;
     late_ = late;
 }

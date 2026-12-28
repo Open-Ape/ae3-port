@@ -2,3 +2,5 @@
 *.png binary
 *.ico binary
 *.cmd text eol=crlf
+# Every byte counts there: ends of lines, sums, and files that are wrong on purpose.
+docs/mods/examples/** -text

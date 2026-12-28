@@ -1,6 +1,6 @@
 # What was tried in the game, and what was not
 
-State of 27 December 2026. Unless it says otherwise, this page is about the American version of the game. The European and the Japanese one have
+State of 28 December 2026. Unless it says otherwise, this page is about the American version of the game. The European and the Japanese one have
 [a section of their own](#the-european-and-the-japanese-version).
 
 **A player has finished the game as Yumi, on a PC of their own, and it never stopped.** They went from a new game through both ends and caught every monkey of the stages and
@@ -112,6 +112,22 @@ City by a mistake of the script, which wrote to a wrong place in the memory. The
 | Steady camera at the start of a stage (`steady_intro`) | no | short runs |
 | Shorter waits (`quick_station`, `quick_transitions`) | no | short runs: on the way into the TV Station the same picture stood for 10 fields instead of 18, at the seaside for 3 instead of 5. Nobody has gone through the story with them |
 | Kei's jacket (`kei_jacket`) | no | tests: switched off, the models are the same to the last bit; the Japanese version has another model and is left alone |
+
+## The port's own menu, buttons, picture and speeds
+
+New as well. The program reads the controllers in another way for it, so all of them count as new here. This is what scripts and the program's own tests have tried:
+
+| | Person | Script and tests |
+|---|---|---|
+| Frames per second | no | With *As on the PS2*, the first 2,500 fields on each disc matched the earlier program in memory, sound and five pictures. The usual setting of 60 runs at 59.94 steps a second on all three discs, even with a settings file from 0.1.3. Runs at 60 and 240 matched in memory, sound, saves and the sampled pictures at whole steps. The extra pictures in between were checked separately |
+| Questions before the game and after a stop | no | On a hidden Windows desktop a simulated controller moved the choice both ways, answered Yes and No, and closed a message. Holding Cross through the next question did not answer it. Nobody has tried the questions or the port's menu with a real controller or on a Steam Deck |
+| Nothing changed in the menu, with *As on the PS2* | no | the first 30 seconds with each of the three discs, and the first eight minutes of a session that a person has played: memory, sound, pictures and saves as with the version before, byte for byte. The same with other colors, buttons and speeds, and with the menu opened 60 times on the way |
+| The menu itself | no | in the game with each disc, in a window that no screen showed, a made-up controller went through every page, changed every value and put it back, 740 presses. The game heard none of them but the two sticks that open the menu. Also while a controller goes, while the graphics card is lost, and after going on from an earlier start |
+| Real controllers, their own buttons and layouts, two players | no | only made-up ones |
+| A controller that Steam or DS4Windows shows a second time | no | only made-up ones |
+| Smoother ground, colors, detail, the look of an old television | no | pictures of each in a stage by the sea were looked at. On a GeForce RTX 4090 |
+| Slower and faster | no | in the window the game reached 25, 50, 75 and 200 percent. How much faster it gets depends on the PC. How it sounds was calculated and not heard |
+| Large letters in the menu | no | pictures of every page were looked at, up to three times as large |
 
 ## The story
 
@@ -225,6 +241,28 @@ City by a mistake of the script, which wrote to a wrong place in the memory. The
 | AMD cards | no | no |
 | Windows 10 | no | no |
 | Linux | no | 0.1.3 in a virtual PC, without a graphics card and without a controller. With GE-Proton11-19 all three discs reach their title screens, and a recorded session of 39 minutes ended with the same saves as on Windows. It also starts with GE-Proton 10-34 and 11-20, with builds of Proton 9.0-4, 10.0-4 and 11.0-3 and with Wine 9.0, 10.0 and 11.23, and through umu-run. Speed, sound, controllers, full screen, a Steam Deck: nothing is known yet |
+
+## Mods
+
+The port comes with New Game Plus, Modern camera and Cheats. The three examples below come with the kit for mod makers.
+The tests ran on one PC with Windows 11 and a GeForce RTX 4090.
+
+| | Person | Script and tests |
+|---|---|---|
+| No mod switched on, with *As on the PS2* | no | the first 40 to 50 seconds with each of the three discs, and the first eight and a half minutes of a session that a person has played: memory, sound, pictures and saves are the same as with the program from before the mods, byte for byte |
+| Another picture: `arrow-cursor` | no | seen beside the first question of the game, with each of the three discs |
+| Other numbers: `higher-jumps` | no | with the American disc a jump that is 12.4 high became 18.2, 24.5 and 37.7 high with the three settings. With each disc three and a half minutes of a recorded start ran without a stop, and the jumps were higher |
+| Another function: `more-chips` | no | with the American disc the first two chips of a recorded session counted 10 instead of 2. With the other two discs the mod ran up to the first stage |
+| Each of these three for longer | no | with the American disc the first eight and a half minutes of the recorded session again, with each of them alone: no stop. With `more-chips` that went through the first two stages into the third |
+| A script for a stage, as in the guide for makers | no | the fog at the seaside was seen with each of the three discs. With mistakes in the script the game went on, and the log named the script, the line and the reason |
+| A mod with a mistake in it | no | many made-up ones: each gives a sentence, and the game starts without it. If the program code of a mod makes the game stop, the log names the mod, its function and what has called it |
+| The three mods that come with the port | no | checks of the order and switches, of the Mods page in F1 with and without the Japanese disc, and of which saves and best times a mode uses |
+| New Game Plus | no | 361 separate visits with prepared saves and comparisons against ordinary play. 105 American, 105 European, 123 Japanese and 28 American with the Japanese disc. These cover the story in parts. |
+| Ordinary New Game with New Game Plus switched on | no | on the three discs, 389 pictures, 33 snapshots of game values, the controls and recorded sound matched the runs with mods off. The contents of memory as a whole differed. |
+| Upgrade and recovery | no | Windows tests of the upgrade from 0.1.3, returning to 0.1.3 after a stop, and accepting and declining recovery in 0.1.4. The tests used copies of saves. |
+| Choosing mods with a controller | no | on all three discs, a simulated controller switched on a test build of New Game Plus, chose gadgets and morphs and confirmed a restart. The new recording named the mod and the choice |
+| The full story with New Game Plus, Modern camera and Cheats together | no | no |
+| The kit for makers of mods | no | every command of [the guide](mods/README.md) as it stands there, from a folder with blanks and an ü in its name. Nobody but its makers has made a mod with it yet |
 
 ## What is known not to work
 

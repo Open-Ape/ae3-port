@@ -250,8 +250,9 @@ std::span<const std::uint8_t> payload(std::span<const std::uint8_t> stream, std:
     return stream.subspan(position, size);
 }
 
-void collect_all(const Kick& kick, const Source& source) {
+template<bool noting = false> void collect_all(const Kick& kick, const Source& source) {
     source.to.stream.clear();
+    source.to.notes.reset();
     source.to.bytes = 0;
     const auto mode = kick.chcr >> 2 & 3;
     if (!(kick.chcr & 1) || mode > 1) fail("not a transfer from memory, CHCR", kick.chcr);
@@ -289,6 +290,9 @@ void collect_all(const Kick& kick, const Source& source) {
         case 7: last = true; break;                         // end
         }
         source.append(data, size);
+        if constexpr (noting)
+            if (size && !Source::in_scratchpad(data))
+                List::note(source.to, static_cast<std::uint32_t>(data & (source.memory.size() - 1)), size);
         if (last) return;
     }
     fail("the chain does not end, tag at", at);
@@ -301,8 +305,11 @@ Kick without_commands(Kick kick) {
 
 } // namespace
 
+thread_local List::Note List::note = nullptr;
+
 void List::collect(const Kick& kick, std::span<const std::uint8_t> memory, std::span<const std::uint8_t> scratchpad, ListData& to,
                    Allowed allowed) {
+    if (note && (kick.chcr & 0x40)) return collect_all<true>(kick, {memory, scratchpad, to, allowed});
     collect_all(kick, {memory, scratchpad, to, allowed});
 }
 void List::collect_packets(const Kick& kick, std::span<const std::uint8_t> memory, std::span<const std::uint8_t> scratchpad, ListData& to,
@@ -328,6 +335,7 @@ std::vector<std::uint32_t> List::run(const Kick& kick, std::span<const std::uint
 
 std::vector<std::uint32_t> List::run(const ListData& data, Vu1& vu1, Packets& packets) {
     const DropAfterError drop{packets};
+    if (data.notes) data.notes->begin(*this, data, vu1, packets);
     const std::span<const std::uint8_t> stream = data.stream;
     std::vector<std::uint32_t> noticed;
     std::size_t position = 0;
@@ -337,6 +345,7 @@ std::vector<std::uint32_t> List::run(const ListData& data, Vu1& vu1, Packets& pa
         if (is_noticed(code)) noticed.push_back(code);
     }
     packets.finish();
+    if (data.notes) data.notes->end();
     return noticed;
 }
 

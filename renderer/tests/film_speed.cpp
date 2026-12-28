@@ -1,16 +1,20 @@
 // Plays a film as fast as it can, in the form of the port, and says where the processor's time goes in each field.
 //   film_speed <film folder> [card=nvidia|amd|intel|warp|any|none] [scale=4] [fields=<n>] [skip=<n>] [csv=<file>]
-//              [sums=<file>] [same=<file>] [profile=<file>]
+//              [slanted=<n>] [sums=<file>] [same=<file>] [profile=<file>] [textures=<folder>] [textures_out=<folder>] [pace=<n>]
 //
 // `skip`: fields that are played but not counted, 30 without it: they fill what is kept. `card=none` runs the lists without a backend.
+// `slanted`: with a second set of targets for slanted surfaces, as the setting has it.
 // `sums` writes a sum of every shown picture and of the memory at the end; `same` compares with such a file of another build.
 // Both read every picture back, so the times of such a run say nothing. `profile` asks a second thread for the place of the first
 // one a thousand times a second and writes which functions the time was spent in. The film is in main memory before the clock starts.
+// `textures`: with the pictures of a mod, which another thread reads meanwhile. `textures_out` writes each texture of the film into a file, as the port does.
+// `pace`: not faster than so many fields in a second, so that other threads have as much time between them as in the game.
 #include "device.h"
 #include "film.h"
 
 #include "bytes.h"
 #include "d3d11.h"
+#include "replacements.h"
 
 #include <windows.h>
 #include <dbghelp.h>
@@ -220,9 +224,9 @@ private:
 };
 
 struct Options {
-    fs::path film;
+    fs::path film, textures, textures_out;
     std::string card = "nvidia", csv, sums, same, profile;
-    unsigned scale = 4;
+    unsigned scale = 4, slanted = 0, pace = 0;
     std::size_t fields = ~std::size_t{0}, skip = 30;
 };
 
@@ -240,12 +244,19 @@ int play(const Options& o) {
     std::unique_ptr<Direct3D11> card;
     std::optional<Screen> screen;
     std::string name = "no backend";
+    std::shared_ptr<Replacements> replacements;
+    if (!o.textures.empty() || !o.textures_out.empty()) {
+        std::vector<fs::path> folders;
+        if (!o.textures.empty()) folders.push_back(o.textures);
+        replacements = std::make_shared<Replacements>(Replacements::Options{folders, o.textures_out, {}});
+    }
     Nothing nothing;
     if (o.card != "none") {
         name.clear();
         device = make_device(o.card, false, &name);
         device->GetImmediateContext(&context);
-        card = std::make_unique<Direct3D11>(device.Get(), memory, o.scale);
+        card = std::make_unique<Direct3D11>(device.Get(), memory, o.scale, true, replacements);
+        card->set_slanted(o.slanted);
         const bool exact = !o.sums.empty() || !o.same.empty();
         screen.emplace(device.Get(), exact ? 640 * o.scale : 1920, exact ? 448 * o.scale : 1440);
     }
@@ -266,6 +277,7 @@ int play(const Options& o) {
     std::deque<ComPtr<ID3D11Query>> ends;
 
     FilmRecord r;
+    const auto first_field = std::chrono::steady_clock::now();
     while (fields.size() < o.fields && reader.next(r, state.memory(), state.scratchpad())) {
         if (profile) profile->active = fields.size() >= o.skip;
         const auto began = now();
@@ -296,6 +308,7 @@ int play(const Options& o) {
             if (!o.sums.empty() || !o.same.empty()) sums.push_back(sum_of_bytes(screen->pixels(device.Get())));
         }
         fields.push_back(std::exchange(field, {})), numbers.push_back(r.field);
+        if (o.pace) std::this_thread::sleep_until(first_field + fields.size() * std::chrono::nanoseconds(1'000'000'000 / o.pace));
     }
     if (profile) profile->write(o.profile);
 
@@ -306,11 +319,12 @@ int play(const Options& o) {
         const auto t = [&](Numbers::Time time) { return milliseconds(n.time[time]); };
         const auto backend = t(Numbers::draws) + t(Numbers::uploads) + t(Numbers::palettes) + t(Numbers::others);
         const double all[]{t(Numbers::lists), t(Numbers::lists) - backend, t(Numbers::draws), t(Numbers::uploads), t(Numbers::palettes),
-                           t(Numbers::others), t(Numbers::showing), t(Numbers::waiting)};
-        return what < 8 ? all[what] : static_cast<double>(n.count[static_cast<std::size_t>(what - 8)]);
+                           t(Numbers::others), t(Numbers::showing), t(Numbers::waiting), t(Numbers::lists) + t(Numbers::showing) + t(Numbers::waiting)};
+        constexpr int times = std::size(all);
+        return what < times ? all[what] : static_cast<double>(n.count[static_cast<std::size_t>(what - times)]);
     };
     constexpr const char* names[]{"lists, ms",      "  list, programs, packets", "  draws",       "  uploads",      "  palettes",
-                                  "  copies, downloads", "show, ms",             "waiting, ms",   "lists",          "draws",
+                                  "  copies, downloads", "show, ms",             "waiting, ms",   "all of the field, ms", "lists", "draws",
                                   "primitives",     "vertices",                  "uploads",       "bytes uploaded", "palette loads",
                                   "draws of the card", "uploads to the card",    "bytes to the card"};
     std::printf("%s, %s at factor %u: %zu fields, %u to %u\n%-28s %10s %10s %10s %10s\n", o.film.filename().string().c_str(), name.c_str(), o.scale,
@@ -321,8 +335,15 @@ int play(const Options& o) {
         for (const auto& n : counted) all.push_back(value(n, what)), sum += all.back();
         std::ranges::sort(all);
         const auto at = [&](double part) { return all[static_cast<std::size_t>(part * static_cast<double>(all.size() - 1))]; };
-        const int digits = what < 8 ? 3 : 0;
+        const int digits = what < 9 ? 3 : 0;
         std::printf("%-28s %10.*f %10.*f %10.*f %10.*f\n", names[what], digits, sum / static_cast<double>(all.size()), digits, at(0.5), digits, at(0.95), digits, all.back());
+    }
+    if (replacements) {
+        for (const auto& lines : replacements->report())
+            for (const auto& line : lines) std::printf("%s\n", line.c_str());
+        for (const auto& line : replacements->written()) std::printf("%s\n", line.c_str());
+        const auto stock = replacements->stock();
+        std::printf("%zu pictures with %.0f MB are on the card\n", stock.pictures, static_cast<double>(stock.bytes) / (1 << 20));
     }
     if (!o.csv.empty()) {
         std::ofstream to(o.csv);
@@ -364,15 +385,19 @@ int main(int count, char** arguments) try {
         if (split == std::string::npos && o.film.empty()) o.film = text;
         else if (name == "card") o.card = value;
         else if (name == "scale") o.scale = static_cast<unsigned>(std::stoul(value));
+        else if (name == "slanted") o.slanted = static_cast<unsigned>(std::stoul(value));
         else if (name == "fields") o.fields = std::stoul(value);
         else if (name == "skip") o.skip = std::stoul(value);
         else if (name == "csv") o.csv = value;
         else if (name == "sums") o.sums = value;
         else if (name == "same") o.same = value;
         else if (name == "profile") o.profile = value;
+        else if (name == "textures") o.textures = value;
+        else if (name == "textures_out") o.textures_out = value;
+        else if (name == "pace") o.pace = static_cast<unsigned>(std::stoul(value));
         else throw std::invalid_argument("unknown: " + text);
     }
-    if (o.film.empty()) throw std::invalid_argument("film_speed <film folder> [card=nvidia] [scale=4] [fields=<n>] [skip=30] [csv=<file>] [sums=<file>] [same=<file>] [profile=<file>]");
+    if (o.film.empty()) throw std::invalid_argument("film_speed <film folder> [card=nvidia] [scale=4] [fields=<n>] [skip=30] [slanted=0] [csv=<file>] [sums=<file>] [same=<file>] [profile=<file>] [textures=<folder>] [textures_out=<folder>] [pace=<n>]");
     return play(o);
 } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());

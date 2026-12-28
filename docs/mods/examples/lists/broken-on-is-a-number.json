@@ -1,0 +1,7 @@
+{
+  "format": 1,
+  "mods": [
+    { "id": "smallest", "on": 1 },
+    { "id": "shared-menu", "on": true }
+  ]
+}

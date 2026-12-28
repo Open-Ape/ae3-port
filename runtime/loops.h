@@ -30,7 +30,7 @@ void forget_loop(_CONTEXT &registers);           // something else happened
 void follow_again(Interrupted &registers);       // once more, right after the interruption
 
 struct Loop {
-    Address place; // in the image
+    Address place; // in the image, or in the code of a mod
     std::uint64_t count;
 };
 std::vector<Loop> loops(); // that have been interrupted, by their place

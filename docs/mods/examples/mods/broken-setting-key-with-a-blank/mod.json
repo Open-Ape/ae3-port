@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "id": "broken-setting-key-with-a-blank",
+  "name": "Broken setting key with a blank",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "settings": [
+    {
+      "key": "how high",
+      "kind": "tick",
+      "name": "How high",
+      "usual": true
+    }
+  ]
+}

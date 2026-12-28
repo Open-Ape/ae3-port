@@ -15,6 +15,9 @@ struct Output {
     void *context;
     void (*packet)(void *context, const void *data, uint32_t bytes);
     Jacket *jacket = nullptr;
+    // A picture between two steps of the game: the camera and the things are not quite where they were when the game has decided what reaches out
+    // of the picture and has to be clipped. So the model renderer looks again.
+    bool moved = false;
 };
 
 // ---- VU0, called by the game's own code with "vcallms". Input and output are the registers in ee_state.

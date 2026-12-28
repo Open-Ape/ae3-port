@@ -1,8 +1,8 @@
 #include "player.h"
 
+#include "again.h"
 #include "faults.h"
 #include "hardware.h"
-#include "version.h"
 
 #include <windows.h>
 #include <crtdbg.h>
@@ -20,12 +20,17 @@ namespace ae3 {
 namespace {
 
 void (*say_last_words)(const std::string &);
-std::atomic<bool> ending;
+std::atomic<DWORD> teller; // the thread that says why the program ends
 
+// The first reason stays until the player has read it. A thread that fails meanwhile ends alone.
 [[noreturn]] void end_with(const std::string &sentence)
 {
-    if (!ending.exchange(true) && say_last_words)
-        say_last_words(sentence);
+    DWORD first = 0;
+    if (teller.compare_exchange_strong(first, GetCurrentThreadId())) {
+        if (say_last_words)
+            say_last_words(sentence);
+    } else if (first != GetCurrentThreadId())
+        ExitThread(4);
     TerminateProcess(GetCurrentProcess(), 4);
     std::abort();
 }
@@ -51,17 +56,17 @@ LONG WINAPI unhandled(EXCEPTION_POINTERS *e)
 {
     char number[16];
     std::snprintf(number, sizeof number, "0x%08lX", e->ExceptionRecord->ExceptionCode);
-    end_with(std::string("The game has stopped: this program has a mistake: exception ") + number + " at " + place_of(e->ExceptionRecord->ExceptionAddress));
+    end_with(std::string(game_stopped) + ": this program has a mistake: exception " + number + " at " + place_of(e->ExceptionRecord->ExceptionAddress));
 }
 
-[[noreturn]] void terminated()
+[[noreturn]] void terminated(const char *how)
 {
-    std::string what = "The game has stopped: this program has a mistake: it called std::terminate";
+    std::string what = std::string(game_stopped) + ": this program has a mistake: it called " + how + ".";
     if (const auto problem = std::current_exception()) {
         try {
             std::rethrow_exception(problem);
         } catch (const std::exception &e) {
-            what = std::string("The game has stopped: this program has a mistake: nobody has caught \"") + e.what() + "\"";
+            what = std::string(game_stopped) + ": this program has a mistake: nobody has caught \"" + e.what() + "\"";
         } catch (...) {
         }
     }
@@ -69,16 +74,6 @@ LONG WINAPI unhandled(EXCEPTION_POINTERS *e)
 }
 
 } // namespace
-
-static int show(const std::string &text, UINT kind)
-{
-    std::wstring wide(static_cast<std::size_t>(MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0)), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), static_cast<int>(wide.size()));
-    const std::wstring title = L"Ape Escape 3 (ae3-port " + std::wstring(version.begin(), version.end()) + L")";
-    return MessageBoxW(nullptr, wide.c_str(), title.c_str(), kind | MB_SETFOREGROUND | MB_TOPMOST);
-}
-void show_message(const std::string &text) { show(text, MB_OK | MB_ICONINFORMATION); }
-bool ask(const std::string &question) { return show(question, MB_YESNO | MB_ICONQUESTION) == IDYES; }
 
 void no_silent_end(void (*last_words)(const std::string &))
 {
@@ -90,9 +85,10 @@ void no_silent_end(void (*last_words)(const std::string &))
         _CrtSetReportMode(kind, _CRTDBG_MODE_FILE);
         _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
     }
-    std::set_terminate(terminated);
-    std::signal(SIGABRT, [](int) { end_with("The game has stopped: this program has a mistake: it called abort"); });
+    std::set_terminate([] { terminated("std::terminate"); }); // for this thread only
+    std::signal(SIGABRT, [](int) { terminated("abort"); }); // on another thread the exception is still at hand here
     SetUnhandledExceptionFilter(unhandled);
+    on_own_fault(end_with);
 }
 
 Stillness::Verdict Stillness::look(double now, std::uint64_t field, double patience)
@@ -128,10 +124,12 @@ struct Watchdog::Parts {
         while (WaitForSingleObject(stop, 250) == WAIT_TIMEOUT) {
             const double seconds = patience();
             const auto verdict = stillness.look(now(), hardware.fields(), seconds);
-            if (IsDebuggerPresent())
+            if (IsDebuggerPresent() || teller) // the game may stand still while the player reads
                 stillness.forget();
             else if (verdict == Stillness::Verdict::hopeless && hopeless) { // it is not in the game's code, and does not come back to it
-                hopeless("The game has stopped: this program has not come back to it for " + std::to_string(static_cast<int>(seconds + 5)) + " seconds.");
+                DWORD first = 0;
+                if (!teller.compare_exchange_strong(first, GetCurrentThreadId())) continue;
+                hopeless(std::string(game_stopped) + ": this program has not come back to it for " + std::to_string(static_cast<int>(seconds + 5)) + " seconds.");
                 TerminateProcess(GetCurrentProcess(), 5);
             } else if (verdict == Stillness::Verdict::fine) {
                 if (std::exchange(tried, false))

@@ -23,6 +23,9 @@ struct EarlierStart {
     bool steady_intro = false;
     std::string release = "SCUS_975.01"; // of the game: the name of the program on its disc
     std::string regional; // no paths, just the selected alternatives
+    std::string mods;     // for_the_recording() of mods/list.h. Empty: none that was more than a picture or a sound
+    bool apart = false;   // its saves were the ones beside the normal ones (mods/cards.h)
+    std::string fps = "original"; // also the timing of recordings from before this choice
     bool stopped = false;     // because of a mistake, or because this program or the PC has died, and not because the player had enough
     std::uint64_t last_save = 0; // the field in which something was written to a card for the last time; 0: never
     std::string cards_then;      // what the cards held after that; empty: nothing was written
@@ -30,6 +33,7 @@ struct EarlierStart {
 
     // Five seconds before its end: enough to keep away from what stopped the game. But never before a save that is on the real cards already.
     std::uint64_t hands_over_at() const; // a field; 0: there is no place for it
+    std::uint64_t fields_in_a_minute() const;
     bool fits(const std::filesystem::path &cards) const; // they are as this start has left them
 };
 
@@ -39,13 +43,21 @@ std::optional<EarlierStart> last_start(const std::filesystem::path &folders, std
 
 // The same files with the same contents. A folder that is not there is the same as an empty one.
 bool same_files(const std::filesystem::path &one, const std::filesystem::path &other);
-std::string contents_of(const std::filesystem::path &folder); // names, sizes and contents of all files as a short number
+std::string contents_of(const std::filesystem::path &folder); // names, sizes and contents of all files as a short number, empty on a read error
 
 // Lines of the log that the next start looks for. The first one is new with 0.1.3: before, only the American disc could be there.
 constexpr const char *disc_notice = "The disc: ", *regional_notice = "Regional selection: ";
 constexpr const char *station_notice = "Space station room sounds load without the DVD wait";
 constexpr const char *transition_notice = "Shorter disc waits at the hub, stage selection and seaside";
 constexpr const char *intro_notice = "Stage introductions ignore the initial loading delay";
-constexpr const char *goes_through = "Goes through ", *player_takes_over = "The player takes over at field", *nobody_goes_on = "Nobody can go on from this start";
+constexpr const char *apart_notice = "The saves of this start lie apart from the normal ones";
+constexpr const char *mods_in_buttons = "0 mods "; // not in the log: the second line of buttons.txt begins with it
+constexpr std::string_view fps_in_buttons = "0 fps "; // immediately after the format and optional mods
+constexpr const char *clock_notice = "The console's clock starts at ", *program_ended = "The program has ended";
+constexpr const char *game_stopped = "The game has stopped", *window_closed = "The player has closed the window";
+constexpr const char *goes_through = "Goes through ", *once_more = " once more", *player_takes_over = "The player takes over at field";
+// 0.1.3 reads only up to "start". It cannot read the frame rate in the recording, so it must never offer this start.
+constexpr const char *before_frame_rates = "Nobody can go on from this start with a version before 0.1.4.";
+constexpr const char *nobody_goes_on = "Nobody can go on from this start:";
 
 } // namespace ae3

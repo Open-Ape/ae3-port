@@ -110,16 +110,14 @@ void start(const char *elf, const char *coverage)
         add(a, map.functions.front().at, "kernel call");
     map.sort();
     clear_code(map);
-    write_jumps(map);
+    static Jumps jumps(map); // the watch of the coverage asks it later
     CHECK(add_entry([](GameCall &) { CHECK(false); }) == 0x06000000 && add_entry(print) == 0x06000010);
-    answer_kernel_calls(map);
+    answer_kernel_calls(map, jumps);
     kernel.install(map);
     hardware.install();
     if (coverage)
-        watch_first_calls(map, coverage);
-    close_jumps(map);
-    if (coverage)
-        keep_watched_jumps_open(map);
+        watch_first_calls(map, jumps, coverage);
+    jumps.write_all();
     watch_faults(map);
     watch_loops();
 }

@@ -29,6 +29,15 @@ enum : unsigned {
 
 } // namespace
 
+Packets::Packets(Backend& backend, const Packets& s)
+    : backend_(backend), registers_(s.registers_), path_(s.path_), r_(s.r_), g_(s.g_), b_(s.b_), a_(s.a_), fog_(s.fog_),
+      s_(s.s_), t_(s.t_), q_(s.q_), u_(s.u_), v_(s.v_), corner_count_(s.corner_count_), draw_(s.draw_), kind_(s.kind_),
+      draw_path_(s.draw_path_), state_(s.state_), picture_(s.picture_), picture_total_(s.picture_total_), picture_done_(s.picture_done_),
+      waiting_(s.waiting_) {
+    std::copy_n(s.corners_, 3, corners_);
+    std::copy_n(s.palette_blocks_, 2, palette_blocks_);
+}
+
 void Packets::restore(const Registers& registers) {
     registers_ = registers;
     const auto colour = registers[rgbaq];

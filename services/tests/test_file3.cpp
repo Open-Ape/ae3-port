@@ -10,7 +10,10 @@
 #include "processor.h"
 
 #include <cstdio>
+#include <map>
+#include <optional>
 #include <random>
+#include <set>
 #include <tuple>
 #include <utility>
 
@@ -31,6 +34,39 @@ constexpr std::uint32_t ring_bytes = 0x2000, buffer_sectors = 128, answer_number
 class Disc : public ae3::Outside {
 public:
     std::uint32_t failures = 0, reads = 0;
+    std::vector<std::string> notes;
+
+    // A file of a mod. Its contents follow from their place, as everything on this disc: MadeArchive::content() knows them.
+    ArchiveFile add(const std::string& path, std::uint32_t size, bool the_disc_has_it = false, std::uint32_t sector = 0) {
+        const auto handle = first_added_handle + static_cast<std::int32_t>(added_.size());
+        added_.push_back({path, sector ? sector : free_, size});
+        free_ += size / 2048 + 2;
+        if (!the_disc_has_it) new_in_[path.substr(0, path.rfind('/'))].push_back(handle);
+        return added_.back();
+    }
+    void forget() { added_.clear(); }
+    std::set<std::int32_t> broken; // handles
+
+    std::optional<AddedFile> added_file(std::string_view path) override {
+        for (std::size_t i = 0; i < added_.size(); ++i)
+            if (added_[i].path == path) return added_file(first_added_handle + static_cast<std::int32_t>(i));
+        return {};
+    }
+    std::optional<AddedFile> added_file(std::int32_t handle) override {
+        const auto i = static_cast<std::size_t>(handle - first_added_handle);
+        if (i >= added_.size() || broken.contains(handle)) return {};
+        return AddedFile{handle, MadeArchive::begin + added_[i].sector, added_[i].size};
+    }
+    std::string_view added_name(std::int32_t handle) override {
+        const auto i = static_cast<std::size_t>(handle - first_added_handle);
+        return i < added_.size() ? std::string_view(added_[i].path) : std::string_view();
+    }
+    std::span<const std::int32_t> added_in(std::string_view directory) override {
+        const auto found = new_in_.find(directory);
+        return found == new_in_.end() ? std::span<const std::int32_t>() : found->second;
+    }
+    void note(const std::string& line) override { notes.push_back(line); }
+
     std::uint32_t disc_sectors() override { return 1u << 20; }
     bool read_disc(std::uint32_t sector, std::uint32_t count, std::uint8_t* to) override {
         ++reads;
@@ -42,6 +78,11 @@ public:
     void rumble(unsigned, bool, std::uint8_t) override {}
     ae3::DateTime now() override { return {2006, 1, 1, 0, 0, 0}; }
     std::string card_folder(unsigned) override { return {}; }
+
+private:
+    std::vector<ArchiveFile> added_;
+    std::map<std::string, std::vector<std::int32_t>, std::less<>> new_in_;
+    std::uint32_t free_ = 100000; // sector, far behind the archive
 };
 
 Timing timing(bool like_the_console) {
@@ -618,6 +659,246 @@ void forgotten_while_reading() {
     CHECK(game.disc.reads == 0);
 }
 
+// ---- files of mods -------------------------------------------------------------------------------------------------
+
+void reads_files_of_mods() {
+    for (const std::uint32_t size : {1u, 2047u, 2048u, 2049u, 300000u, 900001u}) // the disc has 700,001
+        for (const std::string path : {"sound/bgm/first.bin", "stage/new/map.bin"}) {
+            Game game;
+            const ArchiveFile of = game.disc.add(path, size, path.starts_with("sound"));
+            const std::uint32_t begin = std::min(size / 2, 5000u);
+            const auto status = game.ask(9, {0, 4}, "//" + path, 24);
+            CHECK(game.open("/" + path) == 0);
+            const auto number = game.ask(8, {0}), read = game.ask(7, {0, 0x100000, size + 5000, 0});
+            game.run();
+            CHECK(game.answers_to(status)[0].mode == 0x1000 && game.answers_to(status)[0].size == size);
+            CHECK(game.result(number) == ae3::Outside::first_added_handle);
+            CHECK(game.finished(read) == static_cast<std::int32_t>(size) && game.holds(0x100000, MadeArchive::content(of, 0, size)));
+            const auto close = game.ask(4, {0}), load = game.ask(11, {0x200000, begin, size + 5000, 4}, path);
+            game.run();
+            CHECK(game.result(close) == 0);
+            CHECK(game.finished(load) == static_cast<std::int32_t>(size - begin));
+            CHECK(game.holds(0x200000, MadeArchive::content(of, begin, size - begin)));
+            CHECK(game.open("sound/bgm/second.bin") == 0 && game.open("sound/bgm/third.bin") == -2); // the disc is still there, and nothing more
+        }
+}
+
+void empty_files_of_mods() {
+    Game game;
+    game.disc.add("sound/list.dat", 0, true);
+    game.disc.add("sound/nothing.dat", 0);
+    for (const std::string path : {"sound/list.dat", "sound/nothing.dat"}) {
+        const auto status = game.ask(9, {0, 4}, path, 24);
+        CHECK(game.open(path) == 0);
+        const auto read = game.ask(7, {0, 0x100000, 100, 0}), load = game.ask(11, {0x100000, 0, 100, 4}, path);
+        game.run();
+        CHECK(game.answers_to(status)[0].mode == 0x1000 && game.answers_to(status)[0].size == 0);
+        CHECK(game.finished(read) == 0 && game.finished(load) == 0);
+        const auto close = game.ask(4, {0});
+        game.run();
+        CHECK(game.result(close) == 0);
+    }
+    CHECK(game.disc.reads == 0);
+}
+
+// The same requests at the same time for files of the archive and for some of mods that lie at the same places: every answer is the same, and
+// comes at the same cycle.
+void files_of_mods_take_the_same_way() {
+    for (const bool like_the_console : {false, true}) {
+        Game disc(like_the_console), mods(like_the_console);
+        const char* names[] = {"sound/bgm/first.bin", "sound/bgm/second.bin", "stage/a/map.bin", "stage/b/map.bin"};
+        const char* added[] = {"sound/bgm/other.bin", "sound/new/second.bin", "stage/x/map.bin", "stage/y/map.bin"};
+        for (int i = 0; i < 4; ++i) {
+            const ArchiveFile at = file(names[i]);
+            mods.disc.add(added[i], at.size, false, at.sector);
+            CHECK(disc.open(names[i]) == i && mods.open(added[i]) == i);
+        }
+        std::mt19937 random(11);
+        const auto below = [&](std::uint32_t end) { return static_cast<std::uint32_t>(random()) % end; };
+        std::uint32_t places[4]{};
+        for (int round = 0; round < 100; ++round) {
+            for (std::uint32_t handle = 0; handle < 4; ++handle) {
+                const std::uint32_t whole = file(names[handle]).size;
+                std::uint32_t& place = places[handle];
+                if (whole - place < 100) {
+                    for (Game* game : {&disc, &mods}) game->ask(4, {handle});
+                    CHECK(disc.open(names[handle]) == mods.open(added[handle]));
+                    place = 0;
+                }
+                const std::uint32_t skip = below(std::min(whole - place, 8000u)), size = below(std::min(whole - place - skip, 100000u)) + 1;
+                for (Game* game : {&disc, &mods}) {
+                    game->ask(6, {handle, skip, 1});
+                    game->ask(7, {handle, 0x100000 + handle * 0x80000, size, 0});
+                }
+                place += skip + size;
+            }
+            for (Game* game : {&disc, &mods}) game->run();
+        }
+        const auto same = [](const Answer& a, const Answer& b) {
+            return a.request == b.request && a.client == b.client && a.id == b.id && a.result == b.result && a.done == b.done && a.cycle == b.cycle;
+        };
+        CHECK(std::ranges::equal(disc.answers, mods.answers, same) && disc.order == mods.order && disc.main_memory == mods.main_memory);
+        CHECK(disc.disc.reads == mods.disc.reads);
+    }
+}
+
+void files_of_mods_among_sixteen() {
+    Game game;
+    const ArchiveFile first = file("sound/bgm/first.bin"), song = game.disc.add("sound/new.bin", 123457);
+    for (int i = 0; i < 16; ++i) CHECK(game.open(i % 2 ? song.path : first.path) == i);
+    CHECK(game.open(song.path) == -24);
+    std::vector<std::uint32_t> ids;
+    for (std::uint32_t i = 0; i < 16; ++i) ids.push_back(game.ask(7, {i, 0x100000 + i * 0x20000, 0x10000 + i, 0}));
+    game.run();
+    for (std::uint32_t i = 0; i < 16; ++i) {
+        CHECK(game.finished(ids[i]) == static_cast<std::int32_t>(0x10000 + i));
+        CHECK(game.holds(0x100000 + i * 0x20000, MadeArchive::content(i % 2 ? song : first, 0, 0x10000 + i)));
+    }
+}
+
+void parts_of_files_of_mods() {
+    Game pieces, part;
+    const ArchiveFile song = pieces.disc.add("sound/bgm/first.bin", 800000, true);
+    part.disc.add(song.path, song.size, true);
+    const std::uint32_t list = pieces.board.heap().allocate(16);
+    const std::uint8_t numbers[] = {2, 0xFD, 100, 0xFF, 1, 0x80}; // read 2, skip 3, read 100, skip 1, read 1
+    std::ranges::copy(numbers, pieces.board.memory(list, 16).begin());
+    CHECK(pieces.open(song.path, list) == 0 && part.open(song.path, 8192, 10000) == 0);
+    const auto a = pieces.ask(7, {0, 0x100000, 200 * 2048, 0}), b = part.ask(7, {0, 0x100000, 50000, 0});
+    pieces.run();
+    part.run();
+    CHECK(pieces.finished(a) == 103 * 2048 && part.finished(b) == 10000 - 8192);
+    CHECK(pieces.holds(0x100000 + 2 * 2048, MadeArchive::content(song, 5 * 2048, 100 * 2048)));
+    CHECK(part.holds(0x100000, MadeArchive::content(song, 8192, 10000 - 8192)));
+}
+
+// What the game gets when it asks for a list: names with their sizes, "bgm/" for a directory
+std::vector<std::string> list_of(Game& game, const std::string& path, std::uint32_t most = 64, std::uint32_t room = 1024) {
+    const auto id = game.ask(10, {0x100000, most, room, 4}, path);
+    game.run();
+    const auto answers = game.answers_to(id);
+    CHECK(answers.back().done == 1 && answers.back().result >= 0);
+    const auto count = static_cast<std::uint32_t>(answers.back().result);
+    CHECK(answers.size() == count + 2 && count <= most);
+    const View memory = game.main_memory;
+    std::vector<std::string> names;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const std::uint32_t entry = 0x100000 + i * 64, name = word(memory, 0x100000 + count * 64 + i * 4);
+        CHECK(name >= 0x100000 + count * 68 && name < 0x100000 + count * 64 + room);
+        const bool directory = word(memory, entry) == 0x1000;
+        CHECK(directory || word(memory, entry) == 0x2000);
+        names.push_back(text(memory, name, room) + (directory ? "/" : " " + std::to_string(word(memory, entry + 8))));
+    }
+    return names;
+}
+
+void lists_files_of_mods() {
+    using Names = std::vector<std::string>;
+    Game game;
+    game.disc.add("sound/list.dat", 5000, true); // in place of one of the disc: the list has it once, where it was
+    game.disc.add("sound/a.luc", 7);
+    game.disc.add("sound/b.luc", 0);
+    game.disc.add("stage/new/start.luc", 9);
+    CHECK((list_of(game, "/sound") == Names{"bgm/", "list.dat 4096", "a.luc 7", "b.luc 0"}));
+    CHECK((list_of(game, "sound/bgm/") == Names{"first.bin 700001", "second.bin 300000"}));
+    CHECK((list_of(game, "stage/a") == Names{"map.bin 65536"}));
+    for (const char* path : {"stage/new", "/stage//new/"}) CHECK((list_of(game, path) == Names{"start.luc 9"}));
+    const auto there = game.ask(9, {0, 4}, "stage/new", 24), none = game.ask(9, {0, 4}, "stage/old", 24);
+    const auto no_list = game.ask(10, {0x100000, 64, 1024, 4}, "stage/old");
+    game.run();
+    CHECK(game.answers_to(there)[0].mode == 0x2000 && game.answers_to(none)[0].mode == 0 && game.result(no_list) == -2);
+    CHECK(game.disc.notes.empty());
+}
+
+// It may turn out late that a file of a mod is broken, and then it counts as not there.
+void a_broken_file_of_a_mod() {
+    using Names = std::vector<std::string>;
+    Game game;
+    game.disc.add("sound/list.dat", 5000, true);
+    for (const char* name : {"a", "b", "c"}) game.disc.add(std::string("sound/") + name + ".luc", 7);
+    game.disc.broken = {ae3::Outside::first_added_handle, ae3::Outside::first_added_handle + 2};
+    CHECK((list_of(game, "/sound") == Names{"bgm/", "list.dat 4096", "a.luc 7", "c.luc 7"}) && game.disc.notes.empty());
+    CHECK(game.open("sound/b.luc") == -2);
+    const auto of_the_disc = game.ask(9, {0, 4}, "sound/list.dat", 24), none = game.ask(9, {0, 4}, "sound/b.luc", 24);
+    game.run();
+    CHECK(game.answers_to(of_the_disc)[0].size == 4096 && game.answers_to(none)[0].mode == 0);
+}
+
+// The archive finds a directory by the first letters of its name. A new one that has just these letters is there all the same.
+void a_new_directory_with_a_short_name() {
+    using Names = std::vector<std::string>;
+    Game game;
+    CHECK((list_of(game, "sound/bg") == Names{"first.bin 700001", "second.bin 300000"})); // as in the original
+    game.disc.add("sound/bgm/third.bin", 3);
+    CHECK((list_of(game, "sound/bg") == Names{"first.bin 700001", "second.bin 300000", "third.bin 3"}));
+    game.disc.add("sound/bg/other.bin", 4);
+    CHECK((list_of(game, "sound/bg") == Names{"other.bin 4"}) && list_of(game, "sound/bgm").size() == 3);
+}
+
+// The archives of the discs have no root. The directory at 0 is "bin", and those at the top name it as the one above them, just like those that lie in it.
+void directories_as_on_the_discs() {
+    using Names = std::vector<std::string>;
+    Game game;
+    const std::uint32_t root = game.index + word(game.board.memory(game.index, 32), 24);
+    std::ranges::copy(std::string_view("bin"), game.board.memory(root + 8, 4).begin());
+    for (const char* path : {"stage/a/a.luc", "bin/sound/b.luc", "bin/sound/bgm/c.luc"}) game.disc.add(path, 7);
+    CHECK((list_of(game, "/stage/a") == Names{"map.bin 65536", "a.luc 7"}));
+    CHECK((list_of(game, "/bin/sound") == Names{"bgm/", "list.dat 4096", "b.luc 7"}));
+    CHECK((list_of(game, "bin/sound/bg/") == Names{"first.bin 700001", "second.bin 300000", "c.luc 7"}));
+}
+
+// The game has room for 64 names and 1,024 bytes with them, and does not survive a refusal.
+void a_list_has_room_for_so_many() {
+    {
+        Game game;
+        for (int i = 10; i < 80; ++i) game.disc.add("sound/bgm/" + std::to_string(i), 1);
+        const auto names = list_of(game, "sound/bgm");
+        CHECK(names.size() == 64 && names[0] == "first.bin 700001" && names[2] == "10 1" && names[63] == "71 1");
+        CHECK(game.disc.notes.size() == 1);
+        CHECK(game.disc.notes[0].starts_with("The game has room for 64 names in its list of sound/bgm, and for 1024 bytes"));
+        CHECK(game.disc.notes[0].ends_with("not in it: 72, 73, 74, 75, 76, 77, 78, 79"));
+    }
+    Game game;
+    const std::string long_name(300, 'x');
+    for (int i = 0; i < 30; ++i) game.disc.add("sound/bgm/" + long_name + std::to_string(i), 1);
+    game.disc.add("sound/bgm/z", 1);
+    // 2 names of the disc with 14 and 15 bytes, 3 with 305, and the short one that still fits behind them
+    const auto names = list_of(game, "sound/bgm");
+    CHECK(names.size() == 6 && names[4] == long_name + "2 1" && names[5] == "z 1");
+    CHECK(game.disc.notes.size() == 1 && game.disc.notes[0].ends_with(" and 7 more"));
+    // Exactly as much as there is room for, and one byte less
+    Game exact;
+    exact.disc.add("sound/bgm/" + std::string(260 - 14 - 15 - 5, 'y'), 1);
+    CHECK(list_of(exact, "sound/bgm", 64, 260).size() == 3 && exact.disc.notes.empty());
+    exact.disc.add("sound/bgm/2", 1);
+    CHECK(list_of(exact, "sound/bgm", 64, 261).size() == 3 && exact.disc.notes.size() == 1);
+    // What the archive alone has is refused as ever, whatever a mod adds.
+    const auto id = exact.ask(10, {0x100000, 1, 1024, 4}, "sound/bgm");
+    exact.run();
+    CHECK(exact.result(id) == -12);
+}
+
+void quick_load_of_a_mod() {
+    Timing times;
+    static std::string asked;
+    asked.clear();
+    times.quick_file = [](std::string_view name) { asked += std::string(name) + ' '; return false; };
+    Game game(times);
+    game.disc.add("stage/a/map.bin", 5000, true);
+    game.disc.add("stage/new/bank.hd", 5000);
+    for (const char* path : {"stage/a/map.bin", "stage/new/bank.hd"}) game.ask(11, {0x100000, 0, 5000, 4}, path);
+    game.run();
+    CHECK(asked == "map.bin bank.hd "); // the name alone, as for a file of the archive
+}
+
+void a_file_of_a_mod_that_is_gone() {
+    Game game;
+    game.disc.add("sound/bgm/first.bin", 900000, true);
+    CHECK(game.open("sound/bgm/first.bin") == 0);
+    game.disc.forget();
+    CHECK(message_of([&] { game.ask(7, {0, 0x100000, 600000, 0}); game.run(); }) == "FILE3: a file of a mod is not there any more");
+}
+
 // ---- the directory of a disc ---------------------------------------------------------------------------------------
 
 class Image final : public Disc {
@@ -730,6 +1011,18 @@ const Test all_tests[] = {
     {"around the ring", goes_around_the_ring, both},
     {"what is not there stops with a name", stops_with_a_name, both},
     {"forgotten while the drive reads", forgotten_while_reading, both},
+    {"files of mods are read", reads_files_of_mods, both},
+    {"empty files of mods", empty_files_of_mods, both},
+    {"files of mods take the same way", files_of_mods_take_the_same_way, both},
+    {"files of mods among sixteen", files_of_mods_among_sixteen, both},
+    {"parts of files of mods", parts_of_files_of_mods, newer},
+    {"files of mods are in the list of their directory", lists_files_of_mods, both},
+    {"a broken file of a mod counts as not there", a_broken_file_of_a_mod, both},
+    {"a new directory with a short name", a_new_directory_with_a_short_name, both},
+    {"directories as on the discs", directories_as_on_the_discs, both},
+    {"a list has room for so many", a_list_has_room_for_so_many, both},
+    {"the chosen files of a mod load sooner", quick_load_of_a_mod, both},
+    {"a file of a mod that is gone", a_file_of_a_mod_that_is_gone, both},
     {"ISO 9660 directory", finds_files_on_a_disc, newer},
     {"a file by its name waits for the drive", a_file_by_its_name_waits_for_the_drive, newer},
 };

@@ -6,6 +6,7 @@
 #include "memory.h"
 
 #include "platform/pads.h"
+#include "platform/settings.h"
 
 #include <windows.h>
 
@@ -100,8 +101,9 @@ Pad World::pad(unsigned port)
                 now_.pads[1] = last.pads[1];
             }
         } else if (pads_) {
-            now_ = {{pads_->read(0), pads_->read(1)}, {}};
-            now_.pads[0].connected = true;
+            // Only live reports go through the layout. The file below keeps the result, including the stick response.
+            const auto live = pads_->read_both();
+            now_ = {{live[0], live[1]}, {}};
         } else {
             now_.pads[0].connected = true;
         }
@@ -128,21 +130,39 @@ void World::rumble(unsigned port, bool small, std::uint8_t large)
         pads_->rumble(port, small, large);
 }
 
-void World::record(const std::filesystem::path &file)
+void World::record(const std::filesystem::path &file, const std::string &mods, const std::string &fps)
 {
     record_ = _wfsopen(file.c_str(), L"wb", _SH_DENYWR); // others may read it while the game runs
     if (!record_)
         throw std::runtime_error("Cannot write " + file.string() + ".");
     std::fprintf(record_, "%s\n", first_line);
+    if (!mods.empty())
+        std::fprintf(record_, "%s%s\n", mods_in_buttons, mods.c_str());
+    std::fprintf(record_, "%s%s\n", fps_in_buttons.data(), fps.c_str());
 }
 
-void World::play(const std::filesystem::path &recorded)
+void World::play(const std::filesystem::path &recorded, bool going_on)
 {
     std::ifstream in(recorded);
     std::string line;
     if (!std::getline(in, line) || line != first_line)
         throw std::runtime_error(recorded.string() + " has no recorded input that is known here.");
+    bool header = true;
     while (std::getline(in, line)) {
+        if (going_on && in.eof())
+            break;
+        if (line.starts_with(mods_in_buttons)) {
+            recorded_mods_ = line.substr(std::string_view(mods_in_buttons).size());
+            continue;
+        }
+        if (line.starts_with(fps_in_buttons)) {
+            recorded_fps_ = line.substr(fps_in_buttons.size());
+            if (!header || !std::ranges::count(platform::frame_rates, recorded_fps_))
+                throw std::runtime_error("These buttons have an invalid frame rate in their recording.");
+            header = false;
+            continue;
+        }
+        header = false;
         std::istringstream words(line);
         std::uint64_t field;
         std::string first, second;
@@ -231,7 +251,7 @@ void World::change_cards()
     if (real_cards_.empty())
         return;
     if (!same_files(cards_, real_cards_)) {
-        tell("%s: the memory cards are not as they were", nobody_goes_on);
+        tell("%s the memory cards are not as they were", nobody_goes_on);
         throw std::runtime_error("it cannot go on from there, because the memory cards are not as they were at that time. Start the game again and load your last save.");
     }
     tell("The game goes on with the memory cards in %s", real_cards_.string().c_str());
@@ -252,7 +272,8 @@ void World::card_written(unsigned)
 {
     if (saves_.empty())
         return;
-    std::ofstream(saves_, std::ios::app | std::ios::binary) << PictureClock::field_at(console_time.now()) << ' ' << contents_of(cards_) << '\n';
+    if (const auto contents = contents_of(cards_); !contents.empty())
+        std::ofstream(saves_, std::ios::app | std::ios::binary) << PictureClock::field_at(console_time.now()) << ' ' << contents << '\n';
 }
 
 // The console's clock runs in Japanese time, and the game counts from there to the time zone that is set in the console: none here

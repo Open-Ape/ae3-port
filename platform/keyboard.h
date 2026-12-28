@@ -27,7 +27,7 @@ constexpr std::size_t action_count = static_cast<std::size_t>(Action::slowly) + 
 
 // As it is written in the settings file.
 [[nodiscard]] std::string_view name_of(Action action);
-[[nodiscard]] std::optional<Action> action_of(std::string_view name);
+[[nodiscard]] std::uint16_t button_of(Action action); // zero for a stick direction or slowly
 
 // A key by its name, as the virtual key of Windows. Letters and digits are themselves; the others are listed in keyboard.cpp.
 [[nodiscard]] std::optional<std::uint8_t> key_of(std::string_view name); // large and small letters are the same

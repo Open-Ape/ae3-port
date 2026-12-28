@@ -52,6 +52,8 @@ public:
     // late: all have to be in time before it gets finer, and if they are not afterwards, it gets coarser. Another program can be the reason, so it may try again after
     // some minutes.
     void new_card(bool is_weak);
+    // For pictures between two steps of the game the card draws each field twice at least, so both times have to go into one
+    void draws_twice(bool yes) { part_ = yes ? 0.62 : 1; }
     void done(const DrawnField &field); // the card has finished it
     void ends(unsigned draws, unsigned wanted, bool seen = true); // the game has asked for so many draws in it. wanted: what the window needs
     unsigned most() const { return most_; }
@@ -65,6 +67,7 @@ private:
     void prove_again() { proofs_ = 0, hardest_ = 0; }
 
     double too_long_, good_; // seconds: more than the first is too much, and with less than the second it may be finer
+    double part_ = 1;        // so much of both
     unsigned second_;        // fields in one
     unsigned most_ = finest, ceiling_ = finest; // ceiling: more was too much for this card once
     bool weak_ = false;

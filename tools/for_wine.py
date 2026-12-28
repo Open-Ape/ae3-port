@@ -15,7 +15,7 @@ runtime/memory.cpp starts this file by itself, only under Wine and only when ae3
 import struct
 import sys
 
-END = 0x32010000  # just behind the third view of main memory (runtime/memory.h). Everything of the game but the scratchpad lies below, and its hardware registers
+END = 0x37810000  # just behind the third view of the drawing commands (runtime/memory.h). Everything of the game but the scratchpad lies below, and its hardware registers
 NAME = 'ae3-port-wine.exe'
 
 DIRECTORIES, RELOCATIONS = 112, 5  # where the table of tables starts in the second header, and which of them lists the addresses to change

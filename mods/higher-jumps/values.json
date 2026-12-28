@@ -1,0 +1,10 @@
+[
+  // Two numbers of the game. "at" is where each one lies, in the American version: the port knows where that is in the other two. "was" is what the game has there.
+  // If that is not right, the port leaves the mod out, so it can never change something that nobody meant.
+  { "at": "00697770", "kind": "f32", "was": 131.868,
+    "is": { "$height": { "higher": 161.5, "double": 186.5, "triple": 228.4 } },
+    "about": "how fast a jump begins" },
+  { "at": "006977E8", "kind": "f32", "was": 131.868,
+    "is": { "$height": { "higher": 161.5, "double": 186.5, "triple": 228.4 } },
+    "about": "how fast the second jump in the air begins" }
+]

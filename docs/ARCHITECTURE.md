@@ -26,6 +26,7 @@ one of them has a bug.
 | `game/vu/` | The programs of the two vector units: what turns the game's models into triangles | C++ |
 | `game/shim/` | What the old compiler had built in, for the PC compiler | C headers |
 | `game/fixes/` | Corrections that only the port needs, and PC versions of the functions that were assembly in the original | C++, patches |
+| `game/mods/` | Tells mods when something happens in the game (section 12) | C |
 | `common/` | One header for all parts: what a player's game goes on after, and where a test ends | C++20 |
 | `runtime/` | The Windows program around the image: address space, loader, jumps, and the console that the game sees: kernel, registers, time | C++20 (clang) |
 | `services/` | What the console's second processor does for the game: disc, archive files, controllers, memory cards | C++20 |
@@ -37,7 +38,8 @@ one of them has a bug.
 | `testboard/` | Runs single functions against recordings of the original and shows what is the same | C++20 (clang) |
 
 Together they make one program, `ae3-port.exe`, and beside it the compiled game, once for the disc of each region (section 11). [Open-Ape](https://github.com/Open-Ape/open-ape), the launcher
-for all ports of Ape Escape games, gets both and starts them; it is a project of its own, and the port runs without it.
+for all ports of Ape Escape games, gets both and starts them; it is a project of its own, and the port runs without it. `mods/` has the port's own mods, and `tools/modkit/` becomes the kit with
+which people make others, a download of its own.
 
 `decomp.lock` names the commit of the decompilation that is built. The decompilation is read, never edited. A mistake in it
 is corrected there, if all versions still match; otherwise the correction goes into `game/fixes/`.
@@ -52,9 +54,12 @@ port goes on in a second program file, `ae3-port-wine.exe`, with the same code a
 | `0x00100000`-`0x01FFFFFF` | Main memory of the game. The first part holds the jumps (section 5), then follow the data of the player's executable, `.bss` and the heap |
 | `0x20100000`, `0x30100000` | The same memory a second and third time (the PS2's uncached views) |
 | `0x70000000`-`0x70003FFF` | Scratchpad |
-| `0x03000000`-`0x04FFFFFF` | The compiled game: code, and data that only exists here |
+| `0x03000000`-`0x03FFFFFF` | The compiled game: code, and data that only exists here |
+| `0x04000000`-`0x047FFFFF` | Program code of mods, with its data (section 12). Empty without mods |
+| `0x04800000`-`0x04FFFFFF` | Corrected functions in place of wrong ones in the image, for a test (`--patches`) |
 | `0x05000000`-`0x05FFFFFF` | Stacks of the game's threads |
 | `0x06000000`-`0x060FFFFF` | Entry points of the runtime that game code can call |
+| `0x06800000`-`0x077FFFFF`, also at `0x36800000` | Extra drawing commands when a mod asks. The halves grow away from their common boundary at `0x07000000` |
 
 Reads below `0x10000` (a null pointer with an offset) give 0, writes there do nothing; both are counted and logged. Any
 other access outside these ranges is an error that names the function.
@@ -90,11 +95,13 @@ The versions of the game come from the same sources: `--version` chooses the bra
    - *PS2 instructions.* Each `asm` statement and each function that was built into the old compiler becomes a call into
      `game/ee/` (section 6).
    - *Float arithmetic* becomes calls into `game/ee/` in the exact build, and stays as it is in the fast build.
-5. **Compile and link** to `game.elf` at `0x03000000`. Calls between functions go to the names `c_X`. The normal link sets
-   `c_X = f_X`. The link for the test board sets `c_X = X`, the PS2 address, so that every call passes the jump there and
-   can be watched or answered.
+5. **Compile and link** to `game.elf` at `0x03000000`. Calls between functions go to the names `c_X`. For playing, and for the
+   test board, `c_X = X`, the PS2 address: every call passes the jump there (section 5), so it can be watched, answered, or
+   taken over by a mod. With `--link game` it is `c_X = f_X`, straight to the function.
 6. **`game.json`**: for each function the PS2 address, image address, source file, type, what was adapted, and which
    pieces are missing; which version this is, and where the American addresses lie in it. A missing piece is a jump to a routine that stops the program with the function's name.
+7. **For mods** (section 12) it makes two files more, which change nothing in the image: `moments.o` from `game/mods/`, and `facts.json.xz` with what the build knows about each function
+   and variable.
 
 A build is reproducible: same commit, same tools, same bytes, on Windows and on Linux. GitHub makes the images for every change, so everybody can compare
 those in a download with them ([BUILDING.md](BUILDING.md)). Results are cached by content, so a second build only does what changed.
@@ -104,6 +111,11 @@ those in a download with them ([BUILDING.md](BUILDING.md)). Results are cached b
 At the PS2 address of each function in `game.json` the loader writes `jmp` (5 bytes; the shortest function has 8). It leads
 to the compiled function, to a service of the runtime (section 7), or to the routine that reports a missing piece. The
 pages with the jumps are then read-only and executable, and the data behind them is never executable.
+
+Only `runtime/jumps.h` writes there. It keeps a row for each function: what this program watches, then the functions of mods, then the game's own one. Each
+of them knows the address of the next, so a call through three mods costs three calls and no search. Without mods and watches there is nothing but the `jmp`.
+Only the game's thread can change the jumps later with `renew` and `stop_watching`. It does this before the game runs or from an entry point,
+where it is outside the game and cannot meet half of a jump.
 
 ## 6. PS2 instructions (`game/ee/`)
 
@@ -146,12 +158,14 @@ not read from Windows. So the same input gives the same run, to the cycle.
   with that name. The version also decides how long a field is, 1/59.94 or 1/50 of a second, and how many lines a picture has.
 - **Folders.** `ae3-port.ini` has all settings, with an explanation for each. The memory cards are ordinary folders, one file for each file of a save. Each start gets a folder of its own in
   `logs/`.
-- **A run can be repeated.** What the game sees depends on five things only: the disc, the few settings that change the game (the log names those that are on), the date at the start, the memory cards, and the buttons in each field. The folder of a start keeps the
-  last three, and its log names the disc. So a stop that somebody reports can be repeated here, and after a stop the player can go on: the start is gone through once more, as fast as the PC can, and the player takes
+- **A run can be repeated.** What the game sees depends on few things only: the disc, the few settings that change the game (the log names those that are on), the mods (section 12), the date at the start, the memory cards, and the buttons in each field. The folder of a start keeps the
+  last three, and its log names the others. So a stop that somebody reports can be repeated here, and after a stop the player can go on: the start is gone through once more, as fast as the PC can, and the player takes
   over a few seconds before its end.
 - **Threads.** The game runs on one. A second one walks through its drawing lists, a third one hands them to the graphics card; the window, the sound device and each controller have their
   own. None of them can change what the game sees: everything that it can learn from a list is found before the list is handed over
   ([renderer/README.md](../renderer/README.md#a-thread-of-its-own)).
+- **The port's own menu** lies over the picture ([comfort-menu.md](comfort-menu.md)). While it is open the game stands still between two of its fields. It never hears of it, and
+  no press for the menu gets into a recording.
 - **If something is wrong,** the player gets one sentence in a window, and the log has the rest: the place in the game with the names of the decompilation, the functions on the stack
   of every thread, and the last calls.
 
@@ -187,7 +201,34 @@ the runtime loads the one for the disc. No image needs a second disc.
   those lie in the other versions. `tools/gamebuild/versions.py` reads that, and `game/data-map*.json.gz` is the data map of each version.
 - **Addresses.** What people write by hand has American addresses everywhere: corrections in `game/fixes/`, and the places that the runtime has to know. The build translates the first, and
   `game.json` brings a table for the second (`places`, `Places::here()` in `runtime/image.h`).
-- **The console around it.** A European console makes 50 fields a second with 312.5 lines, the others 59.94 with 262.5 (`runtime/clock.h`). The Japanese disc has an older module for the archive files
+- **The console around it.** Europe uses 312.5 lines per field and the other two versions 262.5. The field rate is 60000/1001 on all three by default.
+  Europe returns to 50 with `fps = original`. See [the picture clock and the game's timing](../runtime/README.md#frames-per-second).
+  The Japanese disc has an older module for the archive files
   (`file.irx`). Its few differences are in `services/file3*`.
 - **Something from another disc.** With the American disc a player may take voices, monkeys and texts from an image of one of the others (`runtime/program/regional_disc.h`). The game does not know of it: its disc
   service sees the American disc with a changed list of files, and the other files behind its end.
+
+## 12. Mods
+
+A mod is a folder with pictures, files, numbers or program code. [mods/FORMATS.md](mods/FORMATS.md) says what can be in it, and which rules count when several of
+them want the same thing. Without mods nothing here does anything: the memory, the picture, the sound and the saves are the same to the byte, and so is the log.
+
+| What | Where | How it gets into the game |
+|---|---|---|
+| Which mods run | `runtime/mods/list`, `check`, `start` | decided once, before the game starts: from the player's list, from what fits the disc and the image, and from how the last start went |
+| Files | `runtime/mods/files`, `runtime/program/files_of_mods`, `runtime/program/regional_disc` | opened at the start and laid behind the end of the disc; a thread of their own packs those that the archive has packed. The service for files (`services/file3`) asks for them before it looks into the list of the disc, which stays as it is |
+| Numbers | `runtime/mods/values` | written into the memory before the first instruction runs, after a comparison with what the disc has there |
+| Program code | `runtime/mods/object`, `code`, `services`; [`ae3_mod.h`](../tools/modkit/include/ae3_mod.h) | an object file for the same x32 target as the image, placed from `0x04000000` on, whose functions go into the rows of section 5 |
+| Pictures | [`renderer/replacements`](../renderer/README.md#pictures-of-mods) | a texture has a sum of its bytes for a name. The drawing thread looks it up, and another one reads the file, so the game never waits for one |
+| Saves | `runtime/mods/cards`, `keep` | a copy before, or a folder of their own |
+
+- **A mod never stops the game from starting.** Files of mods come from strangers. Every size, offset and path in them is checked before it is used, and whatever is wrong leaves
+  that mod out, with a sentence for the player.
+- **Program code is a program.** Nothing here can say that it does no harm. So nothing of it runs before the player has allowed exactly this code. After a stop the port names the mod
+  in whose code the game was. If that was none, it takes the first one on the way back through the stack, and says only that this mod may have to do with it.
+- **Moments.** `moments.o` goes around a few functions of the game, as a mod does, for example around the loop in `main()` and the function that reads the controllers. It lies outside of all
+  mods and calls those that want to know of a moment, the lowest one first. The port loads it only if a mod has code, or if the best times in the normal saves have to stay as they are.
+- **The kit** ([tools/modkit](../tools/modkit/README.md)) builds the code of a mod without the sources of the game. It has the header files and the names of the decompilation, and `facts.json.xz` of each
+  version. With these it compares what a mod believes about a function with the function itself, so such a mistake shows while the mod is built, and not while somebody plays.
+- **A run with mods can be repeated as well.** The recorded buttons name the mods that change the game, with their sums and settings. A mod has no clock of the PC and no chance of its
+  own: `ae3_field()` and `ae3_random()` give the same in every repetition.

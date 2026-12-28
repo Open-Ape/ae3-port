@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "mods": [
+    {
+      "id": "moon-jump",
+      "on": true,
+      "settings": {
+        "height": "moon",
+        "fall": 0.3,
+        "extra": true
+      }
+    },
+    {
+      "id": "shared-menu",
+      "on": true
+    }
+  ]
+}

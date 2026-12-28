@@ -3,14 +3,21 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 
 namespace renderer {
 
 class Pacer {
 public:
     static constexpr double field = 1001.0 / 60000.0; // seconds; 59.94 fields a second on an American or a Japanese television
-    // `field`: seconds. A European television shows 50 of them in a second.
-    explicit Pacer(double field = Pacer::field) : field_(field) {}
+    // `interval`: seconds per field. A European television shows 50 fields in a second.
+    explicit Pacer(double interval = field) : usual_(interval), field_(interval) {}
+
+    // Game thread. Only the time between fields on this PC changes. Unlimited runs bypass the pacer.
+    void set_speed(unsigned percent) {
+        const double interval = percent == 100 ? usual_ : usual_ * 100 / std::clamp(percent, 25u, 400u);
+        if (interval != field_) field_ = interval, restart();
+    }
 
     // Call it once for each refresh of the screen, with the time in seconds and the time between two refreshes. Returns how
     // many fields to run now: 0 (the last picture stays), 1, or more if the screen is slower than the television or a refresh
@@ -23,16 +30,55 @@ public:
     // field, for a guess at the next one. In any other case it gains nothing to leave one out: a PC that is too slow for the game would only show
     // less of it. On a screen much faster than the television nothing waits for long.
     [[nodiscard]] bool shows(unsigned more, double refresh, bool waits, double since, double took);
-    void restart() { running_ = false; } // the next field is due at once: after a pause
+    struct Pictures {
+        unsigned count = 1, slots = 1; // including the true picture, always first
+        double refresh = 0;
+        double since = 0; // the refresh for which the field is due
+        unsigned slot(unsigned i) const { return (i * slots + count / 2) / count; } // so many refreshes behind the true one
+        float share(unsigned i) const { return static_cast<float>(slot(i)) / slots; } // as far as the game would be then: 120 pictures do not lie evenly on 144 refreshes
+    };
+    // Call once per field, after due(). A limit of zero means the screen's own rate.
+    [[nodiscard]] Pictures pictures(double since, double refresh, unsigned limit);
+    void restart() { running_ = false; credit_ = 0; } // the next field is due at once: after a pause
 
 private:
     static constexpr double longest = 0.1;
-    const double field_;
+    const double usual_;
+    double field_;
     bool running_ = false;
     bool early_ = false;  // the last field was shown before its time
     bool behind_ = false; // the next one was already due then
     double next_ = 0;
     double before_ = 0; // seconds that the last field has taken
+    double credit_ = 0;
+};
+
+// A PC that can usually make one picture in between but only sometimes two
+// gives steadier motion with one every time. Try the full rate again after
+// two seconds. The screen's own short fields (e.g. 239 Hz) are not misses.
+class ExtraRate {
+public:
+    [[nodiscard]] bool limited(std::uint64_t field) const { return field < retry_; }
+    // Game thread, before any vector work is scheduled.
+    void limit(Pacer::Pictures& plan, std::uint64_t field) const {
+        if (limited(field)) plan.count = std::min(plan.count, 2u);
+    }
+    // Drawing thread. Count only fields asking for more than one extra.
+    void shown(std::uint64_t field, unsigned wanted, unsigned made) {
+        if (wanted <= 2 || field < retry_) return;
+        if (field > last_ + 12) trouble_ = 0;
+        last_ = field;
+        if (made + 1 < wanted) trouble_ += 3;
+        else if (trouble_) --trouble_;
+        if (trouble_ >= 18) {
+            retry_ = field + 120;
+            trouble_ = 0;
+        }
+    }
+private:
+    std::atomic<std::uint64_t> retry_ = 0;
+    std::uint64_t last_ = 0;
+    unsigned trouble_ = 0;
 };
 
 // The queue in front of the screen. After a late picture the ones behind it wait for each other, each until the screen has taken the one before, and from then on

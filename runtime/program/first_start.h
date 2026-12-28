@@ -4,7 +4,13 @@
 namespace ae3 {
 
 struct Options;
+class DiscImage;
+class JapaneseDisc;
 
 bool have_disc(Options &options); // false: the player does not want to choose one now. std::runtime_error with a sentence
+
+// Both an actual start and --check-mods may need the second disc. The images must live as long as the requests.
+void let_mods_ask(Options &options, JapaneseDisc &japanese_disc, DiscImage *disc);
+int check_mods(Options options); // answers --check-mods even if no disc was given
 
 } // namespace ae3

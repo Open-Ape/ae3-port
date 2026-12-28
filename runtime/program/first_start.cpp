@@ -1,7 +1,10 @@
 #include "first_start.h"
 
+#include "image.h"
+#include "mods/check.h"
 #include "options.h"
-#include "player.h"
+#include "question.h"
+#include "regional_disc.h"
 #include "which_disc.h"
 
 #include "platform/settings.h"
@@ -9,6 +12,7 @@
 #include <windows.h>
 #include <commdlg.h>
 
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -49,7 +53,7 @@ bool have_disc(Options &options)
                                          : wrong + "\n\nDo you want to choose another file?";
     for (const std::string &complaint : options.settings.complaints) // it may stand in the settings, and they are damaged
         question += "\n\nIn " + text_of(options.settings_file) + ", " + complaint;
-    while (ask(question)) {
+    while (questions.ask(question)) {
         const std::filesystem::path file = ask_for_file();
         if (file.empty())
             return false;
@@ -60,10 +64,45 @@ bool have_disc(Options &options)
         }
         options.disc = file;
         if (!platform::Settings::remember_disc(options.settings_file, text_of(file)))
-            show_message("The program could not write your choice into its settings, so it will ask again next time:\n" + text_of(options.settings_file));
+            questions.tell("The program could not write your choice into its settings, so it will ask again next time:\n" + text_of(options.settings_file));
         return true;
     }
     return false;
+}
+
+// From now on the mods can ask for the Japanese disc. Nothing is opened before one does. `disc`: the one in the game. Null: nobody knows it.
+void let_mods_ask(Options &options, JapaneseDisc &japanese_disc, DiscImage *disc)
+{
+    const auto release = mods::disc_of(options.program).value_or(mods::Disc::us);
+    options.mods.second_disc = [&japanese_disc, disc, release, names = std::optional<mods::NamesOnDisc>()](const mods::FromDisc &wanted) mutable {
+        if (disc && !names)
+            names = names_on(*disc);
+        return japanese_disc.look_for(wanted, names ? &*names : nullptr, release);
+    };
+}
+
+// --check-mods. The disc and the game for it say whether numbers and code fit. Without them, or if they are damaged, the rest is still worth knowing.
+int check_mods(Options options)
+{
+    JapaneseDisc japanese_disc(options.settings.jp_disc, options.settings_file.parent_path());
+    std::optional<DiscImage> disc;
+    let_mods_ask(options, japanese_disc, nullptr);
+    std::optional<GameMap> game;
+    try {
+        if (!options.disc.empty() && why_not_this_disc(options.disc, &options.program).empty()) {
+            options.mods.release = options.program;
+            disc.emplace(options.disc);
+            let_mods_ask(options, japanese_disc, &*disc);
+            if (auto image = find_image(options.image, options.program)) {
+                load_image(image->folder / "game.elf", image->map);
+                load_program(options.program, disc->read_file(options.program));
+                game.emplace(std::move(image->map));
+            }
+        }
+    } catch (const std::exception &) {
+    }
+    print(mods::check_mods(options.mods, options.check_mods, options.cards, game ? &*game : nullptr));
+    return 0;
 }
 
 } // namespace ae3

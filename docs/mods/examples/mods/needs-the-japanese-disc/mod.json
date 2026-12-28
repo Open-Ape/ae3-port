@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "id": "needs-the-japanese-disc",
+  "name": "Needs the Japanese disc",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "from_disc": {
+    "disc": "jp",
+    "files": [
+      "stage/asia_c"
+    ],
+    "what": "More places to visit",
+    "needed": true
+  }
+}

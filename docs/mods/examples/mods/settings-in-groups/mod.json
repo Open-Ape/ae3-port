@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "id": "settings-in-groups",
+  "name": "Settings in groups",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "settings": [
+    { "key": "extra", "kind": "tick", "name": "Without a heading", "usual": true },
+    { "key": "speed", "kind": "choice", "name": "Speed", "group": "Moving", "usual": "fast", "choices": [["slow", "Slow"], ["fast", "Fast"]] },
+    { "key": "height", "kind": "number", "name": "Height", "group": "Moving", "from": 1, "to": 5, "step": 1, "usual": 3 },
+    { "key": "stars", "kind": "tick", "name": "Stars", "group": "Looks", "usual": false }
+  ],
+  "words": {
+    "de": { "settings": { "speed": { "name": "Tempo", "group": "Bewegung" }, "height": { "group": "Bewegung" }, "stars": { "group": "Aussehen" } } }
+  }
+}

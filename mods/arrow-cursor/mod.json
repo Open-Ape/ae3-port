@@ -1,0 +1,11 @@
+{
+  // This file says what the mod is. Lines like this one are for people, and the port passes over them.
+  "format": 1,
+  "id": "arrow-cursor",        // the name of its folder
+  "name": "An arrow in place of the hand",
+  "version": "1.0.0",
+  "author": "Open-Ape",
+  "about": "In menus and questions an arrow shows what you have chosen. This is the smallest example for makers of mods: a single picture.",
+  "game": "ape-escape-3",
+  "changes": "look"            // only the picture. The saves stay the normal ones
+}

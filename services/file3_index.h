@@ -41,6 +41,12 @@ public:
     [[nodiscard]] std::string directory_name(std::int32_t directory) const;
     [[nodiscard]] std::string file_name(std::int32_t file) const;
 
+    // The path that lies there, as the hashes count it: no slash in front, and one where there are several.
+    [[nodiscard]] std::string path(Address path) const;
+    // The directory with those above it, as many names as the path has by which it was found. The table does not tell where the top is: on the discs "debug"
+    // is there, and "irx" lies in "bin", and both name the directory at 0, which is "bin".
+    [[nodiscard]] std::string directory_path(std::int32_t directory, std::size_t names) const;
+
 private:
     [[nodiscard]] std::uint8_t byte(Address at) const { return board_.memory(at, 1)[0]; }
     [[nodiscard]] std::uint16_t half(Address at) const { return get<std::uint16_t>(board_.memory(at, 2), 0); }

@@ -1,0 +1,2 @@
+{"format":1,"port":"0.1.4","interface":0,"disc":"","cards":"cards","says":[]}
+{"id":"old-costumes","folder":"C:\\Games\\mods\\old-costumes","name":"Old costumes","version":"1.0.0","from":"player","state":"fits","kinds":["files"],"changes":"play","source":false,"sum":"9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a","code_sum":"","wins":[],"says":[]}

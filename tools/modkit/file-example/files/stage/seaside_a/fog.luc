@@ -1,0 +1,22 @@
+-- When the player walks into a place, the game runs every file of its folder whose name ends in .luc, and then calls the function setupArea.
+-- The game's own setupArea stands in area.luc. This file does not replace that one: it remembers the function, takes its place, and calls it before its own work.
+
+local before = setupArea
+
+function setupArea(args)
+    before(args)
+
+    fog_param{
+        name = "beach_fog",
+        r = 0.85, g = 0.85, b = 0.9,    -- its color: red, green and blue, each from 0 to 1
+        near_z = 20, near_value = 0,    -- up to a distance of 20 there is none
+        far_z = 600, far_value = 0.9,   -- and from 600 on it hides nine tenths of what is behind it
+    }
+
+    -- A script makes a thing of the game in two steps: its settings first, below a name, and then the thing itself, with the same name.
+    lua_param{ namespace = "beach_fog" }
+    lua_param{ trigger_0 = "default", fog_param_0 = "beach_fog" }
+    new_ent("FogSelector", { name = "beach_fog" })
+
+    print("fog, and the player comes in at", args.spawn_tag)    -- "python modkit try" shows what a script prints
+end

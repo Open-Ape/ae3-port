@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "needs-one-that-is-left-out",
+  "name": "Needs one that is left out",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "needs": [
+    {
+      "id": "disc-japanese"
+    }
+  ]
+}

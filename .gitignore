@@ -12,6 +12,8 @@ out/
 *.ll
 __pycache__/
 *.pyc
+# What the kit builds from the source of a mod
+/mods/*/code/
 .vs/
 .vscode/
 

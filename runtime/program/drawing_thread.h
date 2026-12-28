@@ -46,7 +46,23 @@ public:
     void flush_textures() override;
     void woven_film() override;
 
+    // On the list thread. The true picture is drawn as always, each piece as soon as it is there. From the first marked list on the drawing thread
+    // only keeps the pieces until the picture is shown, and then goes through them again for the private passes. What the targets held before that list has to
+    // be kept before it is drawn. At that time nobody knows whether there will be time for more pictures, so the field before says whether to do it: `next`.
+    // The game never waits for private readbacks.
+    using Replay = std::function<void(renderer::Backend &, float)>;
+    struct Show {
+        std::function<void(const Replay &)> draw; // behind the true picture of this field
+        std::function<void()> next;               // before the first marked list of the next one
+        std::vector<float> shares;                 // private passes to prepare while the true picture is drawn
+    };
+    void begin_list(Replay replay);
+    void end_list();
+    void finish_picture(Show show);
+
 private:
+    struct Pass;
+    struct Preparation;
     struct Item {
         enum class What : std::uint8_t { draw, upload, copy, start_download, load_palette, flush_textures, woven_film, work } what;
         renderer::Kind kind;
@@ -70,14 +86,34 @@ private:
         std::vector<renderer::Area> areas;
         std::vector<renderer::PaletteLoad> palettes;
         std::vector<std::function<void()>> works;
+        struct Range {
+            std::size_t first, end;
+            Replay replay;
+        };
+        std::vector<Range> ranges; // of marked lists. One that goes on from the batch before has no replay: that has drawn all of it
+        std::vector<std::shared_ptr<Pass>> passes; // only in the last batch
+        std::function<void()> before;                  // to be done before this batch
+        std::function<void(const Replay &)> extra;     // and behind it
+        std::size_t display = 0;                       // the draw that copies the finished picture to where it is shown, if it is in here
+        bool keeps = false, shows = false, last = false; // keeps: until the last one of the field. shows: `display` counts
         void clear();
+        Item &add(Item::What what, std::size_t index);
+        void draw(const renderer::Draw &d);
+        void upload(const renderer::Upload &u);
     };
-    Item &add(Item::What what, std::size_t index);
     void hand_over();
     void hand_over_if_worth_it();
     void look_for_failure();
     void go();
     void carry_out(Batch &batch);
+    static void send(Batch &batch, const Item &item, renderer::Backend *to);
+    void replay(Batch &last, renderer::Backend &to, float share);
+    // The list thread's: this field has marked lists, one of them is being written down, the copy to the display has been seen, and the passes cannot be made
+    bool keeps_ = false, in_list_ = false, found_ = false, interrupted_ = false;
+    std::function<void()> before_;
+    std::vector<Replay> lists_;
+    std::unique_ptr<Preparation> preparation_;
+    std::vector<std::unique_ptr<Batch>> kept_; // the drawing thread's
 
     std::unique_ptr<Batch> now_ = std::make_unique<Batch>();
     std::mutex lock_;

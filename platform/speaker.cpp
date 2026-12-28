@@ -132,13 +132,16 @@ void Speaker::play(SoundSystem& system, SoundDevice& device) {
         quiet = woken == WAIT_TIMEOUT ? quiet + 1 : 0;
         if (quiet >= 10) throw SoundDeviceLost("no news from the sound device");
 
+        stream.set_speed(pace_.load(std::memory_order_relaxed));
         pipe_.take(fresh), stream.push(fresh);
         const std::size_t room = device.room();
         if (!room) continue;
         if (device.gaps() != device_gaps) device_gaps = device.gaps(), stream.device_had_gap();
         const double before = device.delay();
         out.resize(2 * room);
+        const unsigned gaps = stream.gaps(), again = stream.again();
         stream.render(out);
+        if (gain == 0) gaps_before -= stream.gaps() - gaps, again_before -= stream.again() - again; // the menu is open, and nobody hears them
         turn_down();
         device.write(out);
 

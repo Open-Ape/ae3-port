@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "unknown-entries",
+  "name": "Unknown entries",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "colour": "green",
+  "needs": [
+    {
+      "id": "shared-menu",
+      "why": "for its pages"
+    }
+  ]
+}

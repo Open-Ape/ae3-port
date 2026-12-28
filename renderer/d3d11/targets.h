@@ -3,6 +3,7 @@
 // target up to date where it is about to be used.
 #pragma once
 
+#include "geometry.h"
 #include "mirror.h"
 #include "pipeline.h"
 
@@ -11,14 +12,6 @@
 #include <vector>
 
 namespace renderer::d3d11 {
-
-struct PixelRect { // in pixels of the game; x1 and y1 are the first ones outside
-    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-    [[nodiscard]] bool empty() const { return x0 >= x1 || y0 >= y1; }
-    [[nodiscard]] bool contains(const PixelRect& r) const { return x0 <= r.x0 && y0 <= r.y0 && x1 >= r.x1 && y1 >= r.y1; }
-};
-[[nodiscard]] PixelRect intersection(const PixelRect& a, const PixelRect& b);
-[[nodiscard]] PixelRect bounds(const PixelRect& a, const PixelRect& b);
 
 struct Target {
     std::uint32_t page = 0, width64 = 0;
@@ -90,6 +83,7 @@ public:
     // read. Does not wait for it. `to` is made, or made anew if it is too small.
     void store(Target& target, const PixelRect& rect, ComPtr<ID3D11Texture2D>& to);
     void forget(); // nothing is up to date any more
+    void copy_from(const Targets& source);
     void used(Target& target) { target.last_use = ++uses_; }
     [[nodiscard]] Direct3D11::Kept::Group kept() const;
 

@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -41,11 +42,21 @@ struct VifRegisters {
     std::uint16_t mark = 0;
 };
 
+class List;
+struct ListData;
+// Optional information carried alongside the copy, never into VIF or LookAhead.
+struct ListNotes {
+    virtual ~ListNotes() = default;
+    virtual void begin(List&, const ListData&, Vu1&, Packets&) = 0;
+    virtual void end() = 0;
+};
+
 // What a list has read from the memory, in one piece: its commands and data without the tags. A copy, so the memory may change
 // as soon as List::collect has returned.
 struct ListData {
     Buffer<std::uint8_t> stream;
     std::uint64_t bytes = 0; // that DMA has read for it, tags included
+    std::shared_ptr<ListNotes> notes{};
 };
 
 // What a list tells the processor, found without running it: the look at a list takes a few percent of the time that running it does.
@@ -99,6 +110,9 @@ public:
     // Copies what a list reads into `to`, which can be used again and again. `allowed` is asked before a place is read; without it
     // every place is. Throws std::runtime_error on a chain that is none.
     using Allowed = bool (*)(const Place& place);
+    // Only for the thread that collects. Called for payloads in main memory, after the bytes have been copied.
+    using Note = void (*)(ListData&, std::uint32_t address, std::size_t size);
+    static thread_local Note note;
     static void collect(const Kick& kick, std::span<const std::uint8_t> memory, std::span<const std::uint8_t> scratchpad, ListData& to,
                         Allowed allowed = nullptr);
     static void collect_packets(const Kick& kick, std::span<const std::uint8_t> memory, std::span<const std::uint8_t> scratchpad, ListData& to,

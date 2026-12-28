@@ -1,9 +1,9 @@
 // Runs a program on a desktop of its own that no screen shows, so that its window can be tried while somebody works on the PC: nothing appears, and
 // it neither gets the focus nor the keys.
-//   hidden_desktop <seconds> [resize] [fullscreen] [minimize] [restore] [mark] [choose=<file>] -- <command>
-// Prints every window that the program opens, and the text of message windows, which it closes; a question gets the answer yes. Where the program asks for a file, it gets the
-// next one that is named behind "choose=", and none when there is no more. With the other words it does these things to the program's window, one after the other. After the
-// time it closes the window like a player does. Ends with the result of the program.
+//   hidden_desktop <seconds> [resize] [fullscreen] [minimize] [restore] [mark] [answers=<y or n for each question>] [choose=<file>] -- <command>
+// Prints every window that the program opens, and the text of message windows, which it closes. Its questions get the answers behind "answers=", one after the other, and yes when
+// there is none left. Where the program asks for a file, it gets the next one that is named behind "choose=", and none when there is no more. With the other words it does these
+// things to the program's window, one after the other. After the time it closes the window like a player does. Ends with the result of the program.
 #include <windows.h>
 #include <crtdbg.h>
 
@@ -16,11 +16,13 @@
 namespace {
 
 struct Seen {
-    std::wstring kind, title, text;
+    std::wstring kind, title;
+    int answer = 0; // the button of a question
 };
 std::map<HWND, Seen> windows;
 HWND game;
 std::vector<std::wstring> files; // to be chosen
+std::wstring answers;            // to the next questions
 
 std::wstring text_of(HWND window)
 {
@@ -60,10 +62,16 @@ BOOL CALLBACK look(HWND window, LPARAM process)
                 files.erase(files.begin());
             SendMessageTimeoutW(name, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(file.c_str()), SMTO_ABORTIFHUNG, 2000, nullptr);
             PostMessageW(window, WM_COMMAND, file.empty() ? IDCANCEL : IDOK, 0);
-        } else if (const HWND yes = GetDlgItem(window, IDYES)) // a question
-            PostMessageW(window, WM_COMMAND, MAKEWPARAM(IDYES, BN_CLICKED), reinterpret_cast<LPARAM>(yes));
-        else
+        } else if (GetDlgItem(window, IDYES)) { // a question
+            if (!seen.answer) {
+                seen.answer = answers.starts_with(L'n') ? IDNO : IDYES;
+                answers.erase(0, 1);
+                std::printf("  answer: %s\n", seen.answer == IDNO ? "no" : "yes");
+            }
+            PostMessageW(window, WM_COMMAND, MAKEWPARAM(seen.answer, BN_CLICKED), reinterpret_cast<LPARAM>(GetDlgItem(window, seen.answer)));
+        } else {
             PostMessageW(window, WM_CLOSE, 0, 0);
+        }
     }
     if (first && seen.kind == L"#32770" && !GetDlgItem(window, 0x47C)) {
         EnumChildWindows(window, [](HWND child, LPARAM) -> BOOL {
@@ -88,10 +96,12 @@ int wmain(int count, wchar_t **words)
     for (; i < count && std::wstring(words[i]) != L"--"; i++)
         if (const std::wstring word = words[i]; word.starts_with(L"choose="))
             files.push_back(word.substr(7));
+        else if (word.starts_with(L"answers="))
+            answers = word.substr(8);
         else
             actions.push_back(word);
     if (i + 1 >= count) {
-        std::puts("hidden_desktop <seconds> [resize] [fullscreen] [minimize] [restore] [mark] [choose=<file>] -- <command>");
+        std::puts("hidden_desktop <seconds> [resize] [fullscreen] [minimize] [restore] [mark] [answers=<y or n for each question>] [choose=<file>] -- <command>");
         return 1;
     }
     std::wstring command;

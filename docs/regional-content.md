@@ -8,14 +8,18 @@ it. You never need a second image. Other versions, such as the Korean one (SCKA-
 | Number on the box | SCUS-97501 | SCES-53642 | SCPS-15096 |
 | Size of the image, in bytes | 2,174,091,264 | 3,947,397,120 | 2,221,244,416 |
 | Languages | English | English, French, German, Spanish and Italian. The game asks at its start | Japanese |
-| Pictures a second | 59.94 | 50 | 59.94 |
+| Steps a second at the usual setting of 60 and above | 59.94 | 59.94 | 59.94 |
+| Steps a second with As on the PS2 | 59.94 | 50 | 59.94 |
 | Lines of the picture at the resolution of the console | 448 | 512 | 448 |
 | Its folder on the memory card | `BASCUS-97501-0` | `BESCES-53642-0` | `BISCPS-15096-0` |
 
 ## What the versions are like
 
-**The European version** is the one for European televisions of its time. It shows 50 pictures a second and has more lines, its films have 25 pictures a second, and the port keeps all of that. A
-screen that shows 60 pictures a second cannot spread 50 evenly; one that you can set to 50 or 100 can.
+**The European version** keeps its 512 lines, its choice of languages and its films at 25 pictures a second.
+To play at 50, choose **Frames per second** under **Picture** and set it to **As on the PS2** before starting.
+That choice looks smoothest at 50 or 100 Hz. You can use the same European saves at either rate. A best time
+still counts hundredths of a second, though the game checks movement and buttons at different intervals.
+Use the same rate for both attempts when comparing close times.
 
 **The Japanese version** has everything in Japanese: texts, voices, films and the names of the characters. Kei is called Satoru there. Its options can show or hide the furigana, the small
 letters above the characters that say how to read them.
@@ -32,8 +36,8 @@ and a person has played both for three quarters of an hour in all.
 
 ## Something from another disc in the American game
 
-With the American disc, and only there, you can take a few things from the European or the Japanese disc, if you own that one as well. All of it is off at first, and then the port never opens a
-second image. The [launcher](https://github.com/Open-Ape/open-ape), from its version 0.1.1 on, has a page for it, *Settings*, *Regional content*. Without the launcher, write it into `ae3-port.ini`, under `[game]`:
+With the American disc, and only there, you can take a few things from the European or the Japanese disc, if you own that one as well. All of it is off at first, and then the port opens a second
+image only for a [mod that needs one](#something-from-the-japanese-disc-for-a-mod). The [launcher](https://github.com/Open-Ape/open-ape), from its version 0.1.1 on, has a page for it, *Settings*, *Regional content*. Without the launcher, write it into `ae3-port.ini`, under `[game]`:
 
 | Setting | Values | What it does |
 |---|---|---|
@@ -54,8 +58,24 @@ because there is none in English.
 
 The disc images are never changed. The port reads the few files from the other image while the game plays, so the drive with it has to stay connected. When it goes on after a stop,
 it uses the choices of that start by itself, so the second image has to be there. New choices count from the next start.
+Files of mods lie over what these settings take from the second disc, and the log names the first ten that both have.
 
-With the European or the Japanese disc in the game itself, these settings do nothing. They stay in the file for the next time with the American one.
+With the European or the Japanese disc in the game itself, these settings do nothing. They stay in the file for the next time with the American one. Only the image behind `jp_disc` can still be of
+use with the European disc, for the mods of the next part.
+
+## Something from the Japanese disc for a mod
+
+The Japanese disc has files that the others do not have, for example places that were left out of them. A mod can use those without bringing them: it names them, and the port takes them from **your own**
+image of the Japanese disc. In the launcher you choose the image on the page of the mod. Without the launcher write it into `ae3-port.ini`, under `[game]`: `jp_disc = D:\Games\my japanese disc.iso`. That works with the American and with the European disc in the game. With the Japanese one everything is there already.
+
+- Without such a mod the port does not open the second image. `jp_disc` alone changes nothing.
+- Without the image the game starts all the same. The mod goes without these files or, if it cannot do without them, it is left out, and the launcher and the log say why.
+- The image should lie on a drive of this PC, and has to stay where it is while you play. If its drive goes away, the game waits until it is there again. A start waits at most 10 seconds for it.
+- The port goes through the files that a mod wants when it starts. If one of them is damaged, what belongs to it stays away, and the launcher and the log say so. Make the image again from your disc then.
+- Regional content set to American only takes back what the table above lists. The mods go on using the image until you switch them off.
+- If the settings above take something from the same disc, the port opens its image only once.
+
+[FORMATS.md](mods/FORMATS.md#3-modjson) says how a mod asks for it.
 
 ## Checking it
 

@@ -141,6 +141,9 @@ class Game(Ape):
         ]
         if pictures:
             c += ['--pictures', 'pics', '--every', str(pictures)]
+        if 'mods' in OPTIONS:  # a folder with mods and their list.json. Mods that are about progress keep their saves beside the normal ones
+            shutil.copytree(s.cards, s.run + '/cards with mods')
+            c += ['--mods', os.path.abspath(OPTIONS['mods'])]
         s.log = open(s.run + '/story.txt', 'w', encoding='utf-8', buffering=1)
         env = dict(os.environ)
         s.p = subprocess.Popen(
@@ -154,6 +157,12 @@ class Game(Ape):
             env=env,
         )
         s.say('starts', ' '.join(c))
+
+    def card_folder(s):
+        """where this start saves: mods that are about progress have a folder of their own (docs/mods/FORMATS.md, "Saves")"""
+        with open(s.run + '/run.log', encoding='utf-8', errors='replace') as log:
+            apart = next((line.split('saves in "')[1].split('"')[0] for line in log if 'saves in "' in line), '')
+        return s.run + '/' + apart if apart else s.cards
 
     def say(s, *x):
         t = '%7d %s' % (s.f, ' '.join(str(v) for v in x))

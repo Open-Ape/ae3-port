@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "id": "page-without-https",
+  "name": "Page without https",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "page": "http://example.org/"
+}

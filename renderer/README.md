@@ -3,7 +3,7 @@
 The game describes a picture as a list for DMA channel 1. This library walks the list, runs its VIF1 commands, takes the
 packets for the GS apart and hands a `Backend` few large draws with named states. There are two of them: `Software`, exact
 and slow, and `Direct3D11` for the graphics card. There is no global state apart from constant tables. Everything but
-`d3d11/` and `window/` needs only the standard library and, for the vector programs, `game/vu` and `game/ee`.
+`d3d11/` and `window/` needs only the standard library, zlib for PNG files and, for the vector programs, `game/vu` and `game/ee`.
 
 | File | Task |
 | --- | --- |
@@ -16,9 +16,15 @@ and slow, and `Direct3D11` for the graphics card. There is no global state apart
 | `memory.h` | the GS's 4 MB and its pixel layouts |
 | `software.h` | a `Backend` that draws exactly like the console model that recorded the test pictures |
 | `d3d11/d3d11.h` | a `Backend` for the graphics card (Windows only) |
+| `texture_sum.h` | the sums by which a texture and a palette are known, here and in the names of files. They never change |
+| `replacements.h` | [pictures of mods](#pictures-of-mods) in place of the game's textures, and every texture as a file for their makers |
+| `picture_file.h` | PNG and DDS files that other people have made, smaller sizes of a picture, and PNG files for these makers |
+| `png.h` | files in the format PNG |
 | `display.h` | which part of the memory the television shows |
 | `window/window.h` | the game's window: sizes, density of the screen, full screen, keys (Windows only) |
 | `window/presenter.h` | device and swap chain of a window, and the clock of its screen |
+| `window/look.h` | brightness, contrast, colour and the television look for the player's screen |
+| `window/overlay.h` | plates and words over the finished picture, for the port's menu; the letters come from the program itself |
 | `window/pacer.h` | when the next field of the television is due, on a screen of any rate: 59.94 a second, or 50 with the European version |
 
 ```cpp
@@ -47,9 +53,11 @@ The processor needs SSE4.1.
 - `synthetic` needs no data of the game. `jacket_test` neither: it tests the option for Kei's jacket (`game/vu/jacket.h`).
 - `worker_test [seconds=4] [first game=1]` needs none either: a made-up game that changes its memory as soon as a list has started. It is meant
   to be built with `-fsanitize=thread` as well.
-- `film_speed <film folder> [card=<name>|none] [scale=4] [fields=<n>] [skip=30] [csv=<file>] [sums=<file>] [same=<file>]` (Windows) measures how long the lists of each field
-  take, and how much of it the vector programs and the backend are. `sums` writes a sum of every shown picture into a file and `same` compares
-  with one, so that two builds can be compared picture by picture.
+- `film_speed <film folder> [card=<name>|none] [scale=4] [fields=<n>] [skip=30] [slanted=0] [csv=<file>] [sums=<file>] [same=<file>] [textures=<folder>]
+  [textures_out=<folder>] [pace=<n>]` (Windows) measures how long the lists of each field take, and how much of it the vector programs and the backend are. `sums`
+  writes a sum of every shown picture into a file and `same` compares with one, so that two builds can be compared picture by picture. `textures` puts the
+  [pictures of a mod](#pictures-of-mods) in the place of the film's textures, which another thread reads meanwhile. With `pace=60` that one has as much time as in the
+  game. `textures_out` writes every texture into a file.
 - `picture <field folder> [folder for PNG]` compares the GS's memory after each list, byte by byte, and the shown picture.
   For the first difference it names the page, the pixel and the last call that changed it. `picture_fast` does the same
   with the vector programs as the port runs them, and shows what that changes: nothing in the recorded pictures.
@@ -60,6 +68,19 @@ The processor needs SSE4.1.
   that cover each other, long random runs of targets, textures, palettes, uploads and copies that cover each other in part,
   what happens when more is made than is kept, and that nothing waits for the card where it need not. Without a name it uses WARP, which every PC has.
   `synthetic_d3d11 <card> lifetimes <first seed> <how many>` makes more of the long runs; a failure is cut to its last call.
+- `replacements_tests [damaged files=20000]` needs no graphics card and no data of the game: names and sums, alpha, PNG and DDS files of every kind that it makes
+  itself, whole and damaged ones, which picture counts, the limit of the memory, files that are written out, and both threads at once (also for a build with
+  `-fsanitize=thread`).
+- `replaced_d3d11 [card] [test, or all] [times]` (Windows) draws made-up textures with pictures of mods in their place, beside the same draws without them: the
+  place, regions, the seam, alpha, palettes that change, distance, the game's own smaller pictures, slanted surfaces, a lost device, a card without room. Without a
+  name it uses WARP. The debug layer has to be quiet, and no object may be left.
+- `film_textures <film folder> <folder with pictures> [card=nvidia] [scale=1] [slanted=0] [fields=<n>] [out=<folder>] [keep=<folder>] [every=60] [most=<n>]`
+  (Windows) plays a film with a folder of pictures beside the same film without them, and says how far the two are apart. `out` writes the textures of the film into
+  a folder. Read into a program for pictures and saved again, they are a pack that must not change anything; `most=3` fails above that. `keep` writes both pictures
+  beside each other, for a pack in which one sees the place: a grid, for example. `ctest` plays the made-up film (`make_film`) with a folder that has no pictures.
+- `look_test [card]` (Windows) tests the picture settings on made-up pictures: what each of them changes, what none of them may change, the second set of
+  targets, and what happens when the card has no room for it. Without a name it uses WARP. `look_speed [card]` measures the card's time for one slanted surface
+  that fills a picture of 1536 by 1344, with each number of texels, and for the last pass to 1920 by 1440 with each look.
 - `compare <field folder> <folder for PNG> [card] [nodebug]` measures how far the card is from `Software`, for whole lists
   and draw by draw, with a reason for each pixel, and writes both pictures, the difference times 16, and one at factor 4.
   It fails if `show()` at factor 1 does not give the bytes of the memory, or if a page differs that no list has drawn to.
@@ -84,13 +105,14 @@ The processor needs SSE4.1.
   prints the fields a second for factors 1 to 4.
 - `window_test [card] [shown] [part of a name]` (Windows) tests window, swap chain, keys, lost device and times with made-up
   pictures, on a desktop of its own that no screen shows. `shown` also opens the window there; with a third argument (the
-  second can then be `hidden`) only the tests with it in their name run. The tests that really remove the device need a
-  graphics card: they run Direct3D 11 on top of Direct3D 12, which alone can remove one on demand; WARP crashes then.
-- `fuzz <seconds> [seed=1] [rounds=0] [on=count|software|card] [nocases] [case=<name>] [folder]...` damages lists. Every one
+  second can then be `hidden`) only the tests with it in their name run. The tests that really remove the device, one of them with pictures of mods on it,
+  need a graphics card: they run Direct3D 11 on top of Direct3D 12, which alone can remove one on demand; WARP crashes then.
+- `fuzz <seconds> [seed=1] [rounds=0] [on=count|software|card] [nocases] [case=<name>] [textures=<folder>] [folder]...` damages lists. Every one
   must end whole or with a `std::runtime_error`, and the same objects must run the next one. A folder is one list of a
   recorded picture (`<field>/kick0`) or a film; without one the lists are made up. It begins with single cases of mistakes that
-  have been there. `seed=<that of a round> rounds=1`, with the same folders and `on=`, repeats a round. It finds most in a build
-  with `-DCMAKE_CXX_FLAGS="/EHsc /fsanitize=address"`. It leaves out calls when a list asks for too many pixels.
+  have been there. `seed=<that of a round> rounds=1`, with the same folders and `on=`, repeats a round. `textures` are pictures of a mod for the textures of
+  recorded lists: whatever a damaged list does with a texture, the card has to draw it with them. It finds most in a build
+  with `-DCMAKE_CXX_FLAGS="/EHsc /fsanitize=address" -DCMAKE_TRY_COMPILE_CONFIGURATION=Release`. It leaves out calls when a list asks for too many pixels.
 - `speed <card> <field folder>...` measures processor and card time. `speed <card> groups <factor> <field folder>...` shows
   where the card's time goes, by the state of the calls. Cards: `nvidia`, `amd`, `intel`, `warp`, `any`.
 - The debug layer needs the Windows feature "Graphics Tools". `synthetic_d3d11` says whether it had it.
@@ -351,11 +373,222 @@ vector programs (2.2, 7.3 and 4.9 for the largest lists of 3242, 7562 and 14338;
 | 7562, fight | 1.9 | 4.9 | 10.9 | 18.0 | 72 | 2.7 | 7.6 |
 | 14338, stage | 1.7 | 3.6 | 7.7 | 11.8 | 46 | 6.3 | 6.3 |
 
-Not there, because the console model has it not either: textures on points and lines, mipmaps (which the
-game asks for in some textures), dithering,
-antialiasing, colours that wrap around. Screens with a variable refresh rate get no special treatment. A draw that reads
+Both backends lack textures on points and lines, GS dithering, antialiasing and colours that wrap around.
+Screens with a variable refresh rate get no special treatment. A draw that reads
 other pixels of the frame it draws to sees the frame as it was before. A draw whose frame and depth share a page of the
 memory, such as two 16-bit halves of it, keeps only one of them on the card, because pages have one owner. No film does it.
+
+## Picture settings
+
+They change what the player sees and never what the game has. `show` draws the player's picture. `capture` draws the game's own: photos, films, saved pictures and
+tests take that one. `show_again` is `show` for a picture that stands still, below a menu: it counts as no other field of a woven film. In all three the caller draws
+its own things over it last.
+
+**Brightness, contrast, colour and television** (`Look`) belong to the last pass, `look.hlsl`. It computes with fractions and rounds once at the end, with a little
+noise that stands still and is the same for red, green and blue, so a sky gets no bands. With the usual values the old shaders run, and nothing of this.
+
+- The first three are percentages from 0 to 200. Above 100 brightness lifts the dark parts, and white stays white. Contrast turns around the middle grey. Without
+  colour the picture is black and white. The game's own page for the brightness only shows patches to set a television by.
+- `soft`: a little more than one pixel of the console runs together sideways. It is an exact mean, so a thin line looks the same at every scale.
+- `lines`: the gaps between the console's 448 or 512 lines are darker as well, by up to 14 %. Nothing gets lighter, because white would be cut off and the picture
+  would get slow waves of light. That needs three rows of the screen for each line, a picture of 1344 or 1536 rows. A smaller one is only soft: there the lines would
+  beat against the rows.
+- `curved`: the edges bend a little inwards too, and the corners are darker. All of the picture stays visible.
+
+**Slanted surfaces** (`set_slanted`, off without it). Far away on a slanted surface a pixel covers a row of texels, but it shows only one of them. Thin lines on the
+ground break up there, and flicker when the camera moves. With 2, 4, 8 or 16 a pixel shows the mean of up to so many texels along the slope. They come from the same
+smaller picture that the game's formula takes, for these are painted differently on purpose. A pixel that covers no more than one texel stays as it is. At 3 times the
+console's resolution that is nearly all of them: in pictures from nearly every stage less than 2 % of the pixels changed in half of the pictures, and 18 % at most.
+
+It is only for solid surfaces of the vector programs with a whole texture. What is cut out or shines through stays as it is (leaves, fences, hair, water, shadows,
+glow), and so do draws that may only use a region of their texture, everything flat (letters, menus) and textures that the card has drawn. The alpha never changes,
+because later draws go by it.
+
+The game reads back what it has drawn, and draws with it. So its own pictures must not change, and everything is drawn twice: `Direct3D11` has a second `Work` with its
+own copy of the memory and its own targets. It gets the same draws, uploads, copies and palettes, and only `show` takes the picture from there. The vector programs run
+once. Apart from these means both sets have the same picture: with the means switched off for a test, not one pixel was different in three sessions through the whole
+story, one for each version of the game and 990,000 fields together. When it is switched on in the middle of a game, the new set begins with the game's memory. What the
+game does not draw again is coarse until then, as after a change of the scale. If the card has no room for the second set or refuses something in it, that set goes, the
+game's own picture is left, and `slanted_problem` says why, once.
+
+What that costs: the processor calls the backend twice, 1.5 instead of 0.8 ms for a field (a film at factor 3, with a GeForce RTX 4090). That card works twice as
+long, 0.74 instead of 0.36 ms for a field and 13 instead of 8 ms for the longest one (a session of 57,000 fields at factor 3, the lowest time of each field in two or
+three runs). WARP, which is the processor, needs 28 instead of 11 ms (the film at factor 2). The card needs twice the memory for its pictures, and making the second
+set takes 5 ms, or 25 with WARP. Nobody has measured it on a weak card. But one that needs 7 to 13 ms at factor 3, like the Intel UHD above, has no time for twice as
+much in a field of 16.7 ms, and then the automatic scale makes the whole picture coarser. There it is better left off.
+The last pass to 1920 by 1440 takes 0.010 ms with the usual look, 0.016 with another brightness, contrast or colour, and 0.027 with a television; with WARP 1.7, 3.8
+and 8 ms.
+
+## Pictures of mods
+
+A mod can have a picture for a texture of the game, up to 16 times as large in both directions. [FORMATS.md](../docs/mods/FORMATS.md#7-textures) says what somebody
+has to know who makes one: the name of the file, PNG and DDS, the alpha. This chapter is about the way from there to the screen, and the other way round: every
+texture as a file.
+
+```cpp
+const auto pictures = std::make_shared<Replacements>(Replacements::Options{.folders = {one, another}, .out = {}, .area = {}}); // folders of mods, those that count more first
+Direct3D11 backend(device, memory, 3, false, pictures); // after a change of the scale or a lost device the next one gets the same pictures
+backend.show(...);                                      // or not_shown(): once for each field, it is the clock of the pictures too
+pictures->finish();                                     // at the end, when nothing draws any more
+const auto report = pictures->report();                 // for the log: report[0] says what has become of those in the first folder
+```
+
+Without `Replacements` nothing of this runs: the same shaders, the same draws, and one pointer that is looked at. With them, a texture that has no picture goes the
+usual way too.
+
+**Which texture it is.** What the game sends to the graphics chip says it: the sum of the bytes, the size and the form (`TextureName`). The place in the memory says
+nothing, because the game sends many textures to the same place, one after another. `Mirror::picture` finds what a texture was sent as, if nothing has been written
+over it since, and `Textures` asks for the name once for each texture that it unpacks, not for each draw. A texture that the game sends in several pieces would have
+no name, but this game hardly has any: in a recorded session of 30,500 fields that were 46 of 1.3 million draws, apart from those with pictures that the game has
+drawn itself. There were 5,746 names. 4,892 of them are pictures of films, 327 are the sheet on which the game puts the letters of a sentence together, and 527 are
+the textures that somebody can want to paint. They have 14 million texels, and at most 6 million of them were in use at one time.
+
+**Texture sum 1 and palette sum 1** (`texture_sum.h`) stand in the names of other people's files, so they never change, also not for something better. All numbers
+are whole ones of 64 bits without a sign, and what does not fit is cut off at the top. `^` is exclusive or, `>>` moves to the right. A *word* is eight bytes, the
+lowest first.
+
+```
+texture sum 1 of the bytes d[0] ... d[n-1]:
+    a = 9E3779B97F4A7C15, b = C2B2AE3D27D4EB4F
+    step(x, y):  a = (a ^ x) * 87C37B91114253D5;  b = (b ^ y) * 4CF5AD432745937F;  a = a ^ (a >> 32);  b = b ^ (b >> 29);  a = a + b
+    if n is 64 or more:
+        s[0] ... s[7] = 1 ... 8
+        for each whole group of 64 bytes, and k from 0 to 7:  s[k] = (s[k] ^ word k of the group) * 87C37B91114253D5;  s[k] = s[k] ^ (s[k] >> 32)
+        step(s[0], s[1]);  step(s[2], s[3]);  step(s[4], s[5]);  step(s[6], s[7])
+    for each whole group of 16 bytes of the rest:  step(its first word, its second word)
+    for each byte that is still left:  step(the byte, its place in d)
+    the sum is a and b, each with 16 digits, small letters
+
+palette sum 1 of 16 colours (t4) or 256 colours (t8), each as a number of 32 bits with red in the lowest byte, then green, blue, alpha:
+    s = 1469598103934665603 (decimal)
+    for each colour c:  s = (s ^ c) * 1099511628211 (decimal);  s = s ^ (s >> 29)
+```
+
+| The bytes `(7 * i + 3) mod 256` for `i` from 0 to n - 1 | texture sum 1 |
+| --- | --- |
+| n = 0 | `9e3779b97f4a7c15c2b2ae3d27d4eb4f` |
+| n = 1 | `c40ebc9fe74eeb976e97b31c0fb781ca` |
+| n = 63 | `168b07eb221412280b811f54ce16946d` |
+| n = 64 | `9fa23cfbe93b768a0482c2f3e12de76d` |
+| n = 100 | `96d56645215334c26d837b428991e62b` |
+| n = 8192 | `046667f036d411fd873694bfe5d22b49` |
+
+| The colours | palette sum 1 |
+| --- | --- |
+| `80000000 + i * 111111` (hexadecimal) for `i` from 0 to 15 | `e3035cf6b25aa526` |
+| `80000000 + i * 010101` (hexadecimal) for `i` from 0 to 255 | `38e15acda14fdf4a` |
+
+**Where the picture lies.** It stands for what the game has sent at once, texel by texel, and the draw is not asked anything else. But a draw can use less of a
+texture or more of it:
+
+| The draw | What is shown |
+| --- | --- |
+| repeats the whole texture, or stops at its ends | the picture, wrapped and filtered by the card |
+| uses only a region of it, or a corner because its size is given smaller | that part of the picture. The filter takes nothing from beside it |
+| repeats such a region within itself | the shader finds the points one by one (`by_the_shader` in `replaced.hlsli`) |
+| reads beyond what the game has sent, 64 lines where 56 were sent | the picture where it is, and the game's own texels beside it. At the seam the filter mixes the two, as it does with two texels |
+| asks for no filter | the point of the picture that lies there, without a filter |
+
+There is no second drawing without the mod: what the game reads back from the chip (`start_download`) has its pictures in it as well.
+
+**Colours that change.** A picture stands for a texture with any palette, or with one palette alone. The first kind stays as it is where the game changes the
+colours. With the second one a mod can have a picture for each, and for a palette without one the game's own texture is shown. In that session 6 of 517 textures with
+a palette had more than one, and four of these had between 19 and 259: something that glows or goes from green to red. A texture that the game changes in parts has
+no name any more until it is sent as a whole again, and the game's own is shown until then. Points and lines have no texture here at all.
+
+**Alpha.** 255 in a file is the strongest alpha that the texture has at that moment, but at least 128, which is solid on the console. The points of a PNG file get
+the console's numbers when it is read, for the palette of that moment. If a palette comes later whose strongest alpha is another one, the shader makes up for it, and
+then an alpha can be one more or less than the game's. In a DDS file the numbers stay, and the shader does all of it. (BC1 knows only solid and clear, so it is
+nothing for a shadow or a cloud.)
+
+**Smaller sizes, for the distance.** A picture that is four times as large as the texture would flicker where the screen has fewer pixels than it has points. So a
+PNG file gets smaller sizes when it is read, each of them half as large: every point is the mean of those that it covers, and what nearly shines through counts less
+for its colour (behind the holes of a fence lie colours that nobody should see). A DDS file has what its maker has put into it, and the report says if that is
+nothing. The shader takes the size that has one point for each pixel, with two limits, so that a mod changes how a texture is painted and not how the game looks far
+away:
+
+- It is never coarser than what the game shows there. Most textures of this game have no smaller pictures, so far away the picture ends at the size of the texture,
+  and such a surface looks as restless as it always did, but not more.
+- It is never finer than the game's by more than the picture is larger. Where the game takes the first of its own smaller pictures, a larger one begins with its
+  second size.
+
+**The game's own smaller pictures.** 91 of the 527 textures have some, and those are a fifth of all draws with textures. They are not only reductions: from one made
+by the port they are 16 of 255 apart in the mean. Most are paler, the colour of the haze is mixed into them. A dozen are painted anew: stones lie at other places,
+dots of a screen have stronger colours, a sky has streaks. A picture of a mod has nothing of that, and a wall would jump to other colours where it goes over to it.
+So `Replaced::compare_smaller` looks once for each texture and palette what the game has done to its large picture, and the shader does the same with the one of the
+mod:
+
+- Each channel gets as pale, and moves as far to another colour, as in the game: the mean and the strength (standard deviation) become those of the game's smaller
+  picture. A line through pairs of texels would fit better on paper, but where the stones lie elsewhere it makes one grey area of them.
+- What else the game has painted there comes on top of it where the picture is like the game's: all of it up to 16 of 255 apart, nothing from 48 on. So a picture
+  that is the same as the game's looks the same at every distance, and one that shows something else gets no stones of the game on it.
+
+This takes 0.8 ms on the thread that draws, for a texture of 256x256, 2.3 at most. Where the shader finds the points by hand the game's smaller pictures are left
+out, as with the game's own textures.
+
+**Slanted surfaces** (`set_slanted`) have a second `Work`. Both have the same `Replacements`, so a file is read once and its picture lies on the card once. The
+shader takes the mean of a row of points along the slope, as it does with the game's texels, and the size by the short side of what a pixel covers.
+
+**Who waits for whom.** Nobody for a file. `Replacements` has one thread of its own, with a lower priority than the game's: it reads, unpacks, makes the smaller
+sizes and hands the picture to the card. Direct3D allows that on any thread, and only the thread that draws uses the context. So the picture is there at once when it
+is there, and until then the game's own texture is shown. Between the two threads there are single numbers and one lock, which the thread that draws only tries. What
+it has got from `find()` stays until the next field but one ends, also if the other thread has just thrown it out. A driver that cannot make things for two threads
+at once (`DriverConcurrentCreates`) lets them take turns, and then a draw that makes a texture itself could wait for a picture. No such driver has been measured.
+
+**Room.** All pictures together get a quarter of the card's own memory, and never less than 256 MB: a card that shares the memory of the PC says little about it. A
+pack with four times the size of every texture needs about 500 MB for the fullest scene as PNG, and a quarter of that as BC7 or BC3. If there is no room for another
+one, those go that nobody has used for the longest time. What was in use within the last second stays, and the new one waits: a scene that needs more than there is
+shows some of the game's own textures, and does not read the same files again and again. If the card has no room for something of the game itself, the pictures give
+half of what they have (`give_way`), before the port takes a smaller scale.
+
+**A lost card.** As long as the card is the same, its pictures stay, also with another scale. When the device is lost, `let_go()` has to come before the next one is
+made. The thread that reads has hold of the lost one and of every picture on it, and while anybody has, Windows can refuse the window the swap chain of another
+device. It did so for a device that a test had thrown away in the middle of a picture, and a game with pictures of mods would have ended there. The next backend has
+the files read once more.
+
+**Files of strangers.** `picture_file.h` believes nothing: a size, a sum, an offset or a count that does not fit is a sentence for the report, and so is a picture
+that needs more memory than there is. No memory is asked for that the picture does not need. `replacements_tests` damages files at random; three million of them, in
+a build with the checks of the compiler for memory and arithmetic, gave sentences or pictures and nothing else.
+
+**The report** has every picture in one of its lines: it was used, or why not. Its texture did not come up, or was gone before the file had been read, another
+picture for it counts more, nobody has painted on it, there was no room, or something is wrong with the file. The folders of the player are never in it, because logs
+are shown to others.
+
+**Every texture as a file** (`Options::out`, in the port `--textures-out`). The thread that draws hands over the upload and the palette, and the other one writes the
+file. Each texture goes out once, with the colours that it has first and without a palette in its name. If it looks different later, a picture made from that file
+would be wrong there. So the file gets its palette into its name then, and so do the files for the next eight looks. Somebody who makes all files larger with a
+program gets a mod that has the right colours everywhere this way. `area` can name the stage, and then the file lies in a folder for it. A later start with the same
+folder writes only what is new. What somebody has painted on stays as it is, also its name, and nothing is ever written over a file that is there. Three kinds do not
+go out:
+
+- Pictures of films: 32-bit colours that are there for no more than eight fields.
+- The sheet for the letters. It is the only one with 512x512 indices of which all are 0 or 7. The game puts it together anew for each sentence, so nobody could use
+  such a file.
+- The game's own smaller pictures, because the port makes them from the large one.
+
+A file says in itself (`tEXt`, with the name and the sum of its points) that it is still as the port has written it. If it comes back in a mod like that, nothing is
+replaced by it, and a mod below it can have a picture for the same texture. In its own mod it still stands before the picture for every palette, so with its colours
+the game's texture is shown. Programs for pictures leave these words out, or the points have changed: then it counts, even if it looks the same. And if the file for
+every palette has lost its words, nothing more goes out for its texture: nobody can tell from which colours that picture was made, and a file with just these would
+stand before it.
+
+**What it costs.** Without mods nothing: in two films, at factor 1 to 4, with and without sharpened slanted surfaces, every picture has the sum that it had before
+there were pictures of mods, and the lists of a field take the same time (3.6 ms in the mean before and after, film 1 at factor 4). For the worst case, film 1 got a
+picture with eight times the size for every texture: 161 of them with up to 2048x2048 points, 876 MB on the card, all of them asked for in the first seconds, at 60
+fields a second. A field took 3.74 ms in the mean instead of 3.66, none took 2.5 ms longer than without them, and the longest of all took 21 ms with them and 23
+without: that is the first one, where the shaders come to the card (GeForce RTX 4090). Until a picture is there it takes 8 ms for a PNG file with four times the size
+of its texture and 45 ms with eight times, in the mean over whole packs, and 2 ms for a DDS file with BC7 and four times the size (i9-14900K). So a scene that asks
+for a hundred of them at once has all after 0.8 seconds, or after 0.2. How many files a mod has makes no difference for a field: with 20,000 more pictures, for
+textures that the film does not have, it took as long. Their names take 0.1 seconds at the start and 25 MB of memory.
+
+**How it is checked.** `replaced_d3d11` draws made-up textures with and without pictures, in all the ways of the table above. `film_textures` plays a film with a
+pack beside the same film without it. With a pack of the game's own textures both show the same picture at the console's resolution. At higher factors some colours
+are one apart, and none more than three: where a texture is larger than what the game has sent, the card rounds the place of a texel in another way for the two. That
+was one colour in 5,000 with a GeForce RTX 4090 and one in 200 with WARP, the renderer of Windows without a card. In the recorded session with a pack of its own 570
+pictures, none of 122 saved screens was more than three apart. Memory and sound were the same to the byte, also with a pack of four times the size. `fuzz` gives
+lists at random to a card with a pack, for what no game does.
+
+What cannot be replaced: a texture that the game sends in several pieces, one that it draws itself, and a picture of a film.
 
 ## The window
 

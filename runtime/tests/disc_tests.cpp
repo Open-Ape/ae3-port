@@ -13,7 +13,7 @@
 
 namespace {
 
-const std::filesystem::path folder = std::filesystem::temp_directory_path() / L"ae3 disc \u00e4\u30b5\u30eb";
+const std::filesystem::path folder = std::filesystem::temp_directory_path() / (L"ae3 disc \u00e4\u30b5\u30eb " + std::to_wstring(std::random_device()()));
 
 std::filesystem::path file_with(const std::string &bytes, const char *name = "game.iso")
 {

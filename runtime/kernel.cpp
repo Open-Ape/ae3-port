@@ -41,6 +41,13 @@ constexpr std::uint32_t least_stack = 0x40000;
 
 std::uint32_t stack_for(std::uint32_t wanted) { return std::max(least_stack, wanted * 2); }
 
+// The function of a thread or of a handler. A mod can have made it, and its functions have no address on the PS2.
+std::string name_of(Address function, const GameMap &map)
+{
+    const Function *const of_a_mod = mods_range.contains(function) ? map.containing(function) : nullptr;
+    return of_a_mod ? of_a_mod->name + " (" + of_a_mod->source + ")" : map.describe_start(function);
+}
+
 } // namespace
 
 void Kernel::install(const GameMap &map)
@@ -106,7 +113,7 @@ std::int32_t Kernel::create_thread(Address parameters)
     t = {.id = t.id, .status = Thread::dormant, .first_priority = p.first_priority, .priority = p.first_priority,
          .function = p.function, .stack = p.stack, .stack_size = p.stack_size, .global = p.global, .attributes = p.attributes,
          .option = p.option};
-    tell("Thread %d is made: %s, priority %d", t.id, map_->describe_start(p.function).c_str(), p.first_priority);
+    tell("Thread %d is made: %s, priority %d", t.id, name_of(p.function, *map_).c_str(), p.first_priority);
     return t.id;
 }
 
@@ -384,7 +391,7 @@ std::int32_t Kernel::add_handler(bool dma, std::uint32_t number, Address functio
         place = std::find_if(all.begin(), all.end(), [&](const Handler &h) { return h.id == next; });
     const std::int32_t id = ++next_handler_; // never 0, because that means "the front"
     all.insert(place, Handler{id, function, argument});
-    tell("%s %u calls %s", dma ? "DMA channel" : "Interrupt", number, map_->describe_start(function).c_str());
+    tell("%s %u calls %s", dma ? "DMA channel" : "Interrupt", number, name_of(function, *map_).c_str());
     return id;
 }
 
@@ -593,7 +600,7 @@ std::string Kernel::describe_threads() const
         if (t.status == Thread::unused)
             continue;
         text += "  Thread " + std::to_string(t.id) + ", priority " + std::to_string(t.priority) + ", status " + std::to_string(t.status) +
-                ": " + (t.function ? map_->describe_start(t.function) : "the first one");
+                ": " + (t.function ? name_of(t.function, *map_) : "the first one");
         if (t.wait)
             text += waits[t.wait] + (t.wait == Thread::semaphore ? std::to_string(t.wait_for) : "");
         text += "\n";

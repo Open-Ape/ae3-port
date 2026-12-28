@@ -28,6 +28,27 @@ bool Pacer::shows(unsigned more, double refresh, bool waits, double since, doubl
     return !more || !(waits || since + next < refresh) || refresh < 0.6 * field_;
 }
 
+Pacer::Pictures Pacer::pictures(double since, double refresh, unsigned limit) {
+    if (!running_ || !(refresh > 0 && refresh < 1.0 / 60) || (limit && limit <= 60) || field_ != usual_) {
+        credit_ = 0;
+        return {};
+    }
+    // Predict the first refresh that due() will give to the following field,
+    // using its actual phase. With 90 Hz this gives alternating pairs and singles.
+    const auto until = std::ceil((next_ - since) / refresh - (early_ ? 0.65 : 0.35) - 1e-8);
+    const auto slots = static_cast<unsigned>(std::clamp(until, 1.0, 64.0));
+    if (!limit || limit * refresh >= 1) {
+        credit_ = 0;
+        return {slots, slots, refresh, since};
+    }
+    // Keep the remainder if the player chose a lower rate. Missed time never
+    // becomes a burst of pictures after a pause or a change of monitor.
+    credit_ += limit * field_ - 1;
+    const auto extras = std::min(slots - 1, static_cast<unsigned>(std::max(0.0, credit_)));
+    credit_ = std::clamp(credit_ - extras, 0.0, 2.0);
+    return {1 + extras, slots, refresh, since};
+}
+
 double Refreshes::missing(double now, bool waited, double refresh) {
     // One short wait only means that this thread was woken late the time before. A timer would then keep it beside the
     // refreshes. A real screen cannot give two of them in a row.

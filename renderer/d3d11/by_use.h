@@ -26,6 +26,9 @@ public:
         return things_.front().second;
     }
     [[nodiscard]] std::size_t size() const { return places_.size(); }
+    template<class F> void each(F f) {
+        for (auto& item : things_) f(item.second);
+    }
     // The one that nobody has used for the longest time. There has to be one.
     [[nodiscard]] Thing& oldest() { return things_.back().second; }
     void drop_oldest() { places_.erase(things_.back().first), things_.pop_back(); }

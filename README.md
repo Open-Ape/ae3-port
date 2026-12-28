@@ -23,7 +23,7 @@ imitate the console's processor, and it needs no BIOS. Two projects have shown t
 
 It is an early test version. A player has finished it on a PC of their own: from a new game through both ends, with every
 monkey of the stages, in a good six hours, and the game never stopped. Another one has finished the story as Kei, also without a
-stop. Version 0.1.2 was made for PCs without a separate graphics card; the newest one is 0.1.3. What
+stop. Version 0.1.2 was made for PCs without a separate graphics card. What
 has been tried and what has not is [written down openly](#tried-and-not-tried-yet). It needs Windows 11, or Windows 10 from version 1909 on, a graphics card with
 Direct3D 11, and the image of your own disc, an `.iso` file. No game file is part of this repository or of a download, and none may be added.
 
@@ -78,11 +78,20 @@ This is the short form. [docs/TESTED.md](docs/TESTED.md) has the whole list.
 | **By a person** | The whole story as Yumi, through both ends, with the second round of the stages and all their monkeys. The story as Kei through the first end. Going on after a game over. All gadgets, all seven costumes, the car, the robot, the boat and the tank. The hub with Monkey Mart, the gallery, the Monkepedia, the fortune teller, the mini game Super Monkey Throw Stadium and one training room; story movies; saving and loading; full screen and widescreen; a DualSense controller, and a PS4 controller over Bluetooth. Three quarters of an hour of the European and the Japanese version, with one time attack and the first stage of a new game |
 | **Only by a script** | The European and the Japanese version, each from a new game through both ends; the last fight as Kei; buying in the other shops, the other training rooms, the film studio, the other mini games, survival, two controllers, a memory card that goes away during the game; Linux with Proton 10 and 11, in a virtual PC without a graphics card |
 | **Known not to work** | Small things in the picture: some flat pictures lie up to one point of the game's own picture too far to the left or too high, the rain in one part of Bootown has hard edges, and the picture behind some menus is less sharp than the rest. |
-| **Not tried yet** | The European and the Japanese version from a new game by a person; two people at one PC, a mini game won on purpose, the vibration of a DualSense and a PS4 controller, other controllers than these two and the Switch 2 Pro Controller, AMD cards, Windows 10, a real PC with Linux or a Steam Deck, and 0.1.2 on a PC as weak as the one with HD Graphics 620 |
+| **Not tried yet** | The European and the Japanese version from a new game by a person; two people at one PC, a mini game won on purpose, the vibration of a DualSense and a PS4 controller, other controllers than these two and the Switch 2 Pro Controller, AMD cards, Windows 10, the port's own menu and questions with a real controller, a real PC with Linux or a Steam Deck, and 0.1.2 on a PC as weak as the one with HD Graphics 620 |
 
 [New in 0.1.3](docs/releases/v0.1.3.md): the European and the Japanese disc, voices and monkeys of other versions for the American game, four
 small corrections of the game that you can switch on, and the Nintendo Switch 2 Pro Controller, by USB. [getchuman](https://github.com/getchuman) has added that one and tried it with a real one on
 Windows 11.
+
+**Version 0.1.4** starts at 60 pictures a second with all three discs, even with a settings file from 0.1.3. For the old timing, press F1, choose *Picture* and set
+*Frames per second* to *As on the PS2*. The change takes effect at the next start. The [player's guide](docs/README-for-players.txt) explains how to move your saves and mods to a new folder.
+
+[Three mods come with the port](docs/releases/v0.1.4.md), all off at first.
+*New Game Plus* adds a second story to the main menu and opens Survival from the start. On the American disc, turning it on replaces
+*Start* with *New Game* for the original story and *New Game Plus* for the second one.
+*Modern camera* lets you look around with the right stick. *Cheats* gives you options like endless lives and uses separate saves.
+[The guide for makers](docs/mods/README.md) begins with a picture, which needs no compiler, and ends with a function of the game.
 
 In the first two sessions with earlier builds the game stopped, once at the fortune teller and once at an extra life. Both causes are
 repaired, and both sessions were repeated to their end afterwards. In the more than ten hours that were played since then it has not
@@ -103,6 +112,9 @@ There are no dates. When something in this list changes, the list changes.
 | [docs/calling-convention.md](docs/calling-convention.md) | How the compiled functions call each other, and how that was found out |
 | [docs/regional-content.md](docs/regional-content.md) | The American, the European and the Japanese version, and what the American one can take from another disc |
 | [docs/original-mistakes.md](docs/original-mistakes.md) | Mistakes of the original game that were found while its code was recovered |
+| [docs/mods/README.md](docs/mods/README.md) | How to make a mod, step by step. [FORMATS.md](docs/mods/FORMATS.md) beside it describes every file of one |
+| [`mods/`](mods/README.md) | The port's own mods |
+| [`tools/modkit/`](tools/modkit/README.md) | The kit with which mods are made, a download of its own: it finds things in the game, builds, checks, starts and packs |
 | [`tools/gamebuild/`](tools/gamebuild/README.md) | Compiles the 21,000 sources of ae3-decomp for the PC, to one file for each of the three versions. No file of the game is needed for it |
 | [`game/`](game/README.md) | What the game's code needs on a PC: the PS2 instructions as C++ functions, the programs of the vector units, corrections |
 | [`runtime/`](runtime/README.md) | `ae3-port.exe`: loads the game and stands in for the console around it: kernel, hardware registers, time |
@@ -138,7 +150,7 @@ The [releases](https://github.com/Open-Ape/ae3-port/releases) hold the files tha
 
 Questions, ideas and help are welcome on [Discord](https://discord.gg/NeUzz78wzC). The most useful things at the moment are reports from other PCs, and readable names
 and types in [ae3-decomp](https://github.com/Open-Ape/ae3-decomp): each one ends up here too. [CONTRIBUTING.md](CONTRIBUTING.md) says how the work is done, and
-[LEGAL.md](LEGAL.md) what must never be sent.
+[LEGAL.md](LEGAL.md) what must never be sent. If you would like the game to be different, [make a mod](docs/mods/README.md).
 
 If the game stops, a window names the folder with the log. Attach that folder to a [report](https://github.com/Open-Ape/ae3-port/issues), with a sentence about what you did. The port itself
 sends nothing anywhere.

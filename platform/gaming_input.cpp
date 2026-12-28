@@ -19,7 +19,8 @@ namespace input = winrt::Windows::Gaming::Input;
 
 class OtherController final : public Polled {
 public:
-    OtherController(input::Gamepad pad, std::string name) : Polled(std::move(name)), pad_(std::move(pad)) {}
+    OtherController(input::Gamepad pad, std::string label, std::wstring_view identity)
+        : Polled(std::move(label), "other", "other", device_token(identity)), pad_(std::move(pad)) {}
     void unplugged() { leave(); }
     void poll(bool focused) override {
         try {
@@ -30,15 +31,14 @@ public:
                 {LeftThumbstick, l3}, {RightThumbstick, r3}, {LeftShoulder, l1}, {RightShoulder, r1},
                 {A, cross}, {B, circle}, {X, square}, {Y, triangle}};
             const auto r = pad_.GetCurrentReading();
-            Controls c;
+            Reading reading;
             for (const auto& [theirs, ours] : same)
-                if ((r.Buttons & theirs) == theirs) c.buttons |= ours;
+                if ((r.Buttons & theirs) == theirs) reading.now.buttons |= ours;
             const auto way = [](double v) { return static_cast<std::uint8_t>(std::clamp(v, 0.0, 1.0) * 255 + 0.5); };
-            pull_triggers(c, way(r.LeftTrigger), way(r.RightTrigger));
-            c.left = shape_stick(r.LeftThumbstickX, -r.LeftThumbstickY, 0.08); // up is positive here
-            c.right = shape_stick(r.RightThumbstickX, -r.RightThumbstickY, 0.08);
-            publish(c);
-            if (const auto force = force_due(focused)) pad_.Vibration({force->large / 255.0, force->small ? 1.0 : 0.0, 0, 0});
+            reading.triggers(way(r.LeftTrigger), way(r.RightTrigger));
+            reading.sticks(r.LeftThumbstickX, -r.LeftThumbstickY, r.RightThumbstickX, -r.RightThumbstickY, 0.08);
+            publish(reading);
+            if (const auto force = force_due(focused)) pad_.Vibration({force->large / 255.0, force->small / 255.0, 0, 0});
         } catch (const winrt::hresult_error&) {
             leave();
         }
@@ -80,7 +80,7 @@ std::vector<std::shared_ptr<Polled>> GamingInput::look(const std::function<bool(
                 there.push_back(id);
                 if (open.contains(id)) continue;
                 if (const auto pad = input::Gamepad::FromGameController(raw)) { // nothing if Windows does not know its layout
-                    auto made = std::make_shared<OtherController>(pad, winrt::to_string(raw.DisplayName()));
+                    auto made = std::make_shared<OtherController>(pad, winrt::to_string(raw.DisplayName()), id);
                     open.emplace(id, made), fresh.push_back(std::move(made));
                 }
             } catch (const winrt::hresult_error&) { // it is being unplugged just now

@@ -6,6 +6,7 @@
 
 #include "d3d11.h"
 #include "mirror.h"
+#include "work.h"
 #include "oddities.h" // common/
 #include "software.h"
 
@@ -17,10 +18,27 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <random>
 
 using namespace renderer;
 using renderer::d3d11::blocks_of, renderer::d3d11::BlockUse;
+
+namespace renderer {
+
+template<class T> concept CanDownload = requires(T& draw, const Area& from) { draw.download(from); };
+template<class T> concept CanAdvance = requires(T& draw) { draw.not_shown(); };
+static_assert(!CanDownload<Direct3D11::Follower> && !CanAdvance<Direct3D11::Follower>);
+
+struct CheckFollower {
+    static std::vector<std::uint8_t> read(Direct3D11::Follower& copy, const Area& from) {
+        copy.view_->tell_loss();
+        (void)copy.view_->mirror.read(d3d11::blocks_of(from));
+        return read_area(copy.memory_, from);
+    }
+};
+
+} // namespace renderer
 
 namespace {
 
@@ -45,7 +63,7 @@ public:
         std::vector<std::uint32_t> indices(vertices.size());
         for (std::uint32_t i = 0; i < indices.size(); ++i) indices[i] = i;
         const Draw d{kind, Path::list, state, vertices, indices};
-        software.flush_textures(), software.draw(d), card->draw(d);
+        software.flush_textures(), software.draw(d), drawing().draw(d);
         last = describe(d);
     }
     // A sprite whose texels lie exactly on the pixels.
@@ -74,15 +92,15 @@ public:
     void upload(const Area& to) { upload(to, some(to)); }
     void upload(const Area& to, const std::vector<std::uint8_t>& data) {
         const Upload u{to, 0, std::uint32_t{to.width} * to.height, data};
-        software.upload(u), card->upload(u);
+        software.upload(u), drawing().upload(u);
     }
     std::vector<std::uint8_t> some(const Area& to) { // random numbers for it
         std::vector<std::uint8_t> data(std::size_t{to.width} * to.height * bits_in_transfer(to.format) / 8);
         for (auto& byte : data) byte = static_cast<std::uint8_t>(random() >> 7);
         return data;
     }
-    void copy(const Copy& c) { software.copy(c), card->copy(c); }
-    void palette(const PaletteLoad& p) { software.flush_textures(), software.load_palette(p), card->load_palette(p); }
+    void copy(const Copy& c) { software.copy(c), drawing().copy(c); }
+    void palette(const PaletteLoad& p) { software.flush_textures(), software.load_palette(p), drawing().load_palette(p); }
 
     // Bytes that differ in the whole memory. Afterwards both are equal again.
     struct Result {
@@ -112,6 +130,8 @@ public:
     Memory mine, cards;
     Software software;
     std::unique_ptr<Direct3D11> card;
+    Direct3D11::Follower* follower = nullptr;
+    Backend& drawing() { return follower ? static_cast<Backend&>(*follower) : *card; }
     State state;
 };
 
@@ -671,7 +691,9 @@ std::size_t count_different(const Pair& p) {
 // pages, so that they cover each other by a page, a block or a pixel. Only at the end everything is compared, because comparing
 // brings the card's pictures into the memory and hides mistakes. After a failure the shortest run that still fails is found.
 // The same seed is another run with another compiler, because the order in which the arguments of a call are made is not the same.
-bool long_life_one(ID3D11Device* device, unsigned scale, unsigned seed, int steps, std::string* what = nullptr) {
+// With `passes` the card keeps now and then what it has (for_replay), goes on, and later is drawn on from there, twice and each time in another way, as for the
+// pictures between two steps of the game. Both have to come out right, and the true one must not know.
+bool long_life_one(ID3D11Device* device, unsigned scale, unsigned seed, int steps, bool passes = false, std::string* what = nullptr) {
     Pair p(device, 1000 + seed, scale, seed % 4 != 1); // without exact edges only the filter may show something else, and there is none here
     constexpr unsigned pages = 48;
     std::vector<int> used(Memory::size / 256);
@@ -695,7 +717,48 @@ bool long_life_one(ID3D11Device* device, unsigned scale, unsigned seed, int step
         std::snprintf(text, sizeof text, "%s block %u width %u format 0x%02x at %u, %u size %u x %u", call, a.block, a.width64 * 64, unsigned(a.format), a.x, a.y, a.width, a.height);
         calls.emplace_back(std::to_string(calls.size()) + ' ' + text, blocks_of(a));
     };
+    struct Stand {
+        std::unique_ptr<Memory> memory;
+        std::optional<Software> software;
+        PaletteLoad loaded[2];
+        std::uint32_t last_block = 0;
+    } then, now;
+    const auto keep = [&](Stand& s) { s.memory = std::make_unique<Memory>(p.mine), s.software.emplace(p.software), std::ranges::copy(loaded, s.loaded), s.last_block = last_block; };
+    const auto back_to = [&](const Stand& s) {
+        p.mine = *s.memory;
+        std::destroy_at(&p.software), std::construct_at(&p.software, *s.software); // it holds a reference, so it cannot be assigned
+        std::ranges::copy(s.loaded, loaded), last_block = s.last_block;
+    };
+    int phase = 0, next = passes ? 10 : steps;
+    const auto turn = [&] { // false if what a private one holds is wrong
+        const Area whole{0, 16, Format::C32, 0, 0, 1024, 1024};
+        if (phase > 1 && CheckFollower::read(*p.follower, whole) != p.software.download(whole)) return false;
+        if (phase == 0) (void)p.card->for_replay(), keep(then);
+        if (phase == 1) keep(now), back_to(then), p.follower = &p.card->replay()->for_replay();
+        if (phase == 2) back_to(then), p.follower = p.card->replay();
+        if (phase == 3) back_to(now), p.follower = nullptr;
+        phase = (phase + 1) % 4;
+        return true;
+    };
+    const auto wrong_pass = [&](int step) {
+        if (what) *what = "up to step " + std::to_string(step) + ": private pass " + std::to_string(phase - 1) + " holds something else, last draw: " + p.last;
+        return false;
+    };
+    // A game sends the same pictures and uses the same textures in every field. So every second step is one that has been before, with the same numbers.
+    std::vector<std::mt19937> earlier;
+    std::optional<std::mt19937> goes_on;
     for (int i = 0; i < steps; ++i) {
+        if (goes_on) p.random = *goes_on, goes_on.reset();
+        if (i == next) {
+            if (!turn()) return wrong_pass(i);
+            next = i + 1 + static_cast<int>(p.number(20));
+        }
+        if (passes) {
+            const auto which = p.number(24);
+            if (earlier.size() < 12) earlier.push_back(p.random);
+            else if (which < earlier.size()) goes_on = p.random, p.random = earlier[which];
+            else earlier[which - earlier.size()] = p.random;
+        }
         const auto kind = p.number(14);
         // Things that are used together lie at the same place more often than chance would have it.
         const auto block = [&](bool aligned) { return last_block = p.number(3) ? p.number(pages) * 32 + (aligned || p.number(2) ? 0 : p.number(32)) : last_block & (aligned ? ~31u : ~0u); };
@@ -748,7 +811,7 @@ bool long_life_one(ID3D11Device* device, unsigned scale, unsigned seed, int step
                 std::vector<std::uint8_t> data(std::size_t{pixels - first} * bits_in_transfer(f) / 8);
                 for (auto& byte : data) byte = static_cast<std::uint8_t>(p.random() >> 7);
                 const Upload u{to, first, pixels - first, data};
-                p.software.upload(u), p.card->upload(u);
+                p.software.upload(u), p.drawing().upload(u);
                 tell("second half of an upload", to);
             } else p.upload(to), tell("upload", to);
         } else if (kind == 10) {
@@ -771,13 +834,17 @@ bool long_life_one(ID3D11Device* device, unsigned scale, unsigned seed, int step
         } else {
             const auto f = p.number(2) ? Format::C32 : Format::C16;
             const Area from{u16(block(true)), width_of(), f, u16(p.number(20)), u16(p.number(20)), u16(8 + p.number(40)), u16(8 + p.number(40))};
-            p.software.start_download(from), p.card->start_download(from);
-            if (p.card->finish_download() != p.software.finish_download()) {
+            p.software.start_download(from);
+            if (!p.follower) p.card->start_download(from);
+            const auto data = p.follower ? CheckFollower::read(*p.follower, from) : p.card->finish_download();
+            if (data != p.software.finish_download()) {
                 if (what) *what = "step " + std::to_string(i) + ": other bytes in a download";
                 return false;
             }
         }
     }
+    while (phase)
+        if (!turn()) return wrong_pass(steps);
     p.card->write_back();
     const auto [mine, cards] = std::ranges::mismatch(p.mine.bytes(), p.cards.bytes());
     if (mine == p.mine.bytes().end()) return true;
@@ -794,18 +861,20 @@ bool long_life_one(ID3D11Device* device, unsigned scale, unsigned seed, int step
     return false;
 }
 
-void long_life(ID3D11Device* device) {
+void long_lives(ID3D11Device* device, bool passes) {
     constexpr int steps = 400;
     for (unsigned seed = first_life; seed < first_life + lives; ++seed) {
         const unsigned scale = seed % 4 == 3 ? 3 : 1;
-        if (long_life_one(device, scale, seed, steps)) continue;
+        if (long_life_one(device, scale, seed, steps, passes)) continue;
         int good = 0, bad = steps;
-        while (bad - good > 1) (long_life_one(device, scale, seed, (good + bad) / 2) ? good : bad) = (good + bad) / 2;
+        while (bad - good > 1) (long_life_one(device, scale, seed, (good + bad) / 2, passes) ? good : bad) = (good + bad) / 2;
         std::string what;
-        (void)long_life_one(device, scale, seed, bad, &what);
+        (void)long_life_one(device, scale, seed, bad, passes, &what);
         throw std::runtime_error("scale " + std::to_string(scale) + ", seed " + std::to_string(seed) + ", " + std::to_string(bad) + " steps: " + what);
     }
 }
+void long_life(ID3D11Device* device) { long_lives(device, false); }
+void private_passes(ID3D11Device* device) { long_lives(device, true); }
 
 void self_reading(ID3D11Device* device) { // triangles of one draw that cover each other
     Pair p(device, 7);
@@ -2134,7 +2203,7 @@ int main(int count, char** arguments) try {
         {"blending", blending}, {"tests", tests}, {"texture formats and palettes", textures}, {"wrapping", wrapping}, {"combining and fog", combining},
         {"kinds of primitives", kinds}, {"scenes", scenes}, {"palettes that change", changing_palettes}, {"clearing", clearing},
         {"overlapping", self_reading}, {"small triangles", small_triangles}, {"alpha as the factor", alpha_as_factor}, {"alpha of a picture", most_alpha}, {"lettering", lettering}, {"thin triangles", slivers},
-        {"copies and targets as textures", reuse}, {"lifetimes", long_life}, {"limits", limits}, {"a film", film}, {"textures of mixed sizes", mixed_sizes}, {"other widths", other_widths}, {"edges of sprites", sprite_edges}, {"turned sprites", turned_sprites}, {"smaller pictures", smaller_pictures}, {"refused", refused}, {"fetched already", fetched_already}, {"showing", showing}, {"places and fields", places_and_fields}, {"reading back", reading_back}, {"palettes", palettes},
+        {"copies and targets as textures", reuse}, {"lifetimes", long_life}, {"private passes", private_passes}, {"limits", limits}, {"a film", film}, {"textures of mixed sizes", mixed_sizes}, {"other widths", other_widths}, {"edges of sprites", sprite_edges}, {"turned sprites", turned_sprites}, {"smaller pictures", smaller_pictures}, {"refused", refused}, {"fetched already", fetched_already}, {"showing", showing}, {"places and fields", places_and_fields}, {"reading back", reading_back}, {"palettes", palettes},
         {"showing exactly", showing_exactly}, {"rows that nobody reads", unread_rows}, {"copies with a shift", shifted_copies}, {"shown edges", shown_edges},
         {"small uploads into a picture", small_uploads}, {"two widths", two_widths}, {"beside a picture", beside_a_picture}, {"colours as alpha", colours_as_alpha},
         {"alpha of a palette", alpha_of_a_palette}, {"behind a texture", behind_a_texture}, {"sent over a picture", sent_over_a_picture},

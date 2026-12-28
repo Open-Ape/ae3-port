@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "id": "needs-one-that-is-not-here",
+  "name": "Needs one that is not here",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "needs": [
+    {
+      "id": "golden-net",
+      "from": "1.2.0"
+    }
+  ]
+}

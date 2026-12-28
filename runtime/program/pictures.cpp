@@ -6,8 +6,8 @@
 #include "log.h"
 
 #include "display.h"
+#include "png.h"
 #include "software.h"
-#include "tests/png.h"
 #include "vector_programs.h"
 
 #include <stdexcept>

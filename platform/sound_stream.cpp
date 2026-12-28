@@ -21,6 +21,9 @@ constexpr std::size_t longest_change = 240, shortest_change = 64; // the fade fr
 constexpr std::size_t past = most_back + compared;
 constexpr std::size_t shortest_silence = 96; // 2 ms: no wave that can be heard stays near its zero for so long
 
+// For stretch(), in pairs at 48,000 a second: a piece, the fade into the next one, and how much later than it should a piece may begin
+constexpr std::size_t hop = 960, join = 480, search = 960;
+
 double bessel(double x) { // I0
     double sum = 1, term = 1;
     for (int k = 1; term > sum * 1e-12; ++k) term *= x * x / (4.0 * k * k), sum += term;
@@ -94,9 +97,10 @@ void Interpolator::read(const float* pairs, double part, float* to) const {
 }
 
 SoundStream::SoundStream(double output_rate, double piece, double lump)
-    : output_rate_(output_rate), half_lump_(lump / 2), base_(reserve + piece), fade_(static_cast<std::size_t>(std::lround(fade_time * output_rate))),
-      filter_(output_rate), target_(base_), mean_(base_) {
+    : output_rate_(output_rate), lump_(lump), half_lump_(lump / 2), base_(reserve + piece),
+      fade_(static_cast<std::size_t>(std::lround(fade_time * output_rate))), filter_(output_rate), target_(base_), mean_(base_) {
     queue_.reserve(2 * static_cast<std::size_t>(input_rate)); // so that the audio thread does not ask for memory
+    source_.reserve(2 * static_cast<std::size_t>(input_rate));
     forget();
 }
 
@@ -105,17 +109,101 @@ float SoundStream::ramp(std::size_t i, std::size_t of) const { // 0 to 1, withou
 }
 
 void SoundStream::forget() {
+    source_.clear(), last_ = after_ = 0, cutting_ = false;
     queue_.assign(2 * Interpolator::before, 0.0f);
     first_ = 0, part_ = 0, playing_ = false;
+}
+
+void SoundStream::set_speed(unsigned percent) {
+    if (percent != percent_) percent_ = percent, measure_anew();
+}
+
+void SoundStream::measure_anew() { // As if the game had been so fast for a moment. Without a limit nobody knows how fast that will be.
+    took_ = 0.05, came_ = took_ * (percent_ ? percent_ / 100.0 : 4), since_push_ = 0;
+}
+
+// Puts the next piece, of `length` pairs, behind the queue. It begins at `next` or up to `reach` pairs later: there where it looks most
+// like what follows the last piece.
+void SoundStream::cut(std::size_t next, std::size_t reach, std::size_t length) {
+    const float *const goes_on = source_.data() + 2 * after_, *const from = source_.data() + 2 * next;
+    std::size_t pick = reach / 2; // the middle if all places are as good, as in a silence
+    float best = alike(from + 2 * pick, goes_on, 2 * join);
+    for (std::size_t i = 0; i <= reach; ++i)
+        if (const float now = alike(from + 2 * i, goes_on, 2 * join); now > best) best = now, pick = i;
+    best = std::max(best, 0.0f);
+
+    const float* const begin = from + 2 * pick;
+    const std::size_t at = queue_.size();
+    queue_.insert(queue_.end(), begin, begin + 2 * length);
+    for (std::size_t i = 0; i < 2 * join; ++i) {
+        const float in = ramp(i / 2, join), out = 1 - in;
+        const float level = 1 / std::sqrt(in * in + out * out + 2 * best * in * out); // equally loud on the way, as in once_more()
+        queue_[at + i] = (goes_on[i] * out + begin[i] * in) * level;
+    }
+    last_ = next, after_ = next + pick + length;
+}
+
+// The game runs at another speed, so its sound does not last as long as the card needs.
+void SoundStream::stretch(std::span<const std::int16_t> pairs) {
+    for (const auto s : pairs) source_.push_back(static_cast<float>(s) / 32768.0f);
+    if (percent_ == 100) return go_through();
+
+    // How fast is the game really? It may not reach what the player wants. From push to push, over a fifth of a second
+    if (since_push_ > 0.25) measure_anew(); // it stood still
+    const bool slower = cutting_ && since_push_ > 0 && waiting() < 0.012; // than a moment ago, so that the sound runs out: only the last push counts
+    const double fades = slower ? 0 : std::exp(-since_push_ / 0.2);
+    came_ = came_ * fades + static_cast<double>(pairs.size() / 2) / input_rate, took_ = took_ * fades + std::exchange(since_push_, 0);
+    const double pace = std::max(came_ / took_, 0.05);
+    half_lump_ = lump_ / 2 / pace;
+
+    if (!cutting_) { // What the card has not had yet is cut as well. So the new speed is heard at once, and without a hole before it.
+        const std::size_t kept = std::min(queue_.size() / 2, first_ + Interpolator::taps);
+        if (queue_.size() / 2 - kept + source_.size() / 2 < hop + join) return; // with the next push
+        source_.insert(source_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(2 * kept), queue_.end());
+        queue_.resize(2 * kept);
+        cut(0, 0, hop), cutting_ = true;
+    }
+
+    // Right after a push a whole lump should wait, and as much more as is left before a push at the usual speed. A fifth of the error goes with each
+    // push, which nobody hears, but what waits must neither run out nor pile up. In pairs: what should be made now, and what would be at this pace
+    const std::size_t there = source_.size() / 2;
+    const double wanted = (std::max(target_ - half_lump_, 0.022) + 2 * half_lump_ - waiting()) * input_rate + hop / 2;
+    const double usual = std::max(0.0, static_cast<double>(there) - static_cast<double>(last_ + search + hop + join)) / pace;
+    const double made = std::clamp(usual - (usual - wanted) / 5, wanted - 960, wanted + 1920);
+    const auto step = static_cast<std::size_t>(std::lround(hop * pace / (usual > 0 ? std::clamp(made / usual, 1.0 / 3, 3.0) : 1)));
+    for (std::size_t next; (next = last_ + step) + hop + join <= there;) {
+        const std::size_t reach = std::min(search, there - next - hop - join);
+        if (reach < search && waiting() > 2 * half_lump_ + 0.014) break; // the best place may lie in what comes next, and the card can wait for it
+        cut(next, reach, hop);
+    }
+    source_.erase(source_.begin(), source_.begin() + static_cast<std::ptrdiff_t>(2 * last_));
+    after_ -= last_, last_ = 0;
+}
+
+// Back at the usual speed: one more fade, and behind it the plain sound, as much of it as usually waits
+void SoundStream::go_through() {
+    half_lump_ = lump_ / 2;
+    const std::size_t there = source_.size() / 2;
+    if (cutting_) {
+        if (after_ + join > there) return; // with the next push
+        const double earliest = static_cast<double>(after_), latest = static_cast<double>(there - join) - search;
+        const double place = static_cast<double>(there) - (target_ + half_lump_ - waiting()) * input_rate - search / 2;
+        const auto next = static_cast<std::size_t>(std::clamp(place, earliest, std::max(earliest, latest)));
+        cut(next, std::min(search, there - join - next), join);
+    }
+    queue_.insert(queue_.end(), source_.begin() + static_cast<std::ptrdiff_t>(2 * after_), source_.end());
+    source_.clear(), last_ = after_ = 0, cutting_ = false;
 }
 
 void SoundStream::push(std::span<const std::int16_t> pairs) {
     if (pairs.empty()) return;
     // Late by a little: a larger buffer would have covered it. A game that has stopped is another matter.
-    if (std::exchange(dry_counts_, false) && dry_ < 0.030) target_ = std::min(base_ + growth, target_ + 0.005);
+    if (std::exchange(dry_counts_, false) && dry_ < 0.030 && percent_ == 100) target_ = std::min(base_ + growth, target_ + 0.005);
     repeated_ = 0;
     if (first_ > 8192) queue_.erase(queue_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(2 * (first_ - past))), first_ = past;
-    for (const auto s : pairs.first(pairs.size() / 2 * 2)) queue_.push_back(static_cast<float>(s) / 32768.0f);
+    pairs = pairs.first(pairs.size() / 2 * 2);
+    if (percent_ != 100 || !source_.empty()) return stretch(pairs);
+    for (const auto s : pairs) queue_.push_back(static_cast<float>(s) / 32768.0f);
 }
 
 double SoundStream::waiting() const {
@@ -199,6 +287,7 @@ void SoundStream::render(std::span<float> out) {
     const std::size_t frames = out.size() / 2;
     const double time = static_cast<double>(frames) / output_rate_;
     const double level = waiting();
+    since_push_ += time;
     if (!playing_) {
         dry_ += time;
         // The last push lies half a piece back on average, at most half a picture, and nothing was taken since.
@@ -208,8 +297,10 @@ void SoundStream::render(std::span<float> out) {
             return;
         }
         begin(surplus);
-    } else {
+    } else if (!cutting_) {
         steer(level, time);
+    } else { // stretch() looks after it
+        mean_ = target_, speed_ = 1 + learned_;
     }
     hurry_ = std::max(0.0, hurry_ - time);
     const bool leap = level > target_ + half_lump_ + (hurry_ > 0 ? 0.020 : too_much) && faded_in_ == fade_;

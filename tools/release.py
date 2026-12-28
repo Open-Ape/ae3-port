@@ -1,4 +1,4 @@
-"""Makes a release of the port: the archive for players and the two JSON files that the launcher reads. Or it says why not.
+"""Makes a release of the port: the archive for players, the kit for makers of mods, and the two JSON files that the launcher reads. Or it says why not.
 
     python tools/release.py --image <the compiled games> --decomp <tree of ae3-decomp> --out <folder> --keep <private folder>
         --disc <image of the American disc> --disc <image of the European disc> --disc <image of the Japanese disc>
@@ -13,18 +13,21 @@ An archive that was made where no disc is, for example by GitHub (--not-compared
 What it makes sure of:
   - the source is a commit, so that everybody can find what the release was made from (--trial: not for a trial);
   - the compiled game for each disc that the port promises to run is there, and it is the one for that disc;
+  - the kit for makers of mods (ae3-modkit-<version>.zip) knows exactly these compiled games, and the port's own mods are built with it;
+  - each of these mods fits on every disc that it is for;
   - the program needs nothing but parts of Windows 10, version 1909;
   - no file names the folders, the user or the computer where it was made;
   - no file has 32 bytes in a row that are on one of the game's discs as well, except those that known_runs.py explains. The list goes into the
     private folder.
 
 The private folder (--keep) gets, for each release, what is needed to read the log of a stranger: the program with its symbols and the images. tools/read_log.py
-uses it. The same files give the same archive, byte by byte. Needs numpy.
+uses it. The same files give the same archive, byte by byte, as long as the same Python packs them. Needs numpy.
 """
 import argparse
 import datetime
 import hashlib
 import json
+import lzma
 import os
 import platform
 import re
@@ -39,10 +42,12 @@ from pathlib import Path
 
 import for_wine
 import known_runs
-from gamebuild import link
+import make_modkit
+from gamebuild import kit_facts, link
 
 ROOT = Path(__file__).resolve().parent.parent
 NAME = 'ae3-port'
+KIT = 'ae3-modkit'
 PAGE = 'https://github.com/Open-Ape/ae3-port'
 # The discs that the port runs with: the name of the program on each, which is also the name of the folder with its compiled game, which disc that is,
 # and the SHA-1 of the program. By this sum the launcher knows a disc that the port runs. runtime/program/which_disc.cpp has the same sums.
@@ -52,13 +57,15 @@ DISCS = {
     'SCPS_150.96': ('Japanese', '07a3711c8a7785b663c6094ffe32371ee659410e'),
 }
 
+GAME = ('game.elf', 'game.json', 'moments.o')  # what the program needs of each compiled game
+
 # Parts of every Windows 10 from version 1909 on, and what is used of them. A name that is not here stops the release: look it up at learn.microsoft.com first.
 WINDOWS = {
-    'avrt.dll', 'bcrypt.dll', 'cfgmgr32.dll', 'comdlg32.dll', 'd3d11.dll', 'dbghelp.dll', 'dxgi.dll', 'gdi32.dll', 'hid.dll', 'kernel32.dll', 'ole32.dll', 'oleaut32.dll', 'shell32.dll', 'user32.dll',
-    'winusb.dll', 'xinput1_4.dll', 'api-ms-win-core-winrt-error-l1-1-1.dll', 'api-ms-win-core-winrt-l1-1-0.dll',
+    'avrt.dll', 'bcrypt.dll', 'cfgmgr32.dll', 'comdlg32.dll', 'd2d1.dll', 'd3d11.dll', 'dbghelp.dll', 'dwrite.dll', 'dxgi.dll', 'gdi32.dll', 'hid.dll', 'imm32.dll', 'kernel32.dll', 'ole32.dll', 'oleaut32.dll',
+    'shell32.dll', 'user32.dll', 'winusb.dll', 'xinput1_4.dll', 'api-ms-win-core-synch-l1-2-0.dll', 'api-ms-win-core-winrt-error-l1-1-1.dll', 'api-ms-win-core-winrt-l1-1-0.dll',
 }
 
-# The notice in zlib.h of version 1.3.2. The build loads its source (runtime/CMakeLists.txt), so the text is not in a folder of the port.
+# The notice in zlib.h of version 1.3.2. The build loads its source (common/zlib.cmake), so the text is not in a folder of the port.
 ZLIB_1_3_2 = '''Copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler
 
 This software is provided 'as-is', without any express or implied
@@ -88,6 +95,7 @@ LICENCES = [
     ('C++/WinRT, a part of the Windows SDK', 'text:Copyright (c) Microsoft Corporation. MIT License: the same terms as those of expat above.'),
     ('zlib 1.2.1, which the game uses', 'decomp:src/lib/zlib-1.2.1/zlib.h'),
     ('zlib 1.3.2, which the program around the game uses', 'text:' + ZLIB_1_3_2),
+    ("Atkinson Hyperlegible Bold, the letters of the port's menu (SIL Open Font License, version 1.1)", 'port:renderer/window/AtkinsonHyperlegible-LICENSE.txt'),
     ('newlib', 'decomp:src/lib/newlib-2002-04/COPYING.NEWLIB'),
     ('PS2SDK (Academic Free License 2.0)', 'decomp:src/lib/sdk/ps2sdk/LICENSE'),
     ('libgcc, libsupc++ and libstdc++ of GCC 3.2 (GNU General Public License, version 2 or later, most files with this exception)', 'decomp:src/lib/libgcc-3.2/fp-bit.c'),
@@ -183,7 +191,7 @@ def image_files(folder):
     """{path in the archive: bytes} of the compiled game for every disc, as build.py puts them side by side."""
     files = {}
     for disc, (version, _) in DISCS.items():
-        for name in ('game.elf', 'game.json'):
+        for name in GAME:
             if not (folder / disc / name).is_file():
                 raise Refused(f'the compiled game for the {version} disc is missing: there is no {folder / disc / name}')
             files[f'image/{disc}/{name}'] = (folder / disc / name).read_bytes()
@@ -194,15 +202,15 @@ def look_at_images(files):
     """The compiled game for each disc has to be there, to be for playing, and to be the one for this disc. Returns the commit that all of them come from."""
     commits, seen = {}, {}
     for disc, (version, _) in DISCS.items():
-        there = [files.get(f'image/{disc}/{name}') for name in ('game.elf', 'game.json')]
+        there = [files.get(f'image/{disc}/{name}') for name in GAME]
         if None in there:
-            raise Refused(f'the compiled game for the {version} disc is missing: image/{disc} has to hold game.elf and game.json')
+            raise Refused(f'the compiled game for the {version} disc is missing: image/{disc} has to hold {", ".join(GAME)}')
         game = json.loads(there[1])
         if game.get('version') != disc:
             raise Refused(f'image/{disc} holds the compiled game for {game.get("version", "a disc that it does not name")}')
         if game['link'] != 'board' or game['failed']:
             raise Refused(f'image/{disc} is not a compiled game for playing')
-        for data in there:
+        for data in there[:2]:  # moments.o is so small that it can be the same for two of them
             other = seen.setdefault(sha256(data), disc)
             if other != disc:
                 raise Refused(f'image/{disc} and image/{other} hold the same file')
@@ -226,6 +234,67 @@ def look_at_hashes(files, trial):
         if not trial:
             raise Refused(f'{problem}. Make the game again with build.py; if it is new on purpose, test it and correct that page')
         say(f'For a trial only: {problem}')
+
+
+# ---- Mods
+
+def look_for_ignored_files():
+    """The kit and the mods are read from these folders, and `git status` says nothing about a file in them that .gitignore names."""
+    said = subprocess.run(['git', '-C', str(ROOT), 'ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--',
+                           'mods', 'tools/modkit', 'tools/gamebuild', 'game/shim'], capture_output=True, check=True).stdout.decode('utf-8')
+    def skipped(name):
+        if name.startswith('mods/'):  # own_mods copies everything except code, even cache folders
+            return re.match(r'^mods/[^/]+/code/', name)
+        return set(Path(name).parts).intersection(make_modkit.SKIPPED)
+
+    if strays := [name for name in said.split('\0') if name and not skipped(name)]:
+        raise Refused('git ignores these files, so they are in no commit, and they would be packed: ' + ', '.join(strays))
+
+
+def kit_files(folder, images, decomp, version):
+    """{path: bytes} of the kit for makers of mods. What it knows about the game has to come from the same builds as `images`."""
+    for disc in DISCS:
+        path = folder / disc / kit_facts.FILE
+        if not path.is_file():
+            raise Refused(f'the kit for makers of mods needs {path}, and it is not there. build.py makes it')
+        if kit_facts.read(path)['image'] != link.loaded(images[f'image/{disc}/game.elf']):
+            raise Refused(f'{path} is about another compiled game than the one beside it')
+    return make_modkit.files({disc: folder / disc for disc in DISCS}, decomp, version)
+
+
+def mod_files(kit):
+    """{path in the archive: bytes} of the port's own mods, with their program code built by this kit."""
+    with tempfile.TemporaryDirectory() as folder:
+        make_modkit.write(Path(folder, 'kit'), kit)
+        make_modkit.own_mods(Path(folder, 'kit'), Path(folder, 'mods'))
+        return {path.relative_to(folder).as_posix(): path.read_bytes() for path in sorted(Path(folder, 'mods').rglob('*')) if path.is_file()}
+
+
+def look_at_mods(files, discs):
+    """The program of the archive says for each disc what it thinks of the mods beside it. Each of the port's own mods has to fit every disc."""
+    mods = {name.split('/')[1] for name in files if name.startswith('mods/') and name != 'mods/list.json'}
+    order = list(make_modkit.PLAYER_MODS)
+    if json.loads(files.get('mods/list.json', b'null')) != make_modkit.first_list():
+        raise Refused('mods/list.json must have the mods of the port in their order, all off')
+    if mods != set(order):
+        raise Refused('the folders in mods do not agree with mods/list.json')
+    with tempfile.TemporaryDirectory() as folder:
+        for name, data in files.items():
+            path = Path(folder, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        for disc, image in discs.items():
+            command = [f'{folder}/{NAME}.exe', '--settings', f'{folder}/player/{NAME}.ini', '--disc', str(image), '--check-mods', 'json']
+            said = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, check=True).stdout.decode('utf-8')
+            entries = [json.loads(line) for line in said.splitlines()[1:]]
+            seen = [entry['id'] for entry in entries if entry['from'] == 'port']
+            if set(seen) != mods:
+                raise Refused(f'the archive has the mods {", ".join(sorted(mods))}, and the program sees others: {said}')
+            if seen != order:
+                raise Refused(f'the order of the mods at the first start differs from mods/list.json: {seen}')
+            for entry in entries:
+                if entry['state'] != 'fits':  # also `disc`: the program says that too when the code for this disc is missing
+                    raise Refused(f'the mod {entry["id"]} does not run with the {DISCS[disc][0]} disc: {" ".join(entry["says"])}')
 
 
 # ---- The texts
@@ -327,9 +396,15 @@ def look_at_recomplauncher(content, settings):
 # ---- The release
 
 def private_words(more):
-    """What would tell where a release was made: folders, user, computer."""
-    words = {str(ROOT), str(ROOT).replace('\\', '/'), str(Path.home()), str(Path.home()).replace('\\', '/'), 'C:\\Users\\', platform.node(), os.environ.get('USERNAME', ''), *more}
+    """What would tell where a release was made: folders, user, computer. A folder counts also as JSON has it, with each \\ twice."""
+    folders = [folder.replace('\\', sign) for folder in (str(ROOT), str(Path.home()), 'C:\\Users\\') for sign in ('\\', '\\\\', '/')]
+    words = {*folders, platform.node(), os.environ.get('USERNAME', ''), *more}
     return {word.lower() for word in words if len(word) > 3}
+
+
+def opened(files):
+    """The files, and what lies packed in them once more beside them: a comparison sees nothing in packed bytes."""
+    return {**files, **{f'{name}, unpacked': lzma.decompress(data) for name, data in files.items() if name.endswith('.xz')}}
 
 
 def look_for_private_words(files, more):
@@ -368,6 +443,7 @@ def discs_among(images):
 def look_for_disc(files, discs, report):
     """Every file against every disc, also a compiled game against the other two: what the versions have in common is on all of them."""
     import disc_compare
+    names = known_runs.mod_names(files)
     summary, lines, open_ones = [], [], 0
     for disc, image in discs.items():
         say(f'Comparing every file with the {DISCS[disc][0]} disc (some minutes)')
@@ -375,10 +451,14 @@ def look_for_disc(files, discs, report):
         head = ['', f'The {DISCS[disc][0]} disc: {compared:,} bytes looked through, the image, and once more each packed file of it unpacked.', '']
         summary += head
         lines += head
+        lines += [f'{name}: {len(files[name]):,} bytes, nothing in common with the disc' for name, found in runs.items() if not found]
+        summary.append(f'{sum(not found for found in runs.values())} files have nothing in common with it')
         for name, found in runs.items():
+            if not found:
+                continue
             reasons = {}
             for run in found:
-                reasons.setdefault(known_runs.explanation(run.data), {}).setdefault(run.data, []).append(run)
+                reasons.setdefault(known_runs.explanation(run.data, names.get(name), run.start), {}).setdefault(run.data, []).append(run)
             summary.append(f'{name}: {len(files[name]):,} bytes, {len(found)} runs of {disc_compare.SHORTEST} bytes or more in common with the disc')
             lines.append(summary[-1])
             for reason, those in sorted(reasons.items(), key=lambda r: (r[0] is not None, r[0])):
@@ -410,6 +490,8 @@ def make(options):
     commit, changes = git('rev-parse', 'HEAD'), git('status', '--porcelain')
     if changes and not options.trial:
         raise Refused('the source has changes that are in no commit:\n' + changes)
+    if not options.trial:
+        look_for_ignored_files()
     if not options.build:
         build(out / 'build')
     built = options.build or out / 'build'
@@ -426,6 +508,8 @@ def make(options):
         subprocess.run([f'{folder}/{NAME}.exe', '--write-settings', f'{folder}/settings'], check=True)
         settings = Path(folder, 'settings').read_text(encoding='utf-8')
     say(about)
+    say('Making the kit, and the mods of the port with it')
+    kit = kit_files(options.image, images, options.decomp, version)
     for_recomplauncher = (ROOT / 'recomplauncher.json').read_text(encoding='utf-8')
     look_at_recomplauncher(json.loads(for_recomplauncher), settings)
 
@@ -444,29 +528,26 @@ def make(options):
         'README.txt': text((ROOT / 'docs/README-for-players.txt').read_text(encoding='utf-8')),
         'TESTED.txt': text(tested()),
         **images,
+        **mod_files(kit),
         'recomplauncher.json': text(for_recomplauncher),
     }
     sums = [{'path': name, 'size': len(data), 'sha256': sha256(data)} for name, data in sorted(files.items())]
     about_release = {'format': 1, 'name': NAME, 'version': version, 'date': str(options.date), 'source': source, 'program': f'{NAME}.exe',
                      'discs': [sum_of_program for _, sum_of_program in DISCS.values()]}
     files['manifest.json'] = (json.dumps({**about_release, 'files': sums}, indent=2) + '\n').encode()
-    look_for_private_words(files, options.private)
+    everything = opened({**files, **{f'{KIT}/{name}': data for name, data in kit.items()}})
+    look_for_private_words(everything, options.private)
     report = out / 'compared-with-the-discs.txt'
     if discs:
-        lines = look_for_disc(files, discs, report)
+        look_at_mods(files, discs)
+        lines = look_for_disc(everything, discs, report)
     else:
         lines = ['NOT COMPARED WITH THE DISCS. Do that before anybody gets this archive: release.py --check']
         report.write_text(lines[0] + '\n', encoding='utf-8')
 
-    archive = out / f'{NAME}-{version}-windows-x64.zip'
-    with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as pack:
-        for name, data in sorted(files.items()):
-            entry = zipfile.ZipInfo(name, (options.date.year, options.date.month, options.date.day, 0, 0, 0))
-            entry.compress_type, entry.create_system = zipfile.ZIP_DEFLATED, 0  # Windows, wherever this runs
-            pack.writestr(entry, data)
-    packed = archive.read_bytes()
-    about_archive = {'name': archive.name, 'size': len(packed), 'sha256': sha256(packed)}
-    archive.with_suffix('.json').write_bytes((json.dumps({**about_release, 'archive': about_archive, 'files': sums}, indent=2) + '\n').encode())
+    archive, kit_archive = out / f'{NAME}-{version}-windows-x64.zip', out / f'{KIT}-{version}.zip'
+    about_archive, about_kit = pack(archive, files, options.date), pack(kit_archive, kit, options.date)
+    archive.with_suffix('.json').write_bytes((json.dumps({**about_release, 'archive': about_archive, 'kit': about_kit, 'files': sums}, indent=2) + '\n').encode())
 
     kept = keep / f'{NAME}-{version}-{build_number}'
     kept.mkdir(parents=True, exist_ok=True)
@@ -474,7 +555,7 @@ def make(options):
     for name in (f'{NAME}.exe', *images, 'manifest.json'):
         (kept / name).parent.mkdir(parents=True, exist_ok=True)
         (kept / name).write_bytes(files[name])
-    for name in (archive, archive.with_suffix('.json'), report):
+    for name in (archive, archive.with_suffix('.json'), kit_archive, report):
         shutil.copy(name, kept)
     (kept / 'about.json').write_text(json.dumps({'version': version, 'build': build_number, 'commit': commit, 'changes_beside_it': changes.split('\n') if changes else [],
                                                  'decompilation': decompilation, 'imports': libraries}, indent=2) + '\n', encoding='utf-8')
@@ -482,23 +563,49 @@ def make(options):
     say('')
     for entry in sums:
         say(f'{entry["size"]:>12,}  {entry["path"]}')
-    say(f'{len(packed):>12,}  {archive}, SHA-256 {about_archive["sha256"]}')
+    for path, its in ((archive, about_archive), (kit_archive, about_kit)):
+        say(f'{its["size"]:>12,}  {path}, SHA-256 {its["sha256"]}')
     say('Parts of Windows that the program needs: ' + ', '.join(sorted(libraries, key=str.lower)))
     say(f'Commit {commit}{" with changes" if changes else ""}, decompilation {decompilation}. Kept for reading logs: {kept}')
 
 
+def pack(path, files, date):
+    """Writes a zip file: the same files, day and Python give the same bytes. Returns what the list beside it says about it."""
+    with zipfile.ZipFile(path, 'w') as archive:
+        for name, data in sorted(files.items()):
+            entry = zipfile.ZipInfo(name, (date.year, date.month, date.day, 0, 0, 0))
+            entry.create_system = 0  # Windows, wherever this runs
+            archive.writestr(entry, data, zipfile.ZIP_DEFLATED, 9)
+    packed = path.read_bytes()
+    return {'name': path.name, 'size': len(packed), 'sha256': sha256(packed)}
+
+
+def unpacked(path):
+    """{name: bytes}. A name can lead out of the folder it is unpacked into, and of two files with one name only the last would be looked at."""
+    with zipfile.ZipFile(path) as archive:
+        entries, seen = archive.infolist(), set()
+        for name in (entry.orig_filename for entry in entries):  # Python makes / of each \\ and cuts at a zero
+            if any(part in ('', '.', '..') or part[-1] in ' .' for part in name.split('/')) or re.search(r'[\\:\x00-\x1f]', name):
+                raise Refused(f'{Path(path).name} has a file with a name that does not belong into an archive: {name!r}')
+            if name.lower() in seen:
+                raise Refused(f'{Path(path).name} has {name!r} twice')
+            seen.add(name.lower())
+        return {entry.filename: archive.read(entry) for entry in entries}
+
+
 def check(options):
-    """An archive that somebody else has made, against its lists, against Windows and against the discs."""
+    """An archive that somebody else has made, and the kit that belongs to it, against their lists, against Windows and against the discs."""
     discs = discs_among(options.disc)
     archive = options.check.resolve()
-    with zipfile.ZipFile(archive) as pack:
-        files = {entry.filename: pack.read(entry) for entry in pack.infolist()}
-    lists = [('manifest.json in it', json.loads(files['manifest.json']))]
-    if (beside := archive.with_suffix('.json')).exists():
-        lists.append((beside.name, json.loads(beside.read_text(encoding='utf-8'))))
-        packed = archive.read_bytes()
-        if (lists[-1][1]['archive']['size'], lists[-1][1]['archive']['sha256']) != (len(packed), sha256(packed)):
-            raise Refused(f'{beside.name} is about another archive')
+    beside = archive.with_suffix('.json')
+    about = json.loads(beside.read_text(encoding='utf-8'))
+    kit_archive = archive.with_name(f'{KIT}-{about["version"]}.zip')
+    for path, its in ((archive, about.get('archive')), (kit_archive, about.get('kit'))):
+        data = path.read_bytes()
+        if its != {'name': path.name, 'size': len(data), 'sha256': sha256(data)}:
+            raise Refused(f'{beside.name} is about another file than this {path.name}')
+    files, kit = unpacked(archive), unpacked(kit_archive)
+    lists = [('manifest.json in it', json.loads(files['manifest.json'])), (beside.name, about)]
     for name, content in lists:
         wanted = {entry['path']: (entry['size'], entry['sha256']) for entry in content['files']}
         if wanted != {path: (len(data), sha256(data)) for path, data in files.items() if path != 'manifest.json'}:
@@ -508,16 +615,18 @@ def check(options):
     look_at_images(files)
     look_at_imports(files[f'{NAME}.exe'])
     look_at_second_file(files)
-    look_for_private_words(files, options.private)
-    say('\n'.join(look_for_disc(files, discs, archive.with_suffix('.compared-with-the-discs.txt'))))
+    everything = opened({**files, **{f'{KIT}/{name}': data for name, data in kit.items()}})
+    look_for_private_words(everything, options.private)
+    say('\n'.join(look_for_disc(everything, discs, archive.with_suffix('.compared-with-the-discs.txt'))))
+    look_at_mods(files, discs)  # last: this starts the program
     say(f'\nGood: {archive}, version {lists[0][1]["version"]}, SHA-256 {sha256(archive.read_bytes())}')
 
 
 def main():
     sys.stdout.reconfigure(errors='backslashreplace')  # a folder can have letters that the console, or a file in its place, does not know
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--image', type=Path, help='folder with a folder for each disc, named after the program on it, that holds game.elf and game.json')
-    parser.add_argument('--decomp', type=Path, help='tree of ae3-decomp, for the licences of the libraries in the game')
+    parser.add_argument('--image', type=Path, help='folder with a folder for each disc, named after the program on it, that holds what gamebuild has made of the game: ' + ', '.join([*GAME, kit_facts.FILE]))
+    parser.add_argument('--decomp', type=Path, help='tree of ae3-decomp, for the kit and for the licences of the libraries in the game')
     parser.add_argument('--disc', type=Path, action='append', default=[], help='image of a disc: once for the American, the European and the Japanese one, in any order')
     parser.add_argument('--not-compared', action='store_true', help='the discs are not here')
     parser.add_argument('--out', type=Path, help='folder for the archive')

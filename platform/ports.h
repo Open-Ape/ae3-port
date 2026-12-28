@@ -1,44 +1,27 @@
-// Which controller belongs to which player.
+// One entry for each way Windows can reach a controller. Only Pads changes these, under its list lock.
 #pragma once
 
-#include "pad_state.h"
+#include "controller.h"
 
 #include <array>
-#include <cstdint>
-#include <string>
+#include <memory>
+#include <optional>
+#include <span>
 
 namespace platform {
 
-// The first controller that somebody uses gets port 1, the next one port 2. It keeps its port until it is gone; then the port
-// belongs to the next one that is used.
-class Ports {
-public:
-    static constexpr unsigned count = 2;
+struct Source {
+    std::shared_ptr<Controller> controller;
+    unsigned player = 0; // 1, 2, or 0 while it has no place
+    bool spare = false;  // another connection to the same controller is used
 
-    // `id`: another one for each time that a controller is plugged in. `serial`: of the controller itself, empty if it has none.
-    void see(std::uint32_t id, const std::string& serial, const Controls& now) {
-        if (!in_use(now)) return;
-        Place* free = nullptr;
-        for (auto& p : places_) {
-            if (p.id == id) return;
-            // A controller that is charged by cable while it plays by radio is there twice. It is still only one player.
-            if (p.id && !serial.empty() && p.serial == serial) return;
-            if (!p.id && !free) free = &p;
-        }
-        if (free) *free = {id, serial};
-    }
-    void gone(std::uint32_t id) {
-        for (auto& p : places_)
-            if (p.id == id) p = {};
-    }
-    [[nodiscard]] std::uint32_t at(unsigned port) const { return port < count ? places_[port].id : 0; } // 0: nobody
-
-private:
-    struct Place {
-        std::uint32_t id = 0;
-        std::string serial;
-    };
-    std::array<Place, count> places_;
+    // What it said in this field. All of them are asked at the same moment.
+    bool there = false;
+    Latest latest;
+    Controls mapped;
 };
+
+// Game thread. Sample both ports together, before merging the keyboard.
+[[nodiscard]] std::array<std::optional<Controls>, 2> assign_players(std::span<Source> sources, const Settings& settings, bool awake, double now);
 
 } // namespace platform

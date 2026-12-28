@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "mods": [
+    {
+      "id": "moon-jump",
+      "on": false
+    },
+    {
+      "id": "smallest"
+    },
+    {
+      "id": "shared-menu",
+      "on": true
+    }
+  ]
+}

@@ -1,9 +1,5 @@
-#include "screen.h"
+#include "screen_parts.h"
 
-#include "card_load.h"
-#include "clock.h"
-#include "drawing_thread.h"
-#include "graphics.h"
 #include "hardware.h"
 #include "log.h"
 #include "memory.h"
@@ -11,34 +7,21 @@
 
 #include "display.h"
 #include "oddities.h" // common/
-#include "tests/png.h"
+#include "png.h"
 #include "vector_programs.h"
-#include "window/pacer.h"
-#include "window/presenter.h"
-#include "window/window.h"
 
 #include <windows.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cstring>
-#include <future>
-#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
-#include <thread>
 
 namespace ae3 {
 namespace {
 
 using Microsoft::WRL::ComPtr;
-
-constexpr const wchar_t *title = L"Ape Escape 3";
-constexpr std::uint32_t columns = 512; // of the game's picture
-constexpr std::uint32_t lines(const Screen::Options &options) { return options.pal ? 512 : 448; }
-
-constexpr double width_of(renderer::Form form) { return form == renderer::Form::wide ? 16.0 / 9 : 4.0 / 3; }
 
 renderer::Image read_back(ID3D11Device *device, ID3D11Texture2D *texture)
 {
@@ -84,8 +67,10 @@ renderer::Image half(const renderer::Image &of)
     return to;
 }
 
+} // namespace
+
 // A picture that cannot be kept, for example on a full disk, is no reason to end a game.
-void keep(ID3D11Device *device, ID3D11Texture2D *texture, const std::filesystem::path &file, bool smaller)
+void Screen::Parts::keep(ID3D11Device *device, ID3D11Texture2D *texture, const std::filesystem::path &file, bool smaller)
 {
     try {
         const auto image = read_back(device, texture);
@@ -97,6 +82,7 @@ void keep(ID3D11Device *device, ID3D11Texture2D *texture, const std::filesystem:
     }
 }
 
+namespace {
 std::wstring wide(const std::string &utf8)
 {
     std::wstring text(static_cast<std::size_t>(MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0)), L'\0');
@@ -104,191 +90,54 @@ std::wstring wide(const std::string &utf8)
     return text;
 }
 
-class WindowThread {
-public:
-    WindowThread(const renderer::Window::Options &options, bool full_screen)
-    {
-        std::promise<renderer::Window *> made;
-        auto waiting = made.get_future();
-        thread_ = std::thread([this, options, full_screen, &made] {
-            std::optional<renderer::Window> window;
-            try {
-                window.emplace(options);
-            } catch (...) {
-                return made.set_exception(std::current_exception());
-            }
-            window->events.screens_changed = [this] { screens_changed = true; };
-            window->events.key = [this](unsigned key, bool repeated) {
-                if (key == VK_F9 && !repeated)
-                    marks++;
-            };
-            made.set_value(&*window); // and `made` is gone
-            run(*window, full_screen);
-        });
-        try {
-            window_ = waiting.get();
-        } catch (...) {
-            thread_.join();
-            throw;
-        }
-    }
-    ~WindowThread()
-    {
-        ends_ = true;
-        wake();
-        thread_.join();
-    }
-    renderer::Window &window() { return *window_; }
-    bool closed() const { return closed_; }
-    void show() { shows_ = true, wake(); }
-    void set_form(renderer::Form form) { form_ = form, wake(); }
-    void set_title(std::wstring text)
-    {
-        {
-            const std::lock_guard hold(lock_);
-            title_ = std::move(text);
-        }
-        wake();
-    }
-    void set_notice(std::wstring text)
-    {
-        {
-            const std::lock_guard hold(lock_);
-            if (text == last_notice_)
-                return;
-            last_notice_ = text;
-            notice_ = std::move(text);
-        }
-        wake();
-    }
-    std::atomic<bool> screens_changed{false};
-    std::atomic<unsigned> marks{0}; // how often the player has pressed F9
-
-private:
-    void wake() { PostMessageW(window_->handle(), WM_NULL, 0, 0); }
-    void run(renderer::Window &window, bool full_screen)
-    {
-        bool shown = false;
-        renderer::Form form = renderer::Form::normal;
-        while (!ends_) {
-            if (!closed_ && !window.pump()) {
-                closed_ = true;
-                ShowWindow(window.handle(), SW_HIDE); // it stays until the swap chain is gone, but the player has seen the last of it
-            }
-            if (shows_ && !std::exchange(shown, true)) {
-                if (full_screen)
-                    window.set_full_screen(true);
-                window.show();
-                SetForegroundWindow(window.handle());
-            }
-            if (const renderer::Form wanted = form_; wanted != form)
-                window.change_form(width_of(std::exchange(form, wanted)), width_of(wanted));
-            std::optional<std::wstring> text, notice;
-            {
-                const std::lock_guard hold(lock_);
-                text.swap(title_);
-                notice.swap(notice_);
-            }
-            if (text)
-                window.set_title(*text);
-            if (notice)
-                window.set_notice(*notice);
-            closed_ ? Sleep(5) : window.wait(100);
-        }
-    }
-
-    std::thread thread_;
-    renderer::Window *window_ = nullptr;
-    std::atomic<bool> closed_{false}, ends_{false}, shows_{false};
-    std::atomic<renderer::Form> form_{renderer::Form::normal};
-    std::mutex lock_;
-    std::optional<std::wstring> title_, notice_;
-    std::wstring last_notice_;
-};
-
 } // namespace
 
-// What belongs to the drawing thread: everything down to `scale`. The game's thread only waits for the screen with the presenter, in a copy of the pointer.
-struct Screen::Parts { // they go in the opposite order
-    explicit Parts(const Options &o)
-        : options(o), window({title, o.width, o.height, o.hidden}, o.full_screen), field(PictureClock::seconds_of_a_field()), pacer(field), refresh(field) {}
-    ~Parts()
-    {
-        try {
-            drawing.run([this] { drawing.around = {}, drawing.rests = {}, load.forget(), backend.reset(), presenter.reset(); }); // on the thread that has used them
-        } catch (const std::exception &) {
-        }
-    }
-    Options options;
-    WindowThread window;
-    renderer::Memory memory;
-    renderer::PaletteMemory palettes{}; // from one backend to the next, and so is this:
-    std::vector<std::uint8_t> download; // a picture that a list has asked for and not fetched yet
-    std::shared_ptr<renderer::Presenter> presenter;
-    std::unique_ptr<renderer::Direct3D11> backend;
-    CardLoad load;
-    Fineness fineness{PictureClock::seconds_of_a_field()}; // for a scale that nobody has set
-    double card_time = 0, card_longest = 0; // seconds that the card has worked
-    double card_now = 1;                    // for one of the last fields; long, as long as it has not said anything
-    std::uint64_t card_fields = 0;          // for so many fields
-    std::string card;
-    bool shown = false;
-    unsigned scale = 0, wanted = 0; // wanted: what the window needs
-    unsigned most_scale = renderer::Direct3D11::highest_scale; // less when the card has had no room for more
-    std::uint64_t card_number = 0; // renderer::card_of(): 0 if the processor draws
-    bool had_card = false;         // at the start: one that can be used here
-    bool looks_for_better = false; // after a loss, until the best card draws again
-    unsigned returns = 0;          // to a better one
-    double looked = 0, trouble = 0; // when: for a better card, and when Direct3D has refused something
-    unsigned troubles = 0;          // in the last seconds
-    renderer::Form drawn_form = renderer::Form::normal; // of the picture that is drawn
+Screen::Parts::Parts(const Options &o)
+    : options(o), owner(std::make_shared<WindowThread>(renderer::Window::Options{Parts::title, o.width, o.height, o.hidden}, o.full_screen)),
+      window(*owner)
+{
+    window.menu(false, game.menu.values);
+}
 
-    std::mutex lock; // for `presenter`
-    std::shared_ptr<renderer::Presenter> presenter_now()
-    {
-        const std::lock_guard hold(lock);
-        return presenter;
-    }
-    std::atomic<bool> new_device{false}, looks_for_card{false}, waits_for_player{false}, loses{false}; // loses: for a test
-    std::atomic<std::uint64_t> read_backs{0}; // how often the processor has waited for the card
+Screen::Parts::Game::Game(Parts &parts)
+    : p(parts), show_speed(p.options.show_speed), way_to_player(p.options.way_to_player), pacer(p.field),
+      menu(p.options.player ? *p.options.player : platform::Settings{}), file(p.options.menu_file)
+{
+    menu.version = p.options.version;
+    menu.mods = p.options.mods;
+    menu.mod_folders = p.options.mod_folders;
+}
 
-    const double field; // seconds
-    renderer::Pacer pacer;
-    renderer::Reserve reserve;
-    std::atomic<double> refresh; // seconds
-    unsigned due = 1; // fields that the game may still run before it has to ask for a refresh
-    double due_since = 0; // the refresh for which they are due
-    double began = 0; // when the game has begun with this field
-    double told = 0;
-    std::uint64_t told_field = 0;
-    unsigned marks = 0;
-    renderer::Form form = renderer::Form::normal; // as the game is set
-    Graphics::Ticket field_end = 0; // the last list or picture that the field before has posted
-    struct Asked { // a picture: its place among the lists, and its number for the drawing thread, which is known when the lists before it are done
-        Graphics::Ticket ticket = 0;
-        std::size_t work = 0;
-    };
-    std::array<Asked, 4> asked; // the last ones
-    std::uint64_t asked_count = 0;
-    std::atomic<std::uint64_t> done_count{0}; // so many of them are on their way to the screen, or left out
-    DrawingThread drawing; // the first to go
-};
+std::shared_ptr<renderer::Presenter> Screen::Parts::Game::presenter_now() const
+{
+    const std::lock_guard hold(p.both.lock);
+    return p.card.presenter;
+}
+
+Screen::Parts::~Parts()
+{
+    try {
+        drawing.run([this] { drawing.around = {}, drawing.rests = {}, card.load.forget(), card.ink.reset(), card.backend.reset(), card.presenter.reset(); });
+    } catch (const std::exception &) {
+    }
+}
 
 Screen::Screen(const Options &options) : parts_(std::make_unique<Parts>(options))
 {
     if (!options.pictures.empty())
         std::filesystem::create_directories(options.pictures);
     parts_->drawing.run([this] {
-        make_device(false);
+        parts_->card.make_device(false);
         parts_->drawing.around = [&p = *parts_](bool begins) {
-            if (p.backend)
-                begins ? p.load.work_begins(p.presenter->device()) : p.load.work_ends();
+            if (p.card.backend)
+                begins ? p.card.load.work_begins(p.card.presenter->device()) : p.card.load.work_ends();
         };
-        parts_->drawing.rests = [&p = *parts_] { p.load.no_more_work(); };
+        parts_->drawing.rests = [&p = *parts_] { p.card.load.no_more_work(); };
     });
     graphics.use(parts_->drawing, [jacket = options.kei_jacket](std::span<std::uint8_t> data, renderer::Packets &packets) {
         return std::make_unique<renderer::VectorPrograms>(std::span<const std::uint8_t>(), data, packets, jacket);
     }, false); // with a thread: field() calls reach()
+    parts_->extra.start(options);
     hardware.on_field([this] { field(); });
 }
 Screen::~Screen()
@@ -307,185 +156,120 @@ Screen::~Screen()
             std::rethrow_exception(problem);
     });
     said([this] { parts_->drawing.run([] {}); }); // and the last picture is on its way, with the times that are told below
-    if (const Parts &p = *parts_; p.card_fields)
-        tell("The graphics card has worked %.2f ms for a field, the longest %.1f, at the end with %u times the game's resolution", p.card_time / static_cast<double>(p.card_fields) * 1000,
-             p.card_longest * 1000, p.scale);
+    parts_->extra.report();
+    if (const Parts &p = *parts_; p.card.card_fields)
+        tell("The graphics card has worked %.2f ms for a field, the longest %.1f, at the end with %u times the game's resolution", p.card.card_time / static_cast<double>(p.card.card_fields) * 1000,
+             p.card.card_longest * 1000, p.card.scale);
 }
 
-bool Screen::closed() const { return parts_->window.closed(); }
+void Screen::stop_observing()
+{
+    if (parts_->extra.between) parts_->extra.between->observe(false);
+}
+bool Screen::closed() const { return parts_->window.closed() || parts_->both.closing || start_again(); }
+bool Screen::start_again() const { return parts_->both.start_again; }
+std::shared_ptr<void> Screen::keep_window() const { return parts_->owner; }
+// Put a change between the same lists as the pictures, without waiting for the drawing thread.
+void Screen::set_look(const renderer::Look &look)
+{
+    graphics.post([&p = *parts_, look] { p.drawing.later([&p, look] { p.card.look = look; }); });
+}
+void Screen::set_slanted(bool on)
+{
+    graphics.post([&p = *parts_, on] {
+        p.drawing.later([&p, on] {
+            p.card.slanted = on;
+            if (p.card.backend)
+                p.card.backend->set_slanted(on ? Card::finest_ground : 0);
+        });
+    });
+}
 void Screen::on_drawing_thread(std::function<void()> work)
 {
     graphics.wait();
     parts_->drawing.run(std::move(work));
 }
-bool Screen::looks_for_card() const { return parts_->looks_for_card; }
-bool Screen::waits_for_player() const { return parts_->waits_for_player; }
+bool Screen::looks_for_card() const { return parts_->both.looks_for_card; }
+bool Screen::waits_for_player() const { return parts_->both.waits_for_player; }
 void Screen::say(const std::string &text) { parts_->window.set_notice(wide(text)); }
-
-// Also after a loss of the device. While a driver is replaced there is no card for some seconds.
-void Screen::make_device(bool again)
-{
-    Parts &p = *parts_;
-    if (p.backend)
-        p.palettes = p.backend->palettes(), p.download = p.backend->finish_download();
-    const auto drop = [&p] {
-        p.drawing.to = nullptr;
-        p.load.forget();
-        p.backend.reset();
-        const std::lock_guard hold(p.lock);
-        p.presenter.reset();
-    };
-    drop();
-    for (int attempt = 0;; attempt++) {
-        try {
-            const auto device = renderer::make_best_device(again && attempt < 20, p.options.card);
-            auto made = std::make_shared<renderer::Presenter>(p.window.window(), device);
-            {
-                const std::lock_guard hold(p.lock);
-                p.presenter = std::move(made);
-            }
-            p.card = renderer::name_of(device.Get());
-            p.card_number = renderer::card_of(device.Get());
-            p.had_card |= p.card_number != 0;
-            p.looks_for_better = again && p.had_card;
-            p.fineness.new_card(again || !p.card_number || renderer::is_integrated(device.Get())); // a card that was lost may have had too much to do
-            p.card_now = 1;
-            p.looked = renderer::Presenter::now();
-            p.scale = 0;
-            fit_scale();
-            p.new_device = true;
-            tell("The graphics card: %s, %u times the game's resolution", p.card.c_str(), p.scale);
-            const auto there = renderer::names_of_cards();
-            for (const std::string &name : there)
-                if (there.size() > 1 || name != p.card)
-                    tell("  There is: %s", name.c_str());
-            if (!there.empty() && p.options.card != renderer::processor && !renderer::is_card(there[renderer::choose_card(there, p.options.card)], p.options.card))
-                tell("No card has \"%s\" in its name, so the fastest one draws", p.options.card.c_str());
-            return;
-        } catch (const std::exception &) {
-            drop();
-            if (!again || attempt == 24)
-                throw;
-            Sleep(500);
-        }
-    }
-}
-
-// At least one point for each pixel of the window. Finer than that would only cost time.
-void Screen::fit_scale()
-{
-    Parts &p = *parts_;
-    unsigned wanted = p.options.scale;
-    if (!wanted) {
-        const auto shown = renderer::television(p.window.window().width(), p.window.window().height(), p.drawn_form);
-        const std::uint32_t down = lines(p.options);
-        wanted = std::clamp(std::max((shown.height + down - 1) / down, (shown.width + columns - 1) / columns), 1u, renderer::Direct3D11::highest_scale);
-        p.wanted = wanted;
-        wanted = std::min(wanted, p.fineness.most());
-    }
-    if (p.looks_for_better && !p.card_number) // the processor draws for a moment, and that is slow enough
-        wanted = 1;
-    wanted = std::min(wanted, p.most_scale);
-    if (wanted == p.scale)
-        return;
-    const bool resizing = p.backend != nullptr;
-    if (resizing) {
-        p.backend->write_back();
-        p.palettes = p.backend->palettes();
-        p.download = p.backend->finish_download();
-        p.drawing.to = nullptr; // if the next line fails, there is none
-        p.backend.reset();
-        p.scale = 0;
-    }
-    p.backend = std::make_unique<renderer::Direct3D11>(p.presenter->device(), p.memory, wanted, false);
-    p.backend->set_palettes(p.palettes);
-    if (!p.download.empty())
-        p.backend->set_download(std::exchange(p.download, {}));
-    p.drawing.to = p.backend.get();
-    p.scale = wanted;
-    if (resizing)
-        tell("The picture is drawn with %u times the game's resolution now", wanted);
-}
 
 // On the drawing thread. The registers say which part of the memory is shown: PMODE, SMODE1, SMODE2, SRFSH, SYNCH1, SYNCH2, SYNCV, DISPFB1, DISPLAY1,
 // DISPFB2, DISPLAY2. All of it by value: the game's thread is in the next field already. `late`: when this one began, the next was due as well.
-void Screen::draw(bool shows, bool late, const std::array<std::uint64_t, 15> &r, bool second_field, renderer::Form form, const std::filesystem::path &file)
+// `again`: a picture under the menu, while the game stands still. This is no field, so nothing may count it or judge the card by it.
+void Screen::draw(bool shows, bool late, const std::array<std::uint64_t, 15> &r, bool second_field, renderer::Form form,
+                  const std::filesystem::path &file, const renderer::Overlay &overlay, bool again)
 {
     Parts &p = *parts_;
-    if (!p.backend) // no device could be made, and the game's thread is about to hear of it
+    if (!p.card.backend) // no device could be made, and the game's thread is about to hear of it
         return;
-    p.drawn_form = form;
+    p.card.drawn_form = form;
     const bool saves = !file.empty(), minimized = p.window.window().minimized();
-    const auto begin_again = [&] {
-        p.looks_for_card = true;
-        make_device(true);
-        p.looks_for_card = false;
-    };
+    if (again && minimized)
+        return;
     try {
-        // While a driver was replaced, another card or the processor may have taken over. The game goes back to the best one as soon as that is there.
-        if (constexpr double between = 5; p.looks_for_better && renderer::Presenter::now() - p.looked > between) {
-            p.looked = renderer::Presenter::now();
-            const std::uint64_t best = renderer::best_card(p.options.card);
-            if (best && best != p.card_number && p.returns++ < 10)
-                throw renderer::DeviceLost("a better one is there again");
-            p.looks_for_better = !best;
-        }
-        if (p.loses.exchange(false))
-            throw renderer::DeviceLost("as the test wants it");
-        const auto done = p.backend->take_counts();
-        p.read_backs += done.read_backs;
+        p.card.check();
+        const auto done = again ? renderer::Direct3D11::Counts{} : p.card.backend->take_counts();
+        p.both.read_backs += done.read_backs;
         const auto end_of_field = [&] { // the card gets no further behind, also where nothing is shown
-            const auto earlier = p.load.field_ends(p.presenter->device(), {.scale = p.scale, .draws = done.draws, .late = late, .seen = !minimized});
-            if (earlier.seconds >= 0) {
-                p.card_time += earlier.seconds, p.card_fields++, p.card_now = earlier.seconds;
-                p.card_longest = std::max(p.card_longest, earlier.seconds);
+            const auto earlier = p.card.load.field_ends(p.card.presenter->device(), {.scale = again ? 0 : p.card.scale, .draws = done.draws, .late = late, .seen = !minimized});
+            if (earlier.scale && earlier.seconds >= 0) {
+                p.card.card_time += earlier.seconds, p.card.card_fields++, p.card.card_now = earlier.seconds;
+                p.card.card_longest = std::max(p.card.card_longest, earlier.seconds);
             }
-            if (p.options.scale)
+            if (p.card.requested)
                 return;
-            p.fineness.done(earlier);
-            p.fineness.ends(done.draws, p.wanted, !minimized);
-            if (p.fineness.most() > p.scale && !minimized) // now, while there is nothing to draw: the next field can be the first of a stage
-                fit_scale();
+            p.card.fineness.draws_twice(p.extra.between && p.both.refresh < 1.0 / 110); // where more pictures are to come
+            p.card.fineness.done(earlier);
+            if (again)
+                return;
+            p.card.fineness.ends(done.draws, p.card.wanted, !minimized);
+            if (p.card.fineness.most() > p.card.scale && !minimized) // now, while there is nothing to draw: the next field can be the first of a stage
+                p.card.fit_scale();
         };
         if (!shows || (minimized && !saves)) {
-            p.backend->not_shown();
+            p.card.backend->not_shown();
             return end_of_field();
         }
-        p.load.work_ends(); // from here on the card may have to wait for the screen, and that says nothing about how fast it is
-        fit_scale();
-        const auto surface = p.presenter->begin(form);
-        p.reserve.waited(p.presenter->waited(), p.card_now, p.refresh);
+        p.card.load.work_ends(); // from here on the card may have to wait for the screen, and that says nothing about how fast it is
+        if (!again) // a coarser or finer picture has to be drawn by the game first
+            p.card.fit_scale();
+        if (p.extra.between) p.extra.queue();
+        const auto surface = p.card.presenter->begin(form);
+        if (!again) {
+            p.both.reserve.waited(p.card.presenter->waited(), p.card.card_now, p.both.refresh);
+            if (p.extra.between) p.extra.true_picture();
+        }
         if (r[0] & 3) { // a circuit is switched on: before the game's first picture there is nothing to show
             auto display = renderer::decode_display({r[0], r[2], r[7], r[8], r[9], r[10], p.options.pal});
             display.second_field = second_field;
-            p.backend->show(display, surface.view, surface.picture);
+            if (saves) {
+                p.card.backend->capture(display, surface.view, surface.picture);
+                p.keep(p.card.presenter->device(), surface.texture, file, file.parent_path() == p.options.marks);
+            }
+            if (saves && p.card.look.usual() && !p.card.slanted)
+                p.card.backend->not_shown(); // the clean picture is already on the surface
+            else if (again)
+                p.card.backend->show_again(display, surface.view, surface.picture, p.card.look);
+            else
+                p.card.backend->show(display, surface.view, surface.picture, p.card.look);
+            if (const std::string problem = p.card.backend->slanted_problem(); !problem.empty()) {
+                p.card.slanted = false; // until the player asks for it again
+                p.both.refuses_slanted = true;
+                tell("The card cannot draw smoother ground as well, so it is off now: %s", problem.c_str());
+            }
         }
-        if (saves)
-            keep(p.presenter->device(), surface.texture, file, file.parent_path() == p.options.marks);
-        p.presenter->present(p.options.hidden);
-        if (!p.options.hidden && !std::exchange(p.shown, true))
+        else if (saves) // the black screen before the first picture
+            p.keep(p.card.presenter->device(), surface.texture, file, file.parent_path() == p.options.marks);
+        p.card.paint(overlay, surface.view);
+        p.card.presenter->present(p.options.hidden);
+        if (!p.options.hidden && !std::exchange(p.card.shown, true))
             p.window.show();
         end_of_field();
     } catch (const renderer::DeviceLost &problem) {
         tell("The graphics card is gone (%s). It is looked for again", problem.what());
-        begin_again();
+        p.card.begin_again();
     } catch (const std::exception &problem) {
-        // Direct3D refuses something, although the card is there. A device made anew forgets what was wrong with the old one, and where there is no room a smaller
-        // picture needs less. If neither helps for a quarter of a minute, the game ends with what Direct3D has said.
-        constexpr unsigned tries = 30, at_once = 8;
-        const double now = renderer::Presenter::now();
-        if (now - std::exchange(p.trouble, now) > 10)
-            p.troubles = 0;
-        if (oddities.strict() || ++p.troubles > tries)
-            throw;
-        if (dynamic_cast<const renderer::NoRoom *>(&problem) && p.scale > 1)
-            p.most_scale = p.scale - 1;
-        tell("The picture could not be drawn: %s. Once more from the beginning", problem.what());
-        if (p.troubles > at_once) {
-            p.looks_for_card = true; // no time that counts
-            Sleep(500);
-        }
-        begin_again();
+        p.card.recover(problem);
     }
 }
 
@@ -493,11 +277,11 @@ void Screen::draw(bool shows, bool late, const std::array<std::uint64_t, 15> &r,
 void Screen::show_later(std::function<void()> work)
 {
     Parts &p = *parts_;
-    Parts::Asked &place = p.asked[p.asked_count++ % p.asked.size()];
+    Parts::Game::Asked &place = p.game.asked[p.game.asked_count++ % p.game.asked.size()];
     place.ticket = graphics.post([&p, &place, work = std::move(work)] {
         place.work = p.drawing.later([&p, work] {
             work();
-            p.done_count++;
+            p.both.done_count++;
         });
     });
 }
@@ -506,20 +290,20 @@ void Screen::show_later(std::function<void()> work)
 void Screen::wait_for_all_but(std::size_t pictures)
 {
     Parts &p = *parts_;
-    if (p.asked_count <= pictures)
+    if (p.game.asked_count <= pictures)
         return;
-    const Parts::Asked &place = p.asked[(p.asked_count - pictures - 1) % p.asked.size()];
+    const Parts::Game::Asked &place = p.game.asked[(p.game.asked_count - pictures - 1) % p.game.asked.size()];
     graphics.reach(place.ticket);
     p.drawing.wait_for(place.work);
 }
 
-void Screen::set_title(const wchar_t *more) { parts_->window.set_title(std::wstring(title) + L" - " + more); }
+void Screen::set_title(const wchar_t *more) { parts_->window.set_title(std::wstring(Parts::title) + L" - " + more); }
 
 void Screen::wait_for_player()
 {
     Parts &p = *parts_;
     set_title(L"press a button to go on");
-    p.waits_for_player = true;
+    p.both.waits_for_player = true;
     bool let_go = false; // a button that is held already does not count
     while (!let_go || !p.options.pressed()) {
         let_go = let_go || !p.options.pressed();
@@ -527,29 +311,37 @@ void Screen::wait_for_player()
             throw std::runtime_error("the window has been closed");
         Sleep(5);
     }
-    p.waits_for_player = false;
-    p.window.set_title(title);
-    p.pacer.restart();
+    p.both.waits_for_player = false;
+    p.game.menu.say({}, 0);
+    p.window.set_title(Parts::title);
+    p.game.pacer.restart();
+}
+
+bool Screen::second_half(bool next) const
+{
+    const auto film = parts_->options.second_half_of_film ? parts_->options.second_half_of_film(next) : std::nullopt;
+    return film.value_or(((hardware.fields() + next) & 1) != 0);
 }
 
 void Screen::field()
 {
     Parts &p = *parts_;
     speed.field_ends();
-    speed.other_threads(graphics.drawing_time(), p.drawing.time(), p.read_backs);
+    speed.other_threads(graphics.drawing_time(), p.drawing.time(), p.both.read_backs);
     const std::uint64_t field = hardware.fields();
     // The lists of the field before have to be done now. In every field, also where none is shown, because here the game hears of messages from
     // vector programs: that must not depend on how fast this PC is.
-    graphics.reach(p.field_end);
+    graphics.reach(p.game.field_end);
     hardware.take_messages();
-    p.field_end = graphics.posted();
+    p.game.field_end = graphics.posted();
+    if (p.extra.between && p.extra.between->observing()) p.extra.between->next_field();
     std::filesystem::path file; // for the picture, if this one is kept
     if (!p.options.pictures.empty() && field % p.options.every == 0 && field >= p.options.from) {
         file = p.options.pictures / ("field-" + std::to_string(1'000'000 + field).substr(1) + ".png");
         tell("Picture %s", file.filename().string().c_str());
     }
-    if (const unsigned marks = p.window.marks; marks != p.marks) {
-        p.marks = marks;
+    if (const unsigned marks = p.window.marks; marks != p.game.marks) {
+        p.game.marks = marks;
         tell("The player has marked this moment: number %u, field %llu", marks, static_cast<unsigned long long>(field));
         if (!p.options.marks.empty() && file.empty())
             file = p.options.marks / ("mark-" + std::to_string(marks) + "-field-" + std::to_string(field) + ".png");
@@ -558,17 +350,23 @@ void Screen::field()
     // 1 stands for "Widescreen". Then the game shows more at the sides, in as many columns, and counts on a television that makes the picture 16:9.
     const bool is_wide = p.options.screen_size && *at<const std::uint32_t>(p.options.screen_size) == 1;
     const auto form = is_wide ? renderer::Form::wide : renderer::Form::normal;
-    if (form != std::exchange(p.form, form)) {
+    if (form != std::exchange(p.game.form, form)) {
         p.window.set_form(form);
         tell("The picture is %s now, as the game is set", form == renderer::Form::wide ? "16:9" : "4:3");
     }
-    if (p.window.closed())
+    if (p.options.menu_input)
+        wait_for_menu();
+    if (closed())
         throw std::runtime_error("the window has been closed");
     if (p.options.lose_card_at && field == p.options.lose_card_at)
-        p.loses = true;
+        p.both.loses = true;
     bool late = false;
     const auto end = [&](bool shows) {
-        show_later([this, shows, late, registers = hardware.picture_registers(), second = (field & 1) != 0, form, file] { draw(shows, late, registers, second, form, file); });
+        auto overlay = shows ? p.game.menu.draw(p.window.window().width(), p.window.window().height()) : renderer::Overlay{};
+        if (p.extra.between) p.extra.plan(*this, field, form, shows, late, overlay);
+        show_later([this, shows, late, registers = hardware.picture_registers(), second = second_half(), form, file, overlay = std::move(overlay)] {
+            draw(shows, late, registers, second, form, file, overlay, false);
+        });
     };
     if (p.options.hidden) {
         end(saves);
@@ -576,69 +374,83 @@ void Screen::field()
         speed.shown();
         return speed.field_starts();
     }
-    if (p.options.way_to_player) {
-        const double way = p.options.way_to_player();
+    if (p.game.way_to_player) {
+        const double way = p.game.way_to_player();
         if (way < 1) {
+            if (field % 64 == 0) {
+                const int percent = static_cast<int>(way * 100 + 0.5);
+                wchar_t text[64];
+                swprintf_s(text, L"going on from last time: %d %%", percent);
+                set_title(text);
+                p.game.menu.say("Going on from last time: " + std::to_string(percent) + "%"); // in full screen nobody sees the title
+            }
             end(field % 8 == 0 || saves); // a picture now and then
             wait_for_all_but(1);
-            if (field % 64 == 0) {
-                wchar_t text[64];
-                swprintf_s(text, L"going on from last time: %.0f %%", way * 100);
-                set_title(text);
-            }
             speed.shown();
             return speed.field_starts();
         }
-        p.options.way_to_player = {};
+        p.game.way_to_player = {};
+        p.game.menu.say("Press a button to go on.");
         end(true);
         wait_for_all_but(0);
         wait_for_player();
+        p.window.menu(false, p.game.menu.values); // no key from the automatic replay counts here
     }
     // A pointer to the presenter is kept only for a moment: while there is one, a new device gets no swap chain for the window.
     double refresh = p.field;
-    if (const auto presenter = p.presenter_now()) {
+    if (const auto presenter = p.game.presenter_now()) {
         if (p.window.screens_changed.exchange(false))
             presenter->screens_changed();
-        p.refresh = refresh = presenter->refresh();
+        p.both.refresh = refresh = presenter->refresh();
     }
-    if (p.new_device.exchange(false))
-        p.pacer.restart();
-    if (p.due)
-        p.due--;
-    late = p.due && refresh < 1.02 * p.field; // on a slower screen that says nothing: the game always runs some fields there that it cannot show
+    if (p.both.new_device.exchange(false))
+        p.game.pacer.restart();
+    if (p.game.due)
+        p.game.due--;
+    const bool fast = !p.game.pace || p.game.pace > 100; // then a PC may well be behind, and that is no reason for a coarser picture
+    late = !fast && p.game.due && refresh < 1.02 * p.field * 100 / p.game.pace;
     const double done = renderer::Presenter::now();
-    const bool wanted = p.pacer.shows(p.due, refresh, p.done_count != p.asked_count, done - p.due_since, done - p.began);
-    const bool shows = saves || (wanted && !p.reserve.takes_one());
+    // The last of the fields that are due, and where that never comes, because this PC cannot run the game so fast, still 30 pictures in a second
+    const bool wanted = fast ? (p.game.pace && !p.game.due) || done >= p.game.next_show :
+                               p.game.pacer.shows(p.game.due, refresh, p.both.done_count != p.game.asked_count, done - p.game.due_since, done - p.game.began);
+    // Its word is asked for in any case: what it has said while there were pictures in between is about their waits, and must not count afterwards
+    const bool shows = saves || (wanted && (!p.both.reserve.takes_one() || (p.extra.between && p.extra.between->observing())));
+    if (shows) p.game.next_show = done + (p.game.pace ? std::max(refresh, 1. / 30) : refresh);
     end(shows);
     wait_for_all_but(1); // the picture before has to be on its way: never more than one behind
     speed.shown(shows, late);
-    while (!p.due) {
+    while (p.game.pace && !p.game.due) {
         if (p.window.closed())
             throw std::runtime_error("the window has been closed");
         try {
-            if (const auto presenter = p.presenter_now()) {
-                p.due = p.pacer.due(p.due_since = presenter->wait_for_refresh(false), refresh);
+            if (const auto presenter = p.game.presenter_now()) {
+                p.game.due = p.game.pacer.due(p.game.due_since = presenter->wait_for_refresh(false), refresh);
                 continue;
             }
         } catch (const renderer::DeviceLost &) { // the drawing thread notices as well, at its next picture
         }
         constexpr double step = 0.005; // a new device is being made. Until then a clock keeps the game at its speed
         Sleep(static_cast<DWORD>(step * 1000));
-        p.due = p.pacer.due(p.due_since = renderer::Presenter::now(), step);
+        p.game.due = p.game.pacer.due(p.game.due_since = renderer::Presenter::now(), step);
     }
     const double now = renderer::Presenter::now();
-    if (p.options.show_speed && now - p.told > 1) {
-        if (p.told > 0) {
-            const double percent = static_cast<double>(hardware.fields() - p.told_field) * p.field / (now - p.told) * 100;
+    if (p.game.show_speed && now - p.game.told > 1) {
+        if (p.game.told > 0) {
+            const double percent = static_cast<double>(hardware.fields() - p.game.told_field) * p.field / (now - p.game.told) * 100;
             wchar_t text[96];
-            swprintf_s(text, L"%ls - speed %.0f %% - %.1f ms of %.1f", title, percent, speed.recent(), p.field * 1000);
+            if (p.game.pace == 100)
+                swprintf_s(text, L"%ls - speed %.0f %% - %.1f ms of %.1f", Parts::title, percent, speed.recent(), p.field * 1000);
+            else if (p.game.pace)
+                swprintf_s(text, L"%ls - speed %.0f %% of %u %% - %.1f ms of %.1f", Parts::title, percent, p.game.pace, speed.recent(), p.field * 100000 / p.game.pace);
+            else
+                swprintf_s(text, L"%ls - speed %.0f %%, as fast as possible - %.1f ms", Parts::title, percent, speed.recent());
             p.window.set_title(text);
         }
-        p.told = now;
-        p.told_field = hardware.fields();
+        p.game.told = now;
+        p.game.told_field = hardware.fields();
     }
     speed.field_starts();
-    p.began = renderer::Presenter::now();
+    p.game.began = renderer::Presenter::now();
 }
 
 } // namespace ae3

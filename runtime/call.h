@@ -107,11 +107,12 @@ struct Interrupted {
 };
 
 // Makes an entry point that game code can call or jump to, and returns its address. The first one lies at the start of
-// entry_range: it is the one that missing pieces of the game image jump to.
+// entry_range: it is the one that missing pieces of the game image jump to. There is room for 7,936, then it throws.
 Address add_entry(Entry function);
 inline constexpr Address return_door = 8; // behind an entry point: where a function returns to it. A return leaves the stack 8 bytes further than a call
 
-// What game code does at an address of its own. These write 5 bytes, so the pages must be writable.
+// What game code does at an address of its own. These write 5 bytes, so the pages must be writable. At the functions of the game only jumps.h does
+// that.
 void write_jump(Address where, Address to);
 void write_watch(Address where, Entry function); // the entry gets address() == where
 

@@ -17,6 +17,11 @@ using Registers = std::array<std::uint64_t, 0x63>;
 class Packets {
 public:
     explicit Packets(Backend& backend) : backend_(backend) {}
+    // Between complete lists. A partial tag or transfer cannot start a private replay.
+    [[nodiscard]] bool complete() const {
+        return !tags_[0].left && !tags_[1].left && picture_data_.empty() && !points_.count && vertices_.empty();
+    }
+    Packets(Backend& backend, const Packets& source);
 
     // Sets the registers without any of the effects that writing them in a packet has.
     void restore(const Registers& registers);

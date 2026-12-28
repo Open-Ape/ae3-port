@@ -97,6 +97,7 @@ struct Model {
     void sprite();
     void quad();
     void draw(bool generated);
+    bool reaches_out() const;
     void draw_whole(bool generated, int tag_y);
     void draw_clipped(bool generated, int tag_y);
     void clip_triangle(const Corner corners[3], const int saved[10], v4 fog);
@@ -446,7 +447,7 @@ void Model::draw(bool generated)
     panel = jacket && !generated && jacket->panel(data, data.integer(PART, W), data.integer(BATCH, W),
         base + data.integer(BATCH, Z), POSITIONS, matrix(OBJECT_TO_WORLD)) ? jacket : nullptr;
     const int tag_y = (int)bits_of(data[at++], Y);
-    if (data.integer(PART, Y) < 0) draw_clipped(generated, tag_y);
+    if (data.integer(PART, Y) < 0 || (output.moved && reaches_out())) draw_clipped(generated, tag_y);
     else draw_whole(generated, tag_y);
 }
 
@@ -505,6 +506,15 @@ int outside(v4 p)
     const int negative = _mm_movemask_ps((__m128)p);
     static const uint8_t apart[8] = {0, 1, 4, 5, 16, 17, 20, 21}; // bits 0 1 2 go to 0 2 4
     return apart[larger & ~negative & 7] | apart[larger & negative & 7] << 1;
+}
+
+// Only for Output::moved. A strip that is partly behind the camera and is not clipped lies across the whole picture.
+bool Model::reaches_out() const
+{
+    const int n = batch_count(data, "draw", 3), indices = base + data.integer(BATCH, Z);
+    for (int i = 0; i < n; i++)
+        if (outside(data[CLIP + (data.integer(indices + i, X) & 0x7FFF)])) return true;
+    return false;
 }
 
 // A strip of which some triangles reach out of the picture. Those are left out of the strip and drawn one by one.
@@ -682,8 +692,13 @@ void Model::quad()
     data.set(packet, data[GIF_TAG]);
     data.set_integer(packet, X, 4 | 0x8000);
     for (int i = 0; i < 4; i++) {
-        const v4 p = transform(m, data[at + 1 + i]), q = divide(one, 0, p, 3);
-        const v4 place = to_int4(blend(EE_W, mul(p, q), fog_of(fog, q)));
+        const v4 p = transform(m, data[at + 1 + i]), q = divide(one, 0, p, 3), screen = mul(p, q);
+        const v4 place = to_int4(blend(EE_W, screen, fog_of(fog, q)));
+        // The game has only asked for it because all of it was in front of the camera.
+        if (output.moved && (p[3] <= 0 || outside(blend(EE_W, sub(screen, all(2047.0f)), all(2047.0f))) & ~(16 | 32))) {
+            at += 5;
+            return;
+        }
         const int out = packet + 1 + VERTEX_WORDS * i;
         data.set_w(out + FOG_WORD, place);
         data.set_xyz(out + TEXTURE_WORD, mul(v4{s[i], t[i], 1.0f, 0.0f}, q));

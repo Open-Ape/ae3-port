@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "fog-at-the-beach",
+  "name": "Fog at the beach",
+  "version": "1.0.0",
+  "author": "Open-Ape",
+  "about": "Fog lies over the beginning of the first stage.",
+  "game": "ape-escape-3",
+  "changes": "play"            // a file of the game can change what happens, so this is never "look"
+}

@@ -26,7 +26,8 @@ extern Clock console_time;
 class PictureClock {
 public:
     enum class Standard : std::uint32_t { ntsc = 2, pal = 3 }; // the numbers of the kernel call SetGsCrt
-    static void set(Standard standard); // before the game starts: every field counts from the beginning
+    // PAL at 60 keeps the European line count, blanking proportion and SetGsCrt mode. Only the frequency changes.
+    static void set(Standard standard, bool sixty = false); // before the game starts
     static Standard standard() { return now_.standard; }
 
     static std::uint64_t field_start(std::uint64_t field) { return field * now_.five_fields / 5; }
@@ -45,8 +46,9 @@ private:
     };
     static constexpr Form ntsc{Standard::ntsc, 24'600'576, 24'600'576 * 45 / (5 * 525), 2625, 3600, 1001.0 / 60000}; // 5 * 294,912,000 * 1,001 / 60,000
     static constexpr Form pal{Standard::pal, 29'491'200, 29'491'200 * 49 / (5 * 625), 3125, 3000, 1.0 / 50};
+    static constexpr Form pal60{Standard::pal, ntsc.five_fields, ntsc.five_fields * 49 / (5 * 625), pal.lines, ntsc.minute, ntsc.seconds};
     static inline Form now_ = ntsc;
 };
-inline void PictureClock::set(Standard standard) { now_ = standard == Standard::pal ? pal : ntsc; }
+inline void PictureClock::set(Standard standard, bool sixty) { now_ = standard == Standard::pal ? (sixty ? pal60 : pal) : ntsc; }
 
 } // namespace ae3

@@ -21,7 +21,7 @@
     "program": ["ae3-port.exe"],
     "args": ["--settings", "{data}/ae3-port.ini", "--disc", "{input:game}"]
   },
-  "saves": ["{data}/cards"],
+  "saves": ["{data}/cards", "{data}/cards with mods"],
   "config": [
     {
       "id": "main",
@@ -71,7 +71,11 @@
     { "id": "logs", "label": "Open Logs Folder", "help": "One folder for each start. The newest one belongs to a report.", "open": "logs" }
   ],
   "exit_codes": {
-    "1": "ae3-port could not start or go on. It has said why in a window of its own."
+    "1": "ae3-port could not start or go on. It has said why in a window of its own.",
+    "2": "ae3-port could not reserve the memory it needs. It has said why in a window of its own.",
+    "3": "The game stopped. ae3-port has said why in a window of its own. Start it again to see if you can go on from there.",
+    "4": "ae3-port stopped because of an error in the program. Start it again to see if you can go on from there.",
+    "5": "ae3-port stopped responding. Start it again to see if you can go on from there."
   },
   "system": {
     "windows": { "version": "10.0.18363", "graphics": { "d3d11": "11_0" } },

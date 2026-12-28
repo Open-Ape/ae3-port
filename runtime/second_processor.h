@@ -7,8 +7,10 @@
 // later, when the clock has gone far enough. So a run can be repeated exactly.
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ae3 {
@@ -90,6 +92,36 @@ public:
 
     virtual Pad pad(unsigned port) = 0; // 0 and 1
     virtual void rumble(unsigned port, bool small, std::uint8_t large) = 0;
+
+    // Files that lie over the archive of the disc: those of mods. The services ask here before they look into the table of the disc. Without mods there are
+    // none, and everything is as on the disc alone.
+    struct AddedFile {
+        std::int32_t handle;        // from first_added_handle on, where the table of the disc never gets
+        std::uint32_t sector, size; // read_disc() has its contents from this sector on; the size is in bytes
+    };
+    static constexpr std::int32_t first_added_handle = 0x40000;
+    virtual std::optional<AddedFile> added_file(std::string_view path) // the whole path without a slash in front: debug/us/etc/charselect/ui.pck.sz
+    {
+        (void)path;
+        return {};
+    }
+    virtual std::optional<AddedFile> added_file(std::int32_t handle)
+    {
+        (void)handle;
+        return {};
+    }
+    virtual std::string_view added_name(std::int32_t handle) // its path, as above. Empty: there is none with this handle
+    {
+        (void)handle;
+        return {};
+    }
+    // The handles of the files in this directory of the archive that the disc does not have, for a program that lists it. Files of the disc keep their place.
+    // `directory` has no slash at either end: debug/us/stage/my_area. If the disc does not have it at all, these are all its files.
+    virtual std::span<const std::int32_t> added_in(std::string_view directory)
+    {
+        (void)directory;
+        return {};
+    }
 
     // Main memory of the game, for services that fetch data themselves (what is written to a memory card). False: not there.
     virtual bool read_main(std::uint32_t address, std::span<std::uint8_t> to)

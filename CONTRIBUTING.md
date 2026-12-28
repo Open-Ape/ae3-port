@@ -20,6 +20,8 @@ something large, so that nobody does the same thing twice. Read [LEGAL.md](LEGAL
 | Something around the game: picture, sound, disc, controllers, time | The part with that name |
 | The original does it as well | `docs/original-mistakes.md`. The port keeps it |
 
+What should be another game than the original is a mod and not a correction. [Anybody can make one](docs/mods/README.md), without changing anything here.
+
 ## Rules
 
 - **No guessing.** What is not known is called unknown, in the code too, and stops with a message instead of inventing a result.

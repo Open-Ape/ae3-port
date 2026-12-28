@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "id": "words-of-another-form",
+  "name": "Words of another form",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "words": 5
+}

@@ -1,0 +1,7 @@
+{
+  "format": 1,
+  "id": "broken-name-with-a-line-break",
+  "name": "Two\nlines",
+  "version": "1.0.0",
+  "game": "ape-escape-3"
+}

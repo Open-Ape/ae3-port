@@ -7,8 +7,12 @@
 namespace platform {
 
 struct Force { // of the two motors, as the game orders it
-    bool small = false;
-    std::uint8_t large = 0;
+    std::uint8_t small = 0, large = 0;
+    Force() = default;
+    // The console's small motor only knows on and off. Today's motors can all take a strength.
+    Force(bool on, std::uint8_t strength, unsigned percent = 100)
+        : small(static_cast<std::uint8_t>(on ? (255 * percent + 50) / 100 : 0)),
+          large(static_cast<std::uint8_t>((strength * percent + 50) / 100)) {}
     bool operator==(const Force&) const = default;
 };
 

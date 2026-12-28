@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "id": "disc-european-and-japanese",
+  "name": "Disc european and japanese",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "discs": [
+    "eu",
+    "jp"
+  ]
+}

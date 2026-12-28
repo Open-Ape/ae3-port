@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "id": "camera-stick",
+  "name": "Modern camera",
+  "version": "1.0.0",
+  "author": "Open-Ape",
+  "game": "ape-escape-3",
+  "changes": "play",
+  "about": "Look around with the right stick. R1 jumps, R2 uses your gadget. Time Attack shows new best times but does not save them in your normal saves.",
+  "settings": [
+    {
+      "key": "controls", "kind": "choice", "name": "Controls", "usual": "modern",
+      "choices": [["modern", "Modern"], ["original", "Original"]],
+      "about": "Names follow your layout in Controls. Original keeps the game's buttons and changes only camera speed and direction."
+    },
+    {
+      "key": "horizontal", "kind": "number", "name": "Speed left and right",
+      "from": 0.25, "to": 2, "step": 0.05, "usual": 1
+    },
+    {
+      "key": "vertical", "kind": "number", "name": "Speed up and down",
+      "about": "To reverse up and down, use the camera option in the game.",
+      "from": 0.25, "to": 2, "step": 0.05, "usual": 1
+    },
+    {
+      "key": "reverse", "kind": "tick", "name": "Reverse horizontal camera", "usual": false,
+      "about": "Reverses the directional buttons, left stick aiming and Modern right stick camera. Gadgets keep their direction."
+    },
+    {
+      "key": "return", "kind": "choice", "name": "The camera comes back by itself", "usual": "delay",
+      "choices": [["original", "As in the original"], ["delay", "After a moment"], ["never", "Never"]]
+    },
+    {
+      "key": "gadget", "kind": "choice", "name": "Gadget with R2", "usual": "swing",
+      "choices": [["swing", "Swing where I walk, or hold R2 and use the right stick"], ["stick", "Only when I hold R2 and move the right stick"]],
+      "about": "For right stick lessons, center it, hold R2, then move it. If already looking, keep aiming until you center it."
+    }
+  ]
+}

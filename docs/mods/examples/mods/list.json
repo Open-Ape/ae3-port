@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "mods": [
+    {
+      "id": "shared-menu",
+      "on": true
+    },
+    {
+      "id": "smallest",
+      "on": true
+    },
+    {
+      "id": "old-menu",
+      "on": false
+    },
+    {
+      "id": "not-with-the-shared-menu",
+      "on": false
+    },
+    {
+      "id": "test-version",
+      "on": true
+    },
+    {
+      "id": "needs-each-other-one",
+      "on": true
+    },
+    {
+      "id": "needs-each-other-two",
+      "on": true
+    },
+    {
+      "id": "disc-japanese",
+      "on": true
+    }
+  ]
+}

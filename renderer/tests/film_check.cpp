@@ -397,7 +397,7 @@ struct Field { // what one field has cost
     std::uint32_t field = 0;
     std::size_t number = 0;
     double calls = 0, wait = 0; // ms: the processor's time in the backend, and then until the card is done
-    Direct3D11::Counts counts;
+    Direct3D11::Counts counts{};
     std::array<std::uint64_t, 4> made{}, dropped{};
     [[nodiscard]] double time() const { return calls + wait; }
 };

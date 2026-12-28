@@ -6,6 +6,7 @@
 // Its first line says that the game is loaded: without it, the image is broken and no other worker would do better.
 #include "faults.h"
 #include "image.h"
+#include "jumps.h"
 #include "page.h"
 #include "replay.h"
 
@@ -89,9 +90,10 @@ public:
         ae3::load_image(o.image / "game.elf", map_);
         ae3::load_program(o.program);
         ae3::clear_code(map_);
+        ae3::Jumps jumps(map_);
         for (const ae3::Function &f : map_.functions)
-            ae3::write_watch(f.address, board::Board::called_by_game);
-        ae3::close_jumps(map_);
+            jumps.watch(f.address, board::Board::called_by_game);
+        jumps.write_all();
         ae3::add_entry([](ae3::GameCall &call) { // the first entry point: missing pieces of the image come here with their name
             ae3::stop_game(call, ae3::Fault::Kind::missing_piece, "needs " + std::string(ae3::at<const char>(call.integers[0])));
         });

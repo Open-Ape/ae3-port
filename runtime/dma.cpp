@@ -28,7 +28,7 @@ std::uint8_t *memory_at(std::uint32_t address) // as a channel writes it: bit 31
     if (address & 0x80000000)
         return at(scratchpad.start + (address & 0x3FF0));
     address &= 0x07FFFFF0;
-    if (!ram.contains(address) && !stack_range.contains(address)) { // variables of a function lie on the game's stacks
+    if (!ram.contains(address) && !stack_range.contains(address) && !drawing_memory().contains(address)) { // variables of a function lie on the game's stacks
         // The console reports a mistake of the bus and stops the channel. Here zeros come from there, and what goes there is gone.
         static std::uint8_t nowhere[16];
         odd("starts a transfer with an address where no memory is");

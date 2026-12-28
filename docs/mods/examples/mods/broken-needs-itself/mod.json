@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "broken-needs-itself",
+  "name": "Broken needs itself",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "needs": [
+    {
+      "id": "broken-needs-itself"
+    }
+  ]
+}

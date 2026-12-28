@@ -1,9 +1,9 @@
-"""build.py: from a clone of this repository to a finished port in build/ae3-port/, on Windows.
+"""build.py: from a clone of this repository to a finished port in build/ae3-port/, on Windows, and to the kit for makers of mods in build/ae3-modkit/.
 
-    python build.py                          the program and the compiled game, for the discs of all three regions
+    python build.py                          the program and the compiled game, for the discs of all three regions, the kit and the port's own mods
     python build.py --only program           one of the two: program, game
     python build.py --disc SCUS_975.01       the game for one disc only: SCUS_975.01 (American), SCES_536.42 (European), SCPS_150.96 (Japanese)
-    python build.py --test                   runs the tests of the program and of the game build as well
+    python build.py --test                   runs the tests of the program, of the game build and of the kit as well
     python build.py --jobs 8                 compilers at the same time; as many as the PC has processors by default
     python build.py --decomp <clone>         a clone of ae3-decomp that is there already
 
@@ -24,6 +24,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 import for_wine  # noqa: E402
 
 DISCS = ("SCUS_975.01", "SCES_536.42", "SCPS_150.96")  # the names of the program on them
+GAME = ("game.elf", "game.json", "moments.o")  # what the program needs of each compiled game
+FACTS = "facts.json.xz"  # what the kit needs of it, and tools/release.py
 CLANG = "23.1.5"  # the version of the downloads and of the checks on GitHub; another one gives the game image other bytes
 
 
@@ -97,6 +99,19 @@ def game(options):
         yield disc, BUILD / "game" / ("image" if disc == DISCS[0] else f"image-{disc}")
 
 
+def mods(options, images, finished):
+    """The kit, and the port's own mods built with it. It compares a mod with all three versions of the game, so it needs all of them."""
+    if missing := [disc for disc in DISCS if not (images / disc / FACTS).is_file()]:
+        print(f"\nnote: the kit for makers of mods and the port's own mods are not made: they need the game for {', '.join(missing)} too")
+        return
+    commit = json.loads((ROOT / "decomp.lock").read_text(encoding="utf-8"))["commit"]
+    environment = {**os.environ, "GAMEBUILD_LLVM": str(llvm())}
+    run("the kit for makers of mods, and the port's own mods", [sys.executable, ROOT / "tools/make_modkit.py", "--image", images, "--decomp", BUILD / "game" / f"decomp-{commit[:8]}",
+                                                                "--out", BUILD / "ae3-modkit", "--mods", finished / "mods"], env=environment)
+    if options.test:
+        run("the kit: tests", [sys.executable, "-m", "unittest", "discover", "-s", "modkit/tests", "-t", "."], cwd=ROOT / "tools", env=environment)
+
+
 def main():
     sys.stdout.reconfigure(errors="backslashreplace")  # the folder can have letters that a log file does not know
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -119,8 +134,9 @@ def main():
     if options.only != "program":
         for disc, image in game(options):
             (finished / "image" / disc).mkdir(exist_ok=True)
-            for name in ("game.elf", "game.json"):
+            for name in (*GAME, FACTS):
                 shutil.copy2(image / name, finished / "image" / disc)
+        mods(options, finished / "image", finished)
     print(f"\nFinished: {finished}\nStart ae3-port.exe there. The first time it asks for the image of your disc.")
 
 

@@ -4,10 +4,14 @@
 //   with this in their name]
 #include "check.h"
 #include "device.h"
+#include "pack.h"
 #include "player.h"
+
+#include "replacements.h"
 
 #include <d3d12.h>
 #include <d3d11on12.h>
+#include <imm.h>
 
 #include <algorithm>
 #include <cmath>
@@ -778,6 +782,26 @@ void guard_flush(ID3D11Device* device) {
     VirtualProtect(&entry, sizeof entry, before, &before);
 }
 
+// Only Direct3D 12 can throw a device away on demand. So these run on top of it, on the same card. There is only one
+// for each card: while anything still holds the lost one, no new one can be made.
+ComPtr<ID3D11Device> on_top_of(ComPtr<ID3D12Device5>& below) {
+    below.Reset();
+    ComPtr<IDXGIDevice> known;
+    ComPtr<IDXGIAdapter> adapter;
+    succeed(make_device(card, false).As(&known), "IDXGIDevice");
+    succeed(known->GetAdapter(&adapter), "GetAdapter");
+    succeed(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&below)), "D3D12CreateDevice");
+    const D3D12_COMMAND_QUEUE_DESC desc{};
+    ComPtr<ID3D12CommandQueue> queue;
+    succeed(below->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue)), "CreateCommandQueue");
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    ComPtr<ID3D11Device> device;
+    succeed(D3D11On12CreateDevice(below.Get(), 0, &level, 1, reinterpret_cast<IUnknown* const*>(queue.GetAddressOf()), 1, 0, &device, nullptr, nullptr),
+            "D3D11On12CreateDevice");
+    guard_flush(device.Get());
+    return device;
+}
+
 // What the windows of the tests below share.
 struct Loss {
     explicit Loss(bool hidden, std::size_t length = 100'000) : source(length), player(source, [this] { return make(); }, options(hidden)) {
@@ -794,22 +818,7 @@ struct Loss {
     }
     ComPtr<ID3D11Device> make() {
         if (!can_lose()) return ++devices, make_device(card, false);
-        // Only Direct3D 12 can throw a device away on demand. So these run on top of it, on the same card. There is only one
-        // for each card: while anything still holds the lost one, no new one can be made.
-        below.Reset();
-        ComPtr<IDXGIDevice> known;
-        ComPtr<IDXGIAdapter> adapter;
-        succeed(make_device(card, false).As(&known), "IDXGIDevice");
-        succeed(known->GetAdapter(&adapter), "GetAdapter");
-        succeed(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&below)), "D3D12CreateDevice");
-        const D3D12_COMMAND_QUEUE_DESC desc{};
-        ComPtr<ID3D12CommandQueue> queue;
-        succeed(below->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue)), "CreateCommandQueue");
-        const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
-        ComPtr<ID3D11Device> device;
-        succeed(D3D11On12CreateDevice(below.Get(), 0, &level, 1, reinterpret_cast<IUnknown* const*>(queue.GetAddressOf()), 1, 0, &device, nullptr, nullptr),
-                "D3D11On12CreateDevice");
-        guard_flush(device.Get());
+        auto device = on_top_of(below);
         ++devices;
         if (bad) --bad, remove();
         return device;
@@ -889,6 +898,42 @@ void removed_device(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool hidden) {
     CHECK(t.player.paused() && t.source.position() == position && t.player.fields() == fields);
     t.press(VK_SPACE);
     t.good(13, "after the pause");
+}
+
+// Pictures of mods lie on the card too, and another thread has them. As long as anybody has hold of a lost device, the window gets no swap chain of the next one.
+void removed_with_pictures(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool hidden) {
+    if (!Loss::can_lose()) return void(std::printf("  NOT JUDGED: needs a graphics card, not WARP\n"));
+    const Folder folder;
+    const TextureName name{{1, 0}, 64, 64, Format::C32, 0};
+    const Bytes texels(64 * 64 * 4, 128);
+    folder.put(text_of(name) + ".png", packed_png(64, 64, texels));
+    const auto pictures = std::make_shared<Replacements>(Replacements::Options{{folder.path}, {}, {}});
+    Window window(Loss::options(hidden));
+    for (int i = 0; i < 4; ++i) {
+        ComPtr<ID3D12Device5> below;
+        ComPtr<ID3D11Device> device;
+        std::optional<Presenter> presenter;
+        for (int attempt = 0; !presenter; ++attempt) // the other thread needs a moment
+            try {
+                device = on_top_of(below);
+                presenter.emplace(window, device);
+            } catch (const std::runtime_error&) {
+                if (attempt == 20) throw;
+                Sleep(100);
+            }
+        Memory memory;
+        auto backend = std::make_unique<Direct3D11>(device.Get(), memory, 1u, false, pictures);
+        for (int k = 0; !pictures->find(*pictures->texture(name, texels), {}); ++k) {
+            CHECK(k < 1000);
+            Sleep(10);
+        }
+        ComPtr<ID3D11DeviceContext> context;
+        device->GetImmediateContext(&context);
+        const auto surface = presenter->begin();
+        context->OMSetRenderTargets(1, &surface.view, nullptr); // the loss comes in the middle of a picture
+        below->RemoveDevice();
+        backend.reset(), pictures->let_go();
+    }
 }
 
 // Minimized the game goes on with its speed, sleeps in between, and notices a lost device.
@@ -1064,6 +1109,68 @@ void changed_form(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool hidden) {
     t.turns(2);
 }
 
+// The player chooses the size in the menu, in the units of the settings, and that is what stands there afterwards.
+void chosen_size(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool hidden) {
+    Loss t(hidden);
+    auto& window = t.player.window();
+    constexpr double normal = 4.0 / 3, wide = 16.0 / 9;
+    const auto is = [&](unsigned w, unsigned h) { return window.size() == std::pair{w, h}; };
+    const auto middle = [&] {
+        RECT r{};
+        GetWindowRect(window.handle(), &r);
+        return POINT{(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+    };
+    window.resize(640, 480);
+    CHECK(is(640, 480) && window.width() * 3 == window.height() * 4);
+    const auto before = middle();
+    window.resize(480, 360);
+    t.turns(2);
+    CHECK(is(480, 360) && std::abs(middle().x - before.x) <= 1 && std::abs(middle().y - before.y) <= 1);
+    for (const double form : {normal, wide}) { // larger than the screen: as large as it can be, in the same form
+        const auto most = window.highest(form);
+        window.resize(static_cast<unsigned>(30000 * form), 30000);
+        const auto [w, h] = window.size();
+        CHECK(h + 1 >= most && h <= most + 1 && std::abs(double(w) / h / form - 1) < 0.01);
+        MONITORINFO screen{};
+        screen.cbSize = sizeof screen;
+        GetMonitorInfoW(MonitorFromWindow(window.handle(), MONITOR_DEFAULTTONEAREST), &screen);
+        RECT r{}, both{};
+        GetWindowRect(window.handle(), &r);
+        CHECK(UnionRect(&both, &r, &screen.rcWork) && EqualRect(&both, &screen.rcWork));
+        t.turns(2);
+    }
+    window.resize(640, 480);
+    window.set_full_screen(true);
+    const auto full = window.width();
+    window.resize(480, 360); // for later
+    CHECK(is(480, 360) && window.width() == full);
+    window.set_full_screen(false);
+    CHECK(is(480, 360) && window.width() != full);
+
+    // Alt+Enter is the only change of the full screen that the program does not know of. The pointer shows itself when the program wants it.
+    int told = 0;
+    bool on = false;
+    window.events.full_screen = [&](bool now) { told++, on = now; };
+    window.set_full_screen(true), window.set_full_screen(false);
+    CHECK(!told);
+    SendMessageW(window.handle(), WM_SYSKEYDOWN, VK_RETURN, 0);
+    CHECK(told == 1 && on && window.full_screen());
+    const auto pointer = [&] { return SendMessageW(window.handle(), WM_SETCURSOR, reinterpret_cast<WPARAM>(window.handle()), MAKELPARAM(HTCLIENT, WM_MOUSEMOVE)); };
+    int moves = 0;
+    window.events.mouse = [&](int x, int y, int, bool, bool) { moves += x == 7 && y == 9; };
+    CHECK(pointer() == 1);
+    SendMessageW(window.handle(), WM_MOUSEMOVE, 0, MAKELPARAM(7, 9));
+    window.show_pointer(true);
+    CHECK(pointer() == 0 && moves == 0);
+    SendMessageW(window.handle(), WM_MOUSEMOVE, 0, MAKELPARAM(7, 9));
+    window.show_pointer(false);
+    CHECK(pointer() == 1 && moves == 1);
+    CHECK(!ImmGetContext(window.handle())); // no input method: with one for Japanese a letter would not be a key of the game
+    SendMessageW(window.handle(), WM_SYSKEYDOWN, VK_RETURN, 0);
+    CHECK(told == 2 && !on && is(480, 360));
+    t.turns(2);
+}
+
 ComPtr<IDXGISwapChain2> chain_of(const Presenter::Surface& surface) {
     ComPtr<IDXGISurface> pixels;
     ComPtr<IDXGISwapChain2> chain;
@@ -1096,6 +1203,53 @@ void lost_signal(ComPtr<ID3D11Device>, ComPtr<ID3D11Device>, bool hidden) {
     std::printf("  %llu pictures in a second before a lost signal, %llu after it\n", static_cast<unsigned long long>(before), static_cast<unsigned long long>(after));
     if (!right() && before <= 30) std::printf("  NOT JUDGED: the PC was busy\n");
     else CHECK(right());
+}
+
+// Moving between monitors can change the number of places without changing
+// the size of the window. Exercise both directions on a real swap chain.
+void extra_places(ComPtr<ID3D11Device> device, ComPtr<ID3D11Device>, bool hidden) {
+    struct Wine {
+        HRESULT result = E_NOTIMPL;
+        HRESULT SetMaximumFrameLatency(unsigned) const { return result; }
+    } wine;
+    unsigned owed = 0;
+    CHECK(SUCCEEDED(change_latency(wine, 1, 2, nullptr, owed)));
+    CHECK(SUCCEEDED(change_latency(wine, 2, 1, nullptr, owed)));
+    wine.result = DXGI_ERROR_DEVICE_REMOVED;
+    CHECK(change_latency(wine, 1, 2, nullptr, owed) == DXGI_ERROR_DEVICE_REMOVED);
+    // Nothing comes while the screen is off, and what comes later belongs to nobody.
+    wine.result = S_OK;
+    const HANDLE signal = CreateSemaphoreW(nullptr, 1, 2, nullptr);
+    CHECK(change_latency(wine, 2, 1, signal, owed) == S_OK && !owed);
+    CHECK(change_latency(wine, 2, 1, signal, owed) == S_OK && owed == 1);
+    CloseHandle(signal);
+    Window window(Loss::options(hidden));
+    Presenter presenter(window, device);
+    const auto waits = [&] {
+        unsigned count = 0;
+        for (int i = 0; i < 120; ++i) {
+            (void)window.pump();
+            (void)presenter.begin();
+            count += presenter.waited() > 0;
+            presenter.present();
+        }
+        return count;
+    };
+    const unsigned before = waits();
+    for (bool two : {true, false, true, false, true, false, true, false, true, false}) {
+        (void)window.pump();
+        presenter.queue_extras(two);
+        CHECK(presenter.begin().texture);
+        CHECK(presenter.two_places() == two);
+        presenter.present();
+        if (two && presenter.room_for_extra(0, Presenter::now() + 0.02)) {
+            CHECK(presenter.begin().view);
+            presenter.present();
+        }
+    }
+    const unsigned after = waits();
+    std::printf("  %u waits before five changes to two places and back, %u after\n", before, after);
+    if (before >= 60) CHECK(after >= before / 2); // some drivers leave the wait to Present()
 }
 
 // While the thread waits for room in the queue, the card has the work for the next picture already. It could lie in a buffer of the driver as long as that.
@@ -1185,9 +1339,10 @@ int main(int count, char** arguments) try {
         bool hidden;
     } all[]{{"borders", borders, true}, {"choice of the card", choice_of_card, true}, {"times of the fields", pacing, true}, {"times of the European fields", european_pacing, true}, {"window and player", window_and_player, true},
             {"irregular clock", irregular_clock, true}, {"waiting for refreshes", waiting_for_refreshes, true}, {"rules for pictures", rules, true}, {"busy pc", busy_pc, true}, {"quick pc", quick_pc, true}, {"slower screen", slower_screen, true}, {"after a stop", after_a_stop, true}, {"European version", european_pc, true},
-            {"end of a source", end_of_a_source, true}, {"removed device", removed_device, true}, {"minimized", minimized, true},
-            {"odd sizes", odd_sizes, true}, {"density after full screen", density_after_full_screen, true}, {"changed form", changed_form, true},
-            {"lost signal", lost_signal, true}, {"work before a wait", work_before_a_wait, true},
+            {"end of a source", end_of_a_source, true}, {"removed device", removed_device, true}, {"removed with pictures of mods", removed_with_pictures, true},
+            {"minimized", minimized, true},
+            {"odd sizes", odd_sizes, true}, {"density after full screen", density_after_full_screen, true}, {"changed form", changed_form, true}, {"chosen size", chosen_size, true},
+            {"lost signal", lost_signal, true}, {"work before a wait", work_before_a_wait, true}, {"extra places", extra_places, true},
             {"removed device, shown there", removed_device, false}, {"minimized, shown there", minimized, false},
             {"odd sizes, shown there", odd_sizes, false}, {"delay, shown there", delay, false},
             {"window and player, shown on the other desktop", window_and_player, false}};

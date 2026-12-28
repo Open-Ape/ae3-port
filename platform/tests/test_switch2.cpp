@@ -1,8 +1,9 @@
 // Synthetic USB reports. No controller, disc or recorded input needed.
 #include "check.h"
+#include "settings.h"
 
 #include "polled_controllers.h"
-#include "ports.h"
+#include "fake_pad.h"
 #include "switch2_setup.h"
 
 #include <algorithm>
@@ -14,6 +15,8 @@
 using namespace platform;
 
 namespace {
+
+const Settings usual;
 
 using Report = std::array<std::uint8_t, 64>;
 
@@ -113,7 +116,7 @@ void test_setup() {
 
 void test_buttons() {
     auto bytes = resting();
-    CHECK(switch2::read(bytes, {}) == Controls{});
+    CHECK(switch2::read(bytes, {}) == Reading{});
     for (unsigned size = 0; size < bytes.size(); ++size)
         CHECK(!switch2::read(std::span(bytes).first(size), {}));
     bytes[0] = 1;
@@ -121,33 +124,34 @@ void test_buttons() {
 
     constexpr unsigned expected[]{
         0x8000, 0x1000, 0x4000, 0x2000, 0, 0, 0x0800, 0x0200,
-        1, 8, 4, 2, 0, 0, 0, 0,
+        1, 8, 4, 2, button::home, 0, button::c, 0,
         0x40, 0x10, 0x20, 0x80, 0, 0, 0x0400, 0x0100,
+        button::gr, button::gl, 0, 0, 0, 0, 0, 0,
     };
-    for (unsigned i = 0; i < 24; ++i) {
+    for (unsigned i = 0; i < 32; ++i) {
         bytes = resting();
         bytes[5 + i / 8] = static_cast<std::uint8_t>(1u << (i % 8));
-        auto state = switch2::read(bytes, {}).value();
+        auto state = switch2::read(bytes, {}).value().now;
         SAME(state.buttons, expected[i]);
         SAME(state.l2, i == 23 ? 255 : 0);
         SAME(state.r2, i == 7 ? 255 : 0);
     }
     bytes[5] = bytes[6] = bytes[7] = bytes[8] = 255;
-    SAME(switch2::read(bytes, {})->buttons, 0xffff);
+    SAME(switch2::read(bytes, {})->controls(usual.controller, usual).buttons, 0xffff);
 }
 
 void test_sticks() {
     auto bytes = resting();
     bytes[11] = 80; // inside the dead zone
-    CHECK(switch2::read(bytes, {})->left == Stick{});
+    CHECK(switch2::read(bytes, {})->usual_left == Stick{});
     bytes[11] = 0;
     bytes[12] = 0xf0;
     bytes[13] = 0xff;
     bytes[14] = 0xff;
     bytes[15] = 0x0f;
     bytes[16] = 0;
-    CHECK(switch2::read(bytes, {})->left == Stick{0, 0});
-    CHECK(switch2::read(bytes, {})->right == Stick{255, 255});
+    CHECK(switch2::read(bytes, {})->usual_left == Stick{0, 0});
+    CHECK(switch2::read(bytes, {})->usual_right == Stick{255, 255});
 
     // Different travel on each side. The centre is (0x734, 0x856).
     switch2::Calibration calibration;
@@ -155,31 +159,39 @@ void test_sticks() {
     calibration.load(data);
     SAME(calibration.centre.x, 0x734);
     SAME(calibration.centre.y, 0x856);
-    CHECK(calibration.stick(calibration.centre) == Stick{});
-    CHECK(calibration.stick({0xb34, 0x856}) == Stick{255, 128});
-    CHECK(calibration.stick({0x434, 0x856}) == Stick{0, 128});
-    CHECK(calibration.stick({0x734, 0xd56}) == Stick{128, 0});
-    CHECK(calibration.stick({0x734, 0x256}) == Stick{128, 255});
+    CHECK(calibration.horizontal(calibration.centre.x) == 0 && calibration.vertical(calibration.centre.y) == 0);
+    CHECK(calibration.horizontal(0xb34) == 1);
+    CHECK(calibration.horizontal(0x434) == -1);
+    CHECK(calibration.vertical(0xd56) == -1);
+    CHECK(calibration.vertical(0x256) == 1);
     calibration.load(std::span(data).first(8));
     calibration.load(Report{});
     SAME(calibration.centre.x, 0x734);
 }
 
 void test_players() {
-    Ports ports;
+    Pads pads(made_up(usual));
+    auto first = std::make_shared<Fake>("Pro", "switch2", "usb", "1");
+    auto second = std::make_shared<Fake>("Pro", "switch2", "usb", "2");
+    pads.add(first), pads.add(second);
     auto bytes = resting();
-    ports.see(1, {}, switch2::read(bytes, {}).value());
-    SAME(ports.at(0), 0);
+    first->publish(switch2::read(bytes, {}).value());
+    CHECK(!pads.read(0).buttons && !pads.devices()[0].player);
     bytes[5] = 4; // B
     const auto action = switch2::read(bytes, {}).value();
-    ports.see(2, {}, action);
-    ports.see(1, {}, action);
-    SAME(ports.at(0), 2);
-    SAME(ports.at(1), 1);
-    ports.gone(2);
-    ports.see(3, {}, action);
-    SAME(ports.at(0), 3);
-    SAME(ports.at(1), 1);
+    second->publish(action);
+    SAME(pads.read(0).buttons, button::cross);
+    first->publish(action);
+    SAME(pads.read(1).buttons, button::cross);
+    SAME(pads.devices()[1].player, 1);
+    SAME(pads.devices()[0].player, 2);
+    second->leave();
+    auto third = std::make_shared<Fake>("Pro", "switch2", "usb", "3");
+    pads.add(third);
+    third->publish(action);
+    SAME(pads.read(0).buttons, button::cross);
+    SAME(pads.devices()[1].player, 1);
+    SAME(pads.devices()[0].player, 2);
 }
 
 void test_motors() {

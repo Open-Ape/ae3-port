@@ -258,9 +258,9 @@ Task<std::int32_t> File3::fill_pieces(Stream& stream, std::uint32_t part, std::i
 Task<std::int32_t> File3::fill(Stream& stream, std::uint32_t part, std::int32_t sectors, std::uint32_t offset) {
     const std::uint32_t begin = buffer_ + part * sector_bytes;
     const std::int32_t up_to_end = static_cast<std::int32_t>(stream.sectors) - static_cast<std::int32_t>(stream.write);
-    const ArchiveIndex::Place file = index_->place(stream.file);
+    const ArchiveIndex::Place file = place(stream.file);
     const auto choose = board_.timing().quick_file;
-    const bool quick = choose && choose(index_->file_name(stream.file));
+    const bool quick = choose && choose(file_name(stream.file));
 
     const std::int32_t asked = std::min(sectors, up_to_end) * sector_bytes;
     std::int32_t got = co_await read_file(begin + stream.write * sector_bytes, file, offset, asked, quick);

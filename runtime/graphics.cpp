@@ -28,9 +28,13 @@ public:
     void draw(const renderer::Draw &) override {}
     void upload(const renderer::Upload &) override {}
     void copy(const renderer::Copy &) override {}
-    std::vector<std::uint8_t> download(const renderer::Area &) override
+    std::vector<std::uint8_t> download(const renderer::Area &from) override
     {
-        throw std::runtime_error("reads the picture back, and there is none yet");
+        // With --draw none a fade or a save still reads the picture back. Give it a black one in the format it asked for.
+        using enum renderer::Format;
+        const unsigned bits = renderer::has_4bit_index(from.format) ? 4 : renderer::is_indexed(from.format) ? 8 :
+                              renderer::is_16bit(from.format) ? 16 : from.format == C24 || from.format == Z24 ? 24 : 32;
+        return std::vector<std::uint8_t>((std::size_t{from.width} * from.height * bits + 7) / 8);
     }
     void load_palette(const renderer::PaletteLoad &) override {}
     void flush_textures() override {}
@@ -62,14 +66,15 @@ private:
 };
 
 // Addresses in a list count from 0 on. Main memory is not all that a list can lie in: variables of a function are on the game's
-// stacks here. 128 MB hold both; is_memory() looks whether a list keeps to what is there.
+// stacks here, and a mod can ask for more room for drawing commands. The DMA mask spans all three.
+static_assert(drawing_range.end <= 0x08000000);
 std::span<const std::uint8_t> main_memory() { return {at<const std::uint8_t>(0), 0x08000000}; }
 std::span<const std::uint8_t> scratchpad_memory() { return {at<const std::uint8_t>(scratchpad.start), scratchpad.size()}; }
 
 bool is_memory(const renderer::List::Place &place) // asked before anything is read there
 {
-    const Range there{place.offset, static_cast<Address>(place.offset + place.size)};
-    return place.in_scratchpad || (there.start >= ram.start && there.end <= ram.end) || (there.start >= stack_range.start && there.end <= stack_range.end);
+    return place.in_scratchpad || ram.contains(place.offset, place.size) || stack_range.contains(place.offset, place.size) ||
+           drawing_memory().contains(place.offset, place.size);
 }
 
 constexpr std::uint64_t no_message = 0x9E3779B97F4A7C15; // a value that no packet writes
@@ -113,6 +118,7 @@ template <class Collect> void collect(renderer::ListData &data, const Collect &f
         odd(problem.what());
         data.stream.clear();
         data.bytes = 0;
+        data.notes.reset(); // they are about places in the stream
     }
 }
 

@@ -7,10 +7,6 @@
 
 namespace ae3 {
 
-// A window with this text and a button. Waits until it is closed. UTF-8.
-void show_message(const std::string &text);
-bool ask(const std::string &question); // the same with Yes and No
-
 // Before anything else: no windows of the C runtime or of Windows, neither for a failed assertion nor for a crash. What ends the program unexpectedly
 // is handed to `last_words`, as one sentence, and then the program ends.
 void no_silent_end(void (*last_words)(const std::string &sentence));

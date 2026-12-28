@@ -2,6 +2,7 @@
 // tests answer|run <tiny.elf> <testboard.exe>. A board that never says "different" would be worthless, so most cases have a mistake in them.
 #include "check.h"
 #include "json.h"
+#include "jumps.h"
 #include "page.h"
 #include "replay.h"
 
@@ -163,9 +164,10 @@ int main(int count, char **words)
         }
     map.sort();
     ae3::clear_code(map);
+    ae3::Jumps jumps(map);
     for (const auto &f : map.functions)
-        ae3::write_watch(f.address, board::Board::called_by_game);
-    ae3::close_jumps(map);
+        jumps.watch(f.address, board::Board::called_by_game);
+    jumps.write_all();
     ae3::add_entry([](ae3::GameCall &call) { ae3::stop_game(call, ae3::Fault::Kind::missing_piece, "needs a piece"); });
     ae3::watch_faults(map);
     ae3::allow_null_pointers(); // as in main.cpp

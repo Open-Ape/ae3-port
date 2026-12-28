@@ -4,6 +4,7 @@
 #include "faults.h"
 #include "image.h"
 #include "json.h"
+#include "jumps.h"
 #include "loops.cpp" // for one function inside of it
 #include "oddities.h" // common/
 
@@ -18,6 +19,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 
 using namespace ae3;
@@ -160,8 +162,7 @@ void start(const char *elf)
     map.sort();
     CHECK(map.functions.size() == 43);
     clear_code(map);
-    write_jumps(map);
-    close_jumps(map);
+    Jumps(map).write_all();
     CHECK(add_entry(missing) == 0x06000000 && add_entry(service) == 0x06000010 && add_entry(many) == 0x06000020 && add_entry(fails) == 0x06000030);
     watch_faults(map);
     on_fault([](const Fault &f) {
@@ -291,6 +292,15 @@ void failing_service() // an exception that leaves a function behind an entry po
     CHECK(static_cast<int>(call(0x00100000, {5, 3})) == 2);
 }
 
+// The functions on the stack of the last fault
+std::string stack_of_last()
+{
+    std::string result;
+    for (const Fault::Call &one : last.stack)
+        result += (map.containing(one.place) ? map.containing(one.place)->name : "none") + ".";
+    return result;
+}
+
 void jumps_at_the_end() // the report still names the function that was called last
 {
     bool returned = true;
@@ -299,8 +309,75 @@ void jumps_at_the_end() // the report still names the function that was called l
     CHECK(!returned && last.kind == Fault::Kind::jump && says("Function: 001000E0 example_001000E0 (tests/game.c) +0x0, or one that it ends with"));
     call(0x001000E8, {0x00200000}, &returned);
     CHECK(!returned && says("Function: 001000E0 example_001000E0") && says("    001000E8 example_001000E8"));
+    CHECK(last.place == 0 && stack_of_last() == "example_001000E0.example_001000E8.");
+    CHECK(last.stack[0].function == 0 && last.stack[1].function == 0x001000E0); // the second one says whom it had called
     call(0x001000F0, {0}, &returned);
     CHECK(!returned && says("needs ee_at_the_end") && says("Function: 001000F0 example_001000F0"));
+}
+
+// Functions of a mod, put together byte by byte at the start of their room: in front of the first one there is no memory to look at.
+void code_of_mods()
+{
+    constexpr Range room{mods_range.start, mods_range.start + 0x1000};
+    constexpr Address calls = room.start, reads = room.start + 3, never_comes_back = room.start + 6, behind = room.start + 12, writes = room.start + 13, stops_itself = room.start + 16,
+                      breaks = room.start + 18, nowhere = room.start + 0x800;
+    std::uint8_t code[] = {0xFF, 0xD7, 0xC3,                   // call rdi; ret
+                           0x8B, 0x07, 0xC3,                   // mov eax, [rdi]; ret
+                           0x50, 0xE8, 0x00, 0x00, 0x00, 0x00, // push rax; a call of fails(), and nothing behind it
+                           0xC3,                               // ret
+                           0x89, 0x07, 0xC3,                   // mov [rdi], eax; ret
+                           0x0F, 0x0B,                         // ud2
+                           0xCC};                              // int3, as everywhere behind it
+    constexpr Address distance = 0x06000030 - behind;
+    std::memcpy(code + (behind - 4 - room.start), &distance, 4);
+    commit(room, Access::read_write);
+    std::memset(at(room.start), 0xCC, room.size());
+    std::memcpy(at(room.start), code, sizeof code);
+    protect(room, Access::execute);
+    std::vector<Function> functions;
+    for (const auto &[start, size, name] : {std::tuple{behind, 1u, "behind"}, {never_comes_back, 6u, "never_comes_back"}, {reads, 3u, "reads"}, {calls, 3u, "calls"},
+                                            {writes, 3u, "writes"}, {stops_itself, 2u, "stops_itself"}, {breaks, 1u, "breaks"}}) {
+        Function f;
+        f.at = start, f.size = size, f.name = name, f.source = "mod moon-jump";
+        functions.push_back(f);
+    }
+    map.add_functions_of_mods(functions);
+    CHECK(map.containing(behind)->name == "behind" && !map.containing(breaks + 1) && !map.containing(mods_range.end));
+    const auto stops = [](Address function, std::uint64_t argument, Fault::Kind kind, Address place, const char *text, const char *functions_on_stack) {
+        Registers r;
+        r.integers[0] = argument;
+        const int before = faults;
+        CHECK(!call_game(function, r, *stack) && faults == before + 1 && last.kind == kind && last.place == place);
+        CHECK(last.report.find(text) != std::string::npos && stack_of_last() == functions_on_stack);
+    };
+    stops(calls, 0x00200000, Fault::Kind::jump, calls + 1, "Function: calls (mod moon-jump) +0x2", "calls.");
+    stops(reads, 0x10003020, Fault::Kind::read, reads, "Function: reads (mod moon-jump) +0x0", "");
+    stops(reads, mods_range.end - 4, Fault::Kind::read, reads, "reads 0x047FFFFC, which is no memory of the game.", "");
+    stops(writes, room.start, Fault::Kind::write, writes, "writes to 0x04000000, which is the code or a constant of a mod.\n  Function: writes (mod moon-jump)", "");
+    for (const Address one : {stops_itself, breaks})
+        stops(one, 0, Fault::Kind::instruction, one, "It reaches a place where the mod stops by itself, or that its compiler held for unreachable.\n  Function: ", "");
+    stops(calls, nowhere, Fault::Kind::jump, calls + 1, "jumps to 0x04000800, where no function starts.\n  Function: calls (mod moon-jump) +0x2", "calls.");
+    const Address game = map.find(0x00100070)->at; // calls the function that it gets
+    stops(game, never_comes_back, Fault::Kind::service, behind - 1, "Function: never_comes_back (mod moon-jump) +0x5", "never_comes_back.example_00100070.");
+}
+
+// A function of this program gets a wrong address and uses it. That ends the program, and the sentence about it says who had called: a mod, for example.
+void given_a_wrong_address()
+{
+    constexpr Range room{mods_range.start, mods_range.start + 0x1000};
+    const Address reads = add_entry([](GameCall &call) { call.rax = *at<volatile std::uint8_t>(call.integers[0]); });
+    std::uint8_t code[] = {0x50, 0xE8, 0, 0, 0, 0, 0x59, 0xC3}; // push rax; a call of it; pop rcx; ret
+    const Address distance = reads - (room.start + 6);
+    std::memcpy(code + 2, &distance, 4);
+    commit(room, Access::read_write);
+    std::memcpy(at(room.start), code, sizeof code);
+    protect(room, Access::execute);
+    Function hands_on;
+    hands_on.at = room.start, hands_on.size = sizeof code, hands_on.name = "hands_on", hands_on.source = "mod moon-jump";
+    map.add_functions_of_mods({hands_on});
+    Registers r;
+    r.integers[0] = 0x12345678;
+    call_game(room.start, r, *stack);
 }
 
 void stack_used_up()
@@ -406,8 +483,10 @@ void wrong_accesses()
         }
     };
     fails(0x00100060, 0x10003020, Fault::Kind::read, "reads 0x10003020, which is a register of the PS2's hardware");
-    CHECK(last.report.find("00100060 example_00100060 (tests/game.c)") != std::string::npos);
+    CHECK(last.report.find("00100060 example_00100060 (tests/game.c)") != std::string::npos && map.containing(last.place) == map.find(0x00100060) && last.stack.empty());
     fails(0x00100060, 0x00080000, Fault::Kind::read, "memory of the PS2's kernel");
+    fails(0x00100060, drawing_range.start, Fault::Kind::read, "outside the room for the drawing commands");
+    fails(0x00100068, drawing_third.end - 4, Fault::Kind::write, "outside the room for the drawing commands");
     fails(0x00100068, 0x00100000, Fault::Kind::write, "the place of its own code");
     fails(0x00100068, 0x20100000, Fault::Kind::write, "the place of its own code");
     fails(0x00100070, 0x00200000, Fault::Kind::jump, "jumps to 0x00200000, which is not code");
@@ -487,13 +566,17 @@ void loader(const std::string &elf)
         "00100010": {"at": "03001000", "name": "b", "size": 4, "source": "b.c", "type": "i32 (ptr)", "in": ["a0"], "out": "v0",
         "missing": ["c_00100000"]},
         "00100000": {"at": "03002000", "name": "a", "size": 4, "source": "a.c", "type": "void ()"}},
-        "missing": {"f_00100020": {"at": "03003000", "reason": "assembly", "used_by": 0}, "f_00000000": {"at": "03003010"}}})json");
+        "missing": {"f_00100020": {"at": "03003000", "reason": "assembly", "used_by": 0}, "f_00000000": {"at": "03003010"}},
+        "constants": [["0070F7C8", "0070F7CC"], ["0070F87C", "0070F884"]]})json");
     const GameMap read = read_map(file);
+    CHECK(read.constants.size() == 2 && read.constants[1].start == 0x0070F87C && read.constants[1].end == 0x0070F884 && map.constants.empty());
     CHECK(read.functions.size() == 3 && read.find(0x00100000)->name == "a" && read.find(0x00100010)->missing.size() == 1);
     CHECK(read.find(0x00100010)->has_places && read.find(0x00100010)->in[0] == "a0" && !read.find(0x00100000)->has_places);
     CHECK(read.containing(0x03001003)->name == "b" && !read.containing(0x03001004) && read.find(0x00100020)->type.empty());
     write(R"({"image_base": "03000000", "runtime_missing": "05000000", "functions": {}})");
     CHECK(refused([&] { read_map(file); }, "another runtime"));
+    write(R"({"image_base": "03000000", "runtime_missing": "06000000", "functions": {}, "constants": [["0070F7C8"]]})");
+    CHECK(refused([&] { read_map(file); }, "not pairs"));
     write(R"({"image_base": "0300)");
     CHECK(refused([&] { read_map(file); }, "loader-test.tmp cannot be used: JSON"));
 
@@ -617,7 +700,8 @@ void found_at_a_jump()
     CHECK(!can_follow(0x00100001) && !can_follow(0) && !can_follow(ram.end) && !can_follow(0x1'0010'0000) && !can_follow(reinterpret_cast<std::uint64_t>(&found_at_a_jump)));
     write_jump(0x00300000, inside);
     write_jump(0x00300008, 0x06000010); // leads out of the game: whoever answers there is not followed
-    CHECK(can_follow(0x00300000) && !can_follow(0x00300008) && !can_follow(0x00300010));
+    write_jump(0x00300018, mods_range.start + 0x20); // to a function of a mod
+    CHECK(can_follow(0x00300000) && !can_follow(0x00300008) && !can_follow(0x00300010) && can_follow(0x00300018) && can_follow(mods_range.start + 0x20));
     write_jump(ram.end - 5, inside);
     CHECK(can_follow(ram.end - 5));
     *at(ram.end - 4) = 0xE9; // one that would go on behind the memory
@@ -630,6 +714,19 @@ int main(int count, char **words)
 {
     CHECK(count == 3);
     const std::string name = words[1];
+    if (name == "blocked_drawing" || name == "blocked_view") {
+        CHECK(!GetEnvironmentVariableW(L"AE3_TEST_RESTARTED", nullptr, 0)); // this time no other process is needed
+        SetEnvironmentVariableW(L"AE3_TEST_RESTARTED", L"1");
+        const auto place = name == "blocked_drawing" ? drawing_range.start : drawing_third.start;
+        auto *const owner = at<unsigned>(place + 0x10000);
+        CHECK(VirtualAlloc(owner, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) == owner);
+        *owner = 123;
+        claim_address_space(); // the game itself needs neither of these two views
+        CHECK(!make_drawing_room(0x200000) && !drawing_memory().size() && *owner == 123);
+        *at<unsigned>(ram.start) = 456;
+        CHECK(*at<unsigned>(ram_third.start) == 456);
+        return 0;
+    }
     if (name == "restart" && !GetEnvironmentVariableW(L"AE3_TEST_RESTARTED", nullptr, 0)) {
         SetEnvironmentVariableW(L"AE3_TEST_RESTARTED", L"1");
         MEMORY_BASIC_INFORMATION there{};
@@ -642,7 +739,7 @@ int main(int count, char **words)
     const std::map<std::string, std::function<void()>> cases = {
         {"address_space", address_space}, {"restart", restart}, {"crossing", crossing}, {"null_pointers", null_pointers},
         {"rounded_addresses", rounded_addresses}, {"divisions", divisions}, {"wrong_accesses", wrong_accesses}, {"endless", endless}, {"registers", registers}, {"failing_service", failing_service},
-        {"jumps_at_the_end", jumps_at_the_end}, {"stack_used_up", stack_used_up}, {"json", json}, {"places", other_places}, {"images", images},
+        {"jumps_at_the_end", jumps_at_the_end}, {"code_of_mods", code_of_mods}, {"given_a_wrong_address", given_a_wrong_address}, {"stack_used_up", stack_used_up}, {"json", json}, {"places", other_places}, {"images", images},
         {"found_at_a_jump", found_at_a_jump}, {"loader", [&] { loader(words[2]); }}};
     cases.at(name)();
 }

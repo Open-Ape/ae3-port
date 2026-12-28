@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "more-chips",
+  "name": "Chips count more",
+  "version": "1.0.0",
+  "author": "Open-Ape",
+  "about": "Every chip that you pick up counts for several. This is the example for makers of mods with program code.",
+  "game": "ape-escape-3",
+  "changes": "progress",       // it gives things, so its saves are kept apart from the normal ones
+  "settings": [
+    // The code asks for it with ae3_setting("times").
+    { "key": "times", "kind": "number", "name": "How many times", "from": 2, "to": 10, "step": 1, "usual": 5 }
+  ]
+}

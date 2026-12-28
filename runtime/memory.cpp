@@ -35,7 +35,8 @@ constexpr Part parts[] = {
 //
 // On Windows all of this is left out. No code of Wine is used here.
 constexpr Part hardware{{0x10000000, 0x20000000}, "the PS2's hardware"};
-constexpr Range to_keep_empty[] = {{0x00010000, 0x32010000}, {0x80000000, 0xC0000000}}; // the second one: the views of the PS2's kernel
+constexpr Range to_keep_empty[] = {{0x00010000, drawing_range.start}, {drawing_range.end, drawing_third.start},
+                                   {drawing_third.end, drawing_third.end + 0x10000}, {0x80000000, 0xC0000000}}; // last: the views of the PS2's kernel
 
 const char *wine_version() // null on Windows
 {
@@ -146,6 +147,8 @@ std::string reserve(HANDLE process)
     return {};
 }
 
+bool drawing_reserved = false;
+
 void fill()
 {
     auto allocate = windows_function<VirtualAlloc2Type>("VirtualAlloc2");
@@ -167,8 +170,31 @@ void fill()
                                      std::to_string(GetLastError()) + ".");
     }
     CloseHandle(section); // the views keep it
+    // Only a mod can need these two views. Never replace a placeholder which we did not get ourselves.
+    drawing_reserved = true;
+    for (const Range &r : {drawing_range, drawing_third})
+        if (!allocate(GetCurrentProcess(), address_of(r.start), r.size(), MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0)) {
+            drawing_reserved = false;
+            if (wine_version()) keep_empty(GetCurrentProcess(), r);
+        }
     protect(ram, Access::read_write);
     commit(scratchpad, Access::read_write);
+}
+
+Range drawing{};
+
+bool map_drawing_views()
+{
+    auto map = windows_function<MapViewOfFile3Type>("MapViewOfFile3");
+    HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_RESERVE, 0, drawing_range.size(), nullptr);
+    if (!section)
+        return false;
+    const auto view = [&](Range r) {
+        return map(section, GetCurrentProcess(), address_of(r.start), 0, r.size(), MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0);
+    };
+    const bool both = view(drawing_range) && view(drawing_third);
+    CloseHandle(section);
+    return both;
 }
 
 // Processes that are started in this job end with this one, however it ends.
@@ -215,6 +241,23 @@ DWORD windows_access(Access access)
 }
 
 } // namespace
+
+Range drawing_memory() { return drawing; }
+
+bool make_drawing_room(Address bytes)
+{
+    constexpr Address middle = drawing_range.start + drawing_range.size() / 2;
+    if (!drawing_reserved || !bytes || bytes > drawing_range.size() / 2)
+        return false;
+    if (bytes <= drawing.size() / 2)
+        return true;
+    // The middle never moves. A larger first half must not run into the second one while the previous picture is still drawn.
+    static const bool mapped = map_drawing_views();
+    if (!mapped || !VirtualAlloc(address_of(middle - bytes), 2 * bytes, MEM_COMMIT, PAGE_READWRITE))
+        return false;
+    drawing = {middle - bytes, middle + bytes};
+    return true;
+}
 
 void commit(Range pages, Access access)
 {

@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "broken-setting-without-usual",
+  "name": "Broken setting without usual",
+  "version": "1.0.0",
+  "game": "ape-escape-3",
+  "settings": [
+    {
+      "key": "extra",
+      "kind": "tick",
+      "name": "Extra"
+    }
+  ]
+}

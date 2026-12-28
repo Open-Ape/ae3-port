@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "interface": 0,
+  "made_with": "kit 0.1.4, clang 21",
+  "discs": [
+    "us",
+    "eu",
+    "jp"
+  ],
+  "forms": {
+    "0051E198": {
+      "in": [
+        "a0"
+      ],
+      "out": "left"
+    },
+    "0051E19C": {
+      "in": [],
+      "out": ""
+    }
+  },
+  "calls_only": [],
+  "may_be_missing": [
+    "0051E19C"
+  ]
+}

@@ -1,0 +1,2 @@
+{"format":1,"port":"0.1.4","interface":0,"disc":"us","cards":"cards","says":["The list of mods cannot be read, so no mod runs. list.json, line 4, column 31: a value has to stand here."]}
+{"id":"smallest","folder":"C:\\Games\\mods\\smallest","name":"Smallest","version":"1.0.0","from":"player","state":"fits","kinds":[],"changes":"play","source":false,"sum":"9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a","code_sum":"","wins":[],"says":[]}

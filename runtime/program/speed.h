@@ -2,6 +2,7 @@
 // How long this PC needs for the fields of the game, without the time that it waits for the next one. Goes into the log, so that a report about a slow
 // place has numbers.
 #include "drawing_cost.h"
+#include <atomic>
 #include <cstdint>
 #include <optional>
 
@@ -18,7 +19,11 @@ public:
     void other_threads(std::int64_t lists, std::int64_t drawing, std::uint64_t read_backs);
     void field_starts();
     void step(const char *name);
-    void drawing(std::uint64_t field, const renderer::DrawingCost &cost, bool standalone);
+    void drawing(std::uint64_t field, const renderer::DrawingCost &cost, bool standalone, unsigned mark);
+    void refresh_delay(std::uint64_t field, double ms);
+    void watch_drawing() { renderer::DrawingStep::watch(drawing_step_); }
+    void waiting_for(const char *stage) { stage_.store(stage, std::memory_order_relaxed); } // string literals only
+    void stopped() const; // watchdog thread
 
     double recent() const { return recent_; } // milliseconds for a field, a mean over about a second
     void into_log(bool on) { into_log_ = on; } // otherwise to the standard output: the log of a test has to be the same each time
@@ -32,7 +37,21 @@ private:
         std::uint64_t cycles = 0; // of the processor, that the thread really had: less than `work` when other programs take turns with it
     };
     void next_part();
-    void display_times(std::uint64_t picture, const renderer::DrawingCost &cost, bool standalone) const;
+    void display_times(std::uint64_t picture, const renderer::DrawingCost &cost, bool standalone);
+    void delay(std::uint64_t field, const char *where, double ms, std::uint64_t picture, const renderer::DrawingCost &cost);
+
+    struct Delay {
+        std::uint64_t field, picture;
+        const char *where;
+        double ms;
+        renderer::DrawingCost cost;
+    };
+    std::optional<Delay> last_delay_;
+    // The watchdog cannot wait for a drawing ticket or inspect live renderer objects.
+    std::atomic<const char *> stage_{"starting"};
+    std::atomic<unsigned> drawing_step_{renderer::DrawingCost::count};
+    std::atomic<std::size_t> store_bytes_{0};
+    std::atomic<double> queue_ms_{0};
     void tell_part(const char *what, const Part &part) const;
 
     Part part_, all_;

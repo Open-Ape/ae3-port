@@ -4,6 +4,8 @@
 #include "log.h"
 #include "speed.h"
 
+#include <utility>
+
 namespace ae3 {
 
 constexpr const char *unsaved = "Your changes could not be saved. They count until you leave the game.";
@@ -55,6 +57,8 @@ void Screen::look_at_menu()
     }
     if (!p.game.menu.replaying) // otherwise it stays noted until the player has the game
         if (const auto full = p.window.toggled()) p.game.menu.values.full_screen = p.options.player->full_screen = *full;
+    // The overlay may have failed during this poll. End capture before handing over another press.
+    if (p.game.menu.opened() && !p.both.paints) p.game.menu.close();
     p.game.menu.take(input);
 }
 
@@ -92,6 +96,13 @@ void Screen::menu_hints()
     }
 }
 
+bool Screen::same_menu_picture()
+{
+    const auto picture = parts_->both.menu_picture.load();
+    const auto previous = std::exchange(parts_->last_menu_picture, picture);
+    return picture != 0 && picture == previous;
+}
+
 // In every field. While the menu is open, the game stands still here: between two of its fields, so that it cannot notice.
 void Screen::wait_for_menu()
 {
@@ -120,10 +131,13 @@ void Screen::wait_for_menu()
     for (double next = 0; (p.game.menu.opened() || p.game.menu.holds()) && !closed();) {
         if (const double now = renderer::Presenter::now(); now >= next) {
             next = now + 1.0 / 60;
+            // A slow card can be busy at every watchdog check. Only the same request can be stuck.
+            p.both.menu_picture = p.game.asked_count + 1;
             const auto &window = p.window.window();
             show_later([this, registers = hardware.picture_registers(), second = second_half(), form = p.game.form,
                         overlay = p.game.menu.draw(window.width(), window.height())] { draw(true, false, registers, second, form, {}, overlay, true); });
             wait_for_all_but(1); // never a queue of them
+            p.both.menu_picture = 0;
         }
         if (!p.options.hidden) Sleep(5);
         look_at_menu();

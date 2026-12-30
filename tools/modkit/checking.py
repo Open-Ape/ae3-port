@@ -21,7 +21,7 @@ MARKS = codecs.BOM_UTF8, codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE  # what some e
 MOST = 10  # new files that are named one by one
 
 
-def check(kit, mod, port, discs, releases):
+def check(kit, mod, port, discs, releases, *, sums=None):
     """Prints what there is to say about the mod with these versions of the game. discs: {short name: image}.
     Does it fit all of them, as far as there is a disc?"""
     is_half = "from_disc" in mod.text and "jp" not in discs and any(release.short in discs for release in releases)
@@ -29,12 +29,14 @@ def check(kit, mod, port, discs, releases):
     answers, remarks, is_wrong = {}, {}, False
     for release in releases:
         if release.short in discs:
-            entry, its_remarks = ports.check(port, discs[release.short], mod, kit.version, ports.second_disc(mod, discs))
+            entry, its_remarks = ports.check(port, discs[release.short], mod, kit.version, ports.second_disc(mod, discs), expected=release)
             sentences = [explained(kit, sentence) for sentence in entry["says"]]
             is_out = entry["state"] == "left out"
             is_wrong |= is_out and not (is_half and entry.get("why") == "other_disc")  # without that disc nobody can say whether it is right
             answers.setdefault((is_out, *sentences), []).append(release)
             remarks.update(dict.fromkeys(its_remarks))
+            if sums is not None:  # zip must send the same mod that the port compared with each disc
+                sums.append(entry.get("sum"))
     for (is_out, *sentences), those in answers.items():
         words = "On all three discs" if len(those) == 3 else f"On the {listed([release.word for release in those])} disc{'s' if len(those) > 1 else ''}"
         reason, *more = sentences if is_out else ["", *sentences]

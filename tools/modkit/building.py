@@ -14,7 +14,7 @@ from gamebuild import agree, alone, elf, report, toolchain
 from gamebuild.agree import Finding
 
 from . import usual
-from .kit import ENCODING, RELEASES, Trouble, in_one_step, say, shown
+from .kit import ENCODING, RELEASES, Trouble, check_output, in_one_step, say, shown
 from .said import NOT_CODE, Words, bare
 from .slips import FOR_PRINTF, WRITES
 
@@ -305,6 +305,21 @@ def nobody_has(game, objects, names, looks):
     return found
 
 
+def old_outputs(folders, files):
+    """Look at every destination before touching any, even when changing from separate versions to one shared build."""
+    old = []
+    for folder in folders:  # code before the folders in it
+        if not check_output(folder, folder=True):
+            continue
+        for path in folder.iterdir():
+            name = path.name.lower()
+            if name == "needs.json" or name.endswith(".o"):
+                check_output(path)
+                if name == "needs.json" or path not in files:
+                    old.append(path)
+    return sorted(old, key=lambda path: path.name.lower() != "needs.json")
+
+
 def write(kit, mod, results, apart, number):
     """The objects and needs.json, in code\\ or in a folder for each version."""
     first = next(iter(results.values()))
@@ -320,20 +335,25 @@ def write(kit, mod, results, apart, number):
             needs["may_be_missing"] = sorted(result.may_be_missing)
             needs["calls_only"] = sorted((set(result.forms) | result.may_be_missing) - result.taken)
         files[folder / "needs.json"] = as_text(needs).encode("utf-8")
-    folders = [*(code / release.name for release in RELEASES), code]
+    folders = [code, *(code / release.name for release in RELEASES)]
+    old = old_outputs(folders, files)
+    used, clean = {path.parent for path in files} | {code}, set()
     try:
+        for folder in folders:
+            if folder in used and not check_output(folder, folder=True):
+                folder.mkdir()
+                clean.add(folder)
         with contextlib.ExitStack() as parts:  # all of them or none: half of a mod would run too
             for path, data in sorted(files.items(), key=lambda one: one[0].name != "needs.json"):
-                path.parent.mkdir(parents=True, exist_ok=True)
                 parts.enter_context(in_one_step(path)).write_bytes(data)
             # Everything is written. From here on a file can still be held by another program. So needs.json goes first, and the new one comes last, because
             # the stack ends backwards: without it the port leaves the mod out until it is built again.
-            for name in ("needs.json", "*.o"):
-                for old in [path for folder in folders for path in folder.glob(name) if name == "needs.json" or path not in files]:
-                    old.unlink()  # also what an earlier build has left
+            for path in old:
+                path.unlink()
+                clean.add(path.parent)
     finally:
-        for folder in folders:
-            if folder.is_dir() and not any(folder.iterdir()):
+        for folder in reversed(folders):
+            if folder in clean and check_output(folder, folder=True) and not any(folder.iterdir()):
                 folder.rmdir()
     return list(files)
 

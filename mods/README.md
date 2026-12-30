@@ -5,9 +5,13 @@ Save before restarting the game to apply your changes.
 
 | Mod | Controls and gameplay | Saves |
 |---|---|---|
-| [New Game Plus](new-game-plus/README.txt) | Adds a second story with up to 24 extra monkeys. Survival is available immediately. | Shares the six regular slots. Pick a free one to keep your original story. |
-| [Modern camera](camera-stick/) | The right stick moves the camera. R1 jumps and R2 uses your gadget. | With normal saves, Time Attack displays new records without saving them. |
-| [Cheats](cheats/) | Options include no damage, endless lives and all gadgets. | Uses a separate save folder. |
+| [New Game Plus](new-game-plus/README.txt) | Adds a second story with up to 24 extra monkeys. Survival is available immediately. | Both stories share six slots in the active folder. Pick a free one to keep your original story. |
+| [Modern camera](camera-stick/) | By default, the right stick moves the camera, R1 jumps and R2 uses your gadget. | With normal saves, Time Attack displays new records without saving them. |
+| [Cheats](cheats/) | Options include no damage, endless lives and all gadgets. | Requires separate saves even with every option off. |
+
+All active mods share one save folder. If any requires separate saves or has **Keep saves apart** on,
+the game uses `cards with mods` by default. To return to regular saves, turn off mods that require
+separate saves, clear **Keep saves apart** in Open-Ape for any mods you leave on and restart the game.
 
 On the American disc, enabling New Game Plus replaces *Start* with *New Game* and *New Game Plus*.
 Choose *New Game* to play the original story.

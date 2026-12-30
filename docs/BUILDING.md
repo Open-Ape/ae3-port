@@ -15,8 +15,8 @@ winget install Microsoft.VisualStudio.BuildTools --override "--passive --wait --
 ```
 
 - **Python** 3.12 or newer. Nothing from outside its standard library is needed.
-- **LLVM** has the compiler, clang, and its linker. Another version from 22 on works too, but only 23.1.5 gives the same bytes as the
-  [downloads](https://github.com/Open-Ape/ae3-port/releases).
+- **LLVM 23** is required for a full build. Some bundled mods use `AE3_EXACT`, which requires this major version.
+  Use **23.1.5** to match the compiler used for the [downloads](https://github.com/Open-Ape/ae3-port/releases).
 - **Visual Studio** brings the libraries for Windows, the Windows SDK, CMake and Ninja. An installed Visual Studio with "Desktop development with C++" does as well. Tried with
   version 2026, not with 2022.
 
@@ -46,9 +46,14 @@ can be deleted afterwards. The result is `build/ae3-port/`:
 | `ae3-port.exe` | The program, from this repository |
 | `ae3-port-wine.exe` | The same program with another header, made by `tools/for_wine.py`. `ae3-port.exe` starts it by itself where Proton on Linux needs it |
 | `image/SCUS_975.01/`, `image/SCES_536.42/`, `image/SCPS_150.96/` | The compiled game for each disc, `game.elf`, and its map, `game.json`, from the sources of [ae3-decomp](https://github.com/Open-Ape/ae3-decomp). Beside them lies what only mods need: `moments.o`, from [`game/mods`](../game/README.md), and `facts.json.xz`, with which the kit is made |
-| `mods/` | The port's own [mods](../mods/README.md). All of them are off. The next build makes only these anew: other mods that you put there stay, and so does your `list.json` |
+| `mods/` | The [bundled mods](../mods/README.md) start disabled on a fresh build. Rebuilding them preserves other mods and your `list.json`. |
 
-With the games for all three discs there is also `build/ae3-modkit/`, the kit with which people [make mods](mods/README.md). It knows all three, so with fewer of them `build.py` leaves it out.
+The build needs `facts.json.xz` in all three regional image folders to make the [mod kit](mods/README.md)
+in `build/ae3-modkit/` and the bundled mods. If any are missing, `build.py` skips both steps.
+
+A fresh local build has no [release manifest](mods/FORMATS.md#1-where-everything-lies).
+Even the bundled mods need [permission to run code](mods/FORMATS.md#5-sums). Only allow code you trust.
+If you start the port with `--mod <folder>`, you grant that mod permission for that run.
 
 ## 3. Play
 
@@ -95,15 +100,18 @@ python tools/make_modkit.py --image build/game --decomp (Get-Item build/game/dec
 
 The kit builds the program code of these mods, so this shows at once whether it works. Without `--mods` it makes the kit alone. [tools/modkit/README.md](../tools/modkit/README.md) is about its insides.
 
-**Is it the same as in a download?** The same sources with clang 23.1.5 give the same bytes, on Windows and on Linux: the compiled games, `moments.o`, the port's mods and every file of the kit. Each
-release has a `.json` file beside the archive with the SHA-256 of every file in it. Compare:
+**What can I compare?** For each disc, the [port workflow](../.github/workflows/port.yml) compares the Windows and Linux builds
+of `game.elf`, `game.json` and `moments.o` byte for byte. It compares `facts.json.xz` after decompression because compression can vary.
+This check does not cover the bundled mods or the whole kit.
+
+The JSON file next to the Windows archive lists the SHA-256 of each file in that archive.
+To compare the game images, run this command and look up the matching paths in the JSON file.
 
 ```powershell
 Get-FileHash build/ae3-port/image/*/game.elf
 ```
 
-[GitHub makes the whole port too](https://github.com/Open-Ape/ae3-port/actions/workflows/port.yml), with the same command, and prints the same sums for the game. For `ae3-port.exe` this does not
-hold: the time at which it was made stands in it, and its bytes depend on the version of Visual Studio.
+The bytes of `ae3-port.exe` can vary with the build time and the version of Visual Studio.
 
 ## The parts on their own, and all tests
 

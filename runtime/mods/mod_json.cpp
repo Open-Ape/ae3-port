@@ -371,9 +371,11 @@ ModJson read_mod_json(const std::filesystem::path &folder)
     try {
         std::error_code problem;
         result.is_there = std::filesystem::exists(folder / "mod.json", problem) || problem;
-        if (result.is_there)
-            Reader(result).read(JsonText::read_file(folder / "mod.json"));
-        else
+        if (result.is_there) {
+            const std::string bytes = read_whole(folder / "mod.json", JsonText::largest);
+            result.sum = sha256(bytes);
+            Reader(result).read(JsonText::read(bytes));
+        } else
             result.misfit = {Why::broken, "There is no mod.json in its folder."};
     } catch (const std::exception &problem) {
         result.misfit = {Why::broken, sentence_about("mod.json", problem.what())};

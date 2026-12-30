@@ -174,6 +174,10 @@ void Direct3D11::forget() {
     if (filtered_) filtered_->memory_ = work_->console_memory;
     both([](Work& w) { w.targets.forget(), w.mirror.forget(); });
 }
+Direct3D11::Kept::Group Direct3D11::textures_kept() const {
+    const auto base = work_->textures.kept();
+    return filtered_ ? base + filtered_->view_->textures.kept() : base;
+}
 Direct3D11::Kept Direct3D11::kept() const {
     Kept result{work_->textures.kept(), work_->palettes.kept(), work_->targets.kept(), work_->mirror.kept()};
     if (!filtered_) return result;

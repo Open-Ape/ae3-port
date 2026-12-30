@@ -17,6 +17,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace ae3 {
 namespace {
@@ -135,6 +136,7 @@ Screen::Screen(const Options &options) : parts_(std::make_unique<Parts>(options)
         parts_->card.make_device(false);
         setup = renderer::Presenter::now() - start;
         renderer::DrawingStep::finish(); // device setup precedes the first picture
+        speed.watch_drawing();
         parts_->drawing.around = [&p = *parts_](bool begins) {
             if (p.card.backend)
                 begins ? p.card.load.work_begins(p.card.presenter->device()) : p.card.load.work_ends();
@@ -300,14 +302,19 @@ void Screen::draw(bool shows, bool late, const std::array<std::uint64_t, 15> &r,
 }
 
 // Behind all that the lists so far draw
-void Screen::show_later(std::function<void()> work)
+void Screen::show_later(std::function<void()> work, unsigned mark)
 {
     Parts &p = *parts_;
     Parts::Game::Asked &place = p.game.asked[p.game.asked_count++ % p.game.asked.size()];
     place.field = hardware.fields();
+    place.mark = mark;
     place.ticket = graphics.post([&p, &place, work = std::move(work)] {
         place.work = p.drawing.later([&p, work] {
             work();
+            if (p.card.backend) {
+                const auto t = p.card.backend->textures_kept();
+                renderer::DrawingStep::textures({t.number, t.bytes, t.made, t.dropped, true});
+            }
             p.both.done_count++;
         }, &place.cost);
     });
@@ -320,8 +327,10 @@ void Screen::wait_for_all_but(std::size_t pictures)
     if (p.game.asked_count <= pictures)
         return;
     const Parts::Game::Asked &place = p.game.asked[(p.game.asked_count - pictures - 1) % p.game.asked.size()];
+    speed.waiting_for("picture lists");
     graphics.reach(place.ticket);
     speed.step("picture lists");
+    speed.waiting_for("previous picture");
     p.drawing.wait_for(place.work);
     speed.step("previous picture");
     collect_times(p.game.asked_count - pictures);
@@ -334,7 +343,7 @@ void Screen::collect_times(std::uint64_t through, bool final)
     auto &game = parts_->game;
     while (game.collected < through) {
         const auto &place = game.asked[game.collected++ % game.asked.size()];
-        speed.drawing(place.field, place.cost, final || game.collected != through);
+        speed.drawing(place.field, place.cost, final || game.collected != through, place.mark);
     }
 }
 
@@ -372,6 +381,7 @@ void Screen::field()
     const std::uint64_t field = hardware.fields();
     // The lists of the field before have to be done now. In every field, also where none is shown, because here the game hears of messages from
     // vector programs: that must not depend on how fast this PC is.
+    speed.waiting_for("previous lists");
     graphics.reach(p.game.field_end);
     speed.step("previous lists");
     hardware.take_messages();
@@ -382,7 +392,9 @@ void Screen::field()
         file = p.options.pictures / ("field-" + std::to_string(1'000'000 + field).substr(1) + ".png");
         tell("Picture %s", file.filename().string().c_str());
     }
+    unsigned mark = 0;
     if (const unsigned marks = p.window.marks; marks != p.game.marks) {
+        mark = marks;
         p.game.marks = marks;
         tell("The player has marked this moment: number %u, field %llu", marks, static_cast<unsigned long long>(field));
         if (!p.options.marks.empty() && file.empty())
@@ -396,6 +408,7 @@ void Screen::field()
         p.window.set_form(form);
         tell("The picture is %s now, as the game is set", form == renderer::Form::wide ? "16:9" : "4:3");
     }
+    speed.waiting_for("menu and controllers");
     if (p.options.menu_input)
         wait_for_menu();
     speed.step("menu and controllers");
@@ -415,7 +428,7 @@ void Screen::field()
         if (p.extra.between) p.extra.plan(*this, field, form, shows, late, overlay);
         show_later([this, shows, late, registers = hardware.picture_registers(), second = second_half(), form, file, overlay = std::move(overlay)] {
             draw(shows, late, registers, second, form, file, overlay, false);
-        });
+        }, std::exchange(mark, 0u));
     };
     if (p.options.hidden) {
         end(saves);
@@ -448,6 +461,7 @@ void Screen::field()
         p.window.menu(false, p.game.menu.values); // no key from the automatic replay counts here
     }
     // A pointer to the presenter is kept only for a moment: while there is one, a new device gets no swap chain for the window.
+    speed.waiting_for("display lookup");
     double refresh = p.field;
     if (const auto presenter = p.game.presenter_now()) {
         if (p.window.screens_changed.exchange(false))
@@ -468,10 +482,12 @@ void Screen::field()
     // Its word is asked for in any case: what it has said while there were pictures in between is about their waits, and must not count afterwards
     const bool shows = saves || (wanted && (!p.both.reserve.takes_one() || (p.extra.between && p.extra.between->observing())));
     if (shows) p.game.next_show = done + (p.game.pace ? std::max(refresh, 1. / 30) : refresh);
+    speed.waiting_for("plan and queue");
     end(shows);
     speed.step("plan and queue");
     wait_for_all_but(1);
     speed.shown(shows, late);
+    speed.waiting_for("refresh wait");
     while (p.game.pace && !p.game.due) {
         if (p.window.closed())
             throw std::runtime_error("the window has been closed");
@@ -480,8 +496,10 @@ void Screen::field()
                 const double start = renderer::Presenter::now();
                 p.game.due_since = presenter->wait_for_refresh(false);
                 const double elapsed = renderer::Presenter::now() - start;
-                if (elapsed >= 0.050)
+                if (elapsed >= 0.050) {
                     tell("Field %llu waited %.2f ms for refresh", static_cast<unsigned long long>(field), elapsed * 1000);
+                    speed.refresh_delay(field, elapsed * 1000);
+                }
                 p.game.due = p.game.pacer.due(p.game.due_since, refresh);
                 continue;
             }

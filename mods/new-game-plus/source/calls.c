@@ -123,6 +123,11 @@ AE3_WRAP(void, func_004DD63C, (u8 *objects)) /* EntityTable_update: each step, a
     } else if (hero && !was_heard(offer->once) && offer->begins((const f32 *)(hero + 0x30)) && hero_walks(hero) && can_begin()) {
         alone.vtable = D_006B5D28;
         alone.talk = func_002A1AE0(names);
+        if (!alone.talk) {
+            ae3_log("The call in %s is left out.", func_00207F78());
+            offer = NULL;
+            return;
+        }
         func_00207F90(&alone);
         wait = 1;
     }
@@ -144,6 +149,7 @@ AE3_WRAP(s32, func_005EF9BC, (u8 *event)) /* PersonalPhoneEvent_isRunning */
 {
     int ours = event == (u8 *)&alone;
     if (ours) {
+        if (!alone.talk) return 0; /* The original event also reads the phone. */
         enum { talking = 1 };
         updating_page = *(s32 *)((u8 *)alone.talk + 0x10) == talking;
         func_0053AA40(alone.talk); /* a phone would do this */

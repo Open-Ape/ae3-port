@@ -7,7 +7,7 @@
       "id": "game",
       "role": "game",
       "label": "Your own disc image (.iso) of Ape Escape 3: American (SCUS-97501), European (SCES-53642) or Japanese (SCPS-15096)",
-      "help": "One image is enough. It decides which version of the game you play, and in which languages.",
+      "help": "One ISO is enough. For restored rooms or regional choices, set jp_disc or pal_disc under [game] in recompdata/ae3-port.ini. The file explains the options.",
       "formats": [{ "type": "file", "extensions": ["iso"] }],
       "check": { "ids": ["SCUS-97501", "SCES-53642", "SCPS-15096"] },
       "dumps": [
@@ -42,32 +42,74 @@
     },
     {
       "id": "scale",
-      "label": "Picture detail",
-      "help": "Automatic follows the size of the window and what the graphics card can draw in time. A fixed high value can be too slow.",
+      "label": "Detail",
+      "help": "1x matches the PS2. Auto picks a detail level for your PC.",
       "choices": [
-        { "label": "Automatic", "set": { "picture/scale": "auto" } },
-        { "label": "1x, as on the console", "set": { "picture/scale": "1" } },
+        { "label": "Auto", "set": { "picture/scale": "auto" } },
+        { "label": "1x", "set": { "picture/scale": "1" } },
         { "label": "2x", "set": { "picture/scale": "2" } },
         { "label": "3x", "set": { "picture/scale": "3" } },
         { "label": "4x", "set": { "picture/scale": "4" } },
+        { "label": "5x", "set": { "picture/scale": "5" } },
         { "label": "6x", "set": { "picture/scale": "6" } },
+        { "label": "7x", "set": { "picture/scale": "7" } },
         { "label": "8x", "set": { "picture/scale": "8" } }
       ],
       "defaults": { "picture/scale": "auto" }
     },
     {
+      "id": "fps",
+      "label": "Frames per second",
+      "help": "60 is the default for all discs. Higher rates add pictures between game steps. For the original European timing, choose As on the PS2. Restart the game after a change.",
+      "choices": [
+        { "label": "As on the PS2", "set": { "picture/fps": "original" } },
+        { "label": "60", "set": { "picture/fps": "60" } },
+        { "label": "90", "set": { "picture/fps": "90" } },
+        { "label": "120", "set": { "picture/fps": "120" } },
+        { "label": "144", "set": { "picture/fps": "144" } },
+        { "label": "165", "set": { "picture/fps": "165" } },
+        { "label": "180", "set": { "picture/fps": "180" } },
+        { "label": "240", "set": { "picture/fps": "240" } },
+        { "label": "As fast as the screen", "set": { "picture/fps": "screen" } }
+      ],
+      "defaults": { "picture/fps": "60" }
+    },
+    {
+      "id": "see_farther",
+      "label": "See farther",
+      "help": "Full detail shows distant models more clearly and uses more video memory.",
+      "choices": [
+        { "label": "Original (PS2)", "set": { "picture/see_farther": "no" } },
+        { "label": "Full detail", "set": { "picture/see_farther": "yes" } }
+      ],
+      "defaults": { "picture/see_farther": "no" }
+    },
+    {
+      "id": "slanted",
+      "label": "Smoother ground",
+      "help": "Reduces flicker on distant lines, especially at 1x or 2x. Draws each frame twice.",
+      "choices": [
+        { "label": "Off", "set": { "picture/slanted": "no" } },
+        { "label": "On", "set": { "picture/slanted": "yes" } }
+      ],
+      "defaults": { "picture/slanted": "no" }
+    },
+    {
       "id": "volume",
       "label": "Volume",
+      "help": "If the game is muted, open Sound in the F1 menu and turn Mute off.",
       "slider": { "key": "sound/volume", "min": 0, "max": 100, "step": 5, "format": "%g" },
       "defaults": { "sound/volume": "80" }
     }
   ],
   "folders": {
     "saves": [{ "path": "{data}/cards" }],
-    "logs": [{ "path": "{data}/logs" }]
+    "logs": [{ "path": "{data}/logs" }],
+    "mods": [{ "path": "{data}/mods" }]
   },
   "actions": [
     { "id": "saves", "label": "Open Saves Folder", "open": "saves" },
+    { "id": "mods", "label": "Open Mods Folder", "help": "Put your own mods here. Choose which ones to use under F1 → Mods, then restart the game.", "open": "mods" },
     { "id": "logs", "label": "Open Logs Folder", "help": "One folder for each start. The newest one belongs to a report.", "open": "logs" }
   ],
   "exit_codes": {
@@ -83,6 +125,6 @@
       "os": "Windows 11, or Windows 10 from version 1909 on, 64-bit",
       "gpu": "A graphics card with Direct3D 11"
     },
-    "notes": "An early test version. Two people have finished the American version on Windows 11. A script has played the European and the Japanese one to the end, a person has played them for three quarters of an hour. On Linux we tested Proton 10 and 11 in a virtual PC. A player reported that 0.1.3 opened on Linux. On Intel's built-in graphics a script has tried the American one. Not tried yet: Windows 10 and AMD graphics cards. TESTED.txt in the game's folder says what has been tried in the game, what has not, and what is known not to work. The program has no signature: where Smart App Control is on, Windows 11 does not run it."
+    "notes": "As of December 30, 2026, players on RecompLauncher had submitted four reports for Windows, one for Steam Deck and one for Linux. Our own checks used Windows 11 and Proton in a virtual machine. We have not tested on a Steam Deck. See TESTED.txt for tested hardware and known issues. The program is unsigned. Windows Smart App Control may block it."
   }
 }

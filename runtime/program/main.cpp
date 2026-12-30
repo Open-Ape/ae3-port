@@ -238,7 +238,10 @@ int play(std::shared_ptr<void> &again)
     std::optional<Watchdog> watchdog;
     if (options.plays()) {
         game->regional_disc->wait_until_it_is_back([] { return ending.window->closed(); });
-        watchdog.emplace([] { return ending.patience(); }, [](const std::string &sentence) { ending.window->closed() ? tell("%s", sentence.c_str()) : ending.tell_the_end(sentence); });
+        watchdog.emplace([] { return ending.patience(); }, [](const std::string &sentence) {
+            speed.stopped();
+            ending.window->closed() ? tell("%s", sentence.c_str()) : ending.tell_the_end(sentence);
+        });
     }
     std::optional<Profile> profile, profile_of_drawing;
     if (!options.profile.empty()) {

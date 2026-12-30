@@ -86,6 +86,22 @@ bool Start::have_place_for_cards()
     return true;
 }
 
+// A junction can lead into the cards, or out of them on the way to the log.
+// Either way the copy would include itself. Check both paths without scanning the card files.
+static bool recording_among_cards(const std::filesystem::path &session, const std::filesystem::path &cards, std::error_code &problem)
+{
+    const auto inside = [&](std::filesystem::path folder) {
+        while (!problem && !folder.empty()) {
+            if (std::filesystem::equivalent(folder, cards, problem)) return true;
+            if (!folder.has_relative_path()) break;
+            folder = folder.parent_path();
+        }
+        return false;
+    };
+    const auto resolved = std::filesystem::canonical(session, problem);
+    return inside(resolved) || (resolved != session && inside(session));
+}
+
 // The memory cards as they are at the start belong to the pressed buttons: only with both a run can be repeated. `cards`: where they are taken from.
 void Start::keep_cards(const std::filesystem::path &cards, const std::filesystem::path &copy)
 {
@@ -93,6 +109,12 @@ void Start::keep_cards(const std::filesystem::path &cards, const std::filesystem
         return;
     std::error_code problem;
     std::filesystem::create_directories(cards, problem); // those of an earlier start may be missing
+    if (!problem && recording_among_cards(options.session, cards, problem)) {
+        constexpr auto why = "The recording would include itself. In your settings under [log], choose a folder outside the memory card folder.";
+        if (!copy.empty()) throw std::runtime_error(why);
+        tell("This start has no copy of the memory cards. %s", why);
+        return;
+    }
     const auto saved = options.session / "cards";
     if (!problem) std::filesystem::copy(cards, saved, std::filesystem::copy_options::recursive, problem);
     if (!copy.empty()) {

@@ -71,11 +71,11 @@ void load_block(s32 slot)
     int size = ae3_kept(slot, &in, sizeof in);
     if (size > 0) {
         if (in.marks.version == 1)
-            ae3_log("Ignoring version 1 marks beside slot %d.", slot);
+            ae3_log("Ignoring version 1 marks beside slot %d.", slot + 1);
         else if (size == sizeof in && in.marks.version == version && in.marks.disc == marks.disc && same_story(&in,story_number()))
             marks = in.marks;
         else
-            ae3_log("The marks beside slot %d belong to another story, disc or version. Starting with none.", slot);
+            ae3_log("Extra progress for slot %d does not match this save. Loading the story without it.", slot + 1);
     }
     before = marks;
 }

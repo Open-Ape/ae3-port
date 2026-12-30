@@ -50,6 +50,13 @@ Options with_a_mod_in(const Folder &folder, const std::string &more) // everythi
     return options;
 }
 
+void junction(std::filesystem::path link, std::filesystem::path target)
+{
+    std::filesystem::create_directories(link.parent_path());
+    const auto command = "mklink /J \"" + link.make_preferred().string() + "\" \"" + target.make_preferred().string() + "\" > nul";
+    CHECK(std::system(command.c_str()) == 0);
+}
+
 void keep_live_cards()
 {
     const Folder folder;
@@ -95,16 +102,10 @@ void keep_live_cards()
     const auto save = nested / "cards/card2/SAVE";
     const auto link = options.cards / "card2/SAVE";
     const auto broken = options.cards / "card1/old";
-    std::filesystem::create_directories(broken.parent_path());
     folder.write(nested / "ae3-port.log", "old session");
-    std::filesystem::create_directories(link.parent_path());
     std::filesystem::create_directories(save);
-    auto command = "mklink /J \"" + std::filesystem::path(link).make_preferred().string() + "\" \"" +
-                   std::filesystem::path(save).make_preferred().string() + "\" > nul";
-    CHECK(std::system(command.c_str()) == 0);
-    const auto bad = "mklink /J \"" + std::filesystem::path(broken).make_preferred().string() + "\" \"" +
-                     std::filesystem::path(folder.path / "gone").make_preferred().string() + "\" > nul";
-    CHECK(std::system(bad.c_str()) == 0);
+    junction(link, save);
+    junction(broken, folder.path / "gone");
     options.session = all;
     make_session(options, {});
     folder.write(save / "new progress", "newer");
@@ -116,6 +117,24 @@ void keep_live_cards()
     make_session(options, {});
     CHECK(content(save / "new progress") == "newer");
 
+    // A mod can keep progress on either set of cards. Keep the target even after the junction goes.
+    for (const auto &cards : {options.cards, mods::cards_with_mods(options.cards)}) {
+        const auto recording = all / cards.filename();
+        const auto slot = cards == options.cards ? "mods" : "mods/test";
+        const auto kept = recording / "cards/mods/test/always.bin";
+        const auto linked = cards / slot;
+        folder.write(recording / "ae3-port.log", "old session");
+        folder.write(kept, "progress");
+        junction(linked, recording / "cards" / slot);
+        options.session = all;
+        make_session(options, {});
+        CHECK(std::filesystem::is_directory(recording / "keep saves"));
+        std::filesystem::remove(linked);
+        options.session = all;
+        make_session(options, {});
+        CHECK(content(kept) == "progress");
+    }
+
     options.session = all;
     options.input = inputs / "buttons.txt";
     folder.write(inputs / "ae3-port.log", "old session");
@@ -124,6 +143,39 @@ void keep_live_cards()
     make_session(options, {});
     CHECK(content(options.input) == "recording");
     CHECK(!std::filesystem::exists(old));
+}
+
+enum class Folders { together, linked, recovered };
+
+void recording_folder(Folders layout)
+{
+    const Folder folder;
+    Options options = with_a_mod_in(folder, "");
+    options.mods.on = false;
+    if (layout == Folders::together)
+        options.session = options.cards;
+    else if (layout == Folders::linked) {
+        std::filesystem::create_directories(options.cards / "recordings");
+        junction(options.session, options.cards / "recordings");
+    } else {
+        const auto old = options.session / "old";
+        folder.write(old / "ae3-port.log", "old session");
+        options.cards = old / "custom cards";
+        folder.write(options.cards / "card1/marker", "save");
+    }
+    folder.write(options.cards / "other/file", "private");
+    const Questions script{};
+    Ending ending;
+    Start game(options, script, ending);
+    CHECK(game.prepare() && game.outside && game.outside->cards() == options.cards);
+    CHECK(content(options.cards / "card1/marker") == "save");
+    CHECK(content(options.cards / "other/file") == "private");
+    if (layout == Folders::recovered)
+        CHECK(same_files(options.session / "cards", options.cards));
+    else {
+        CHECK(!std::filesystem::exists(options.session / "cards"));
+        CHECK(content(options.log).find("recording would include itself") != std::string::npos);
+    }
 }
 
 void player(bool go_on, bool apart = false, bool identical = false)
@@ -223,6 +275,9 @@ void own_saves(bool copy) // the first start with them, without Open-Ape
 int main(int count, char **words)
 {
     return run_cases(count, words, {{"keep_live_cards", keep_live_cards},
+                                    {"log_in_cards", [] { recording_folder(Folders::together); }},
+                                    {"linked_log", [] { recording_folder(Folders::linked); }},
+                                    {"cards_in_log", [] { recording_folder(Folders::recovered); }},
                                     {"go_on", [] { player(true); }}, {"start_anew", [] { player(false); }},
                                     {"apart", [] { player(true, true); }}, {"same_cards", [] { player(true, true, true); }},
                                     {"decline_apart", [] { player(false, true); }}, {"failed_scan", failed_scan},

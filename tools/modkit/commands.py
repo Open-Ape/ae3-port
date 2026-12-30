@@ -43,8 +43,8 @@ def run(arguments, about):
     build.add_argument("mod", nargs="?", metavar="<mod>", help=OF_MOD)
     check = command("check", do_check, "Asks the port whether a mod fits, for each disc that the kit knows. No game starts.", places, discs)
     check.add_argument("mod", nargs="?", metavar="<mod>", help=OF_MOD)
-    try_ = command("try", do_try, "Builds and checks a mod and starts the game with it. It has settings and saves of its own, in the folder try\\ "
-                   f"of the kit,\nso nothing happens to yours. {FOR_THE_PORT}", places, discs)
+    try_ = command("try", do_try, "Builds and checks a mod, then starts the game and allows the mod's code to run. Only try code you trust. "
+                   f"The kit uses separate settings and saves in its try folder. {FOR_THE_PORT}", places, discs)
     try_.add_argument("words", nargs="*", metavar="<mod> [us|eu|jp]", help=f"{OF_MOD}. And the version of the game")
     try_.add_argument("--set", metavar="<key>=<value>", action="append", default=[], help="a setting of the mod for this start, once for each")
     try_.add_argument("--calls", action="store_true", help="notes when each function of the game runs for the first time. Press F9 before something happens, "
@@ -187,10 +187,11 @@ def do_zip(kit, options):
     mod = find_mod(kit, options.mod)
     where = port.find_port(kit, options.port)
     _, _, known = port.need_disc(kit, options.disc, mod.releases, "To compare the mod with the game the kit needs the image of your disc")
-    if not built(kit, mod) or not checking.check(kit, mod, where, known, mod.releases):
+    sums = []
+    if not built(kit, mod) or not checking.check(kit, mod, where, known, mod.releases, sums=sums):
         say("There is no zip as long as something is wrong.")
         return 1
     for key in making.not_written_yet(mod):
         say(f'  For you: "{key}" in mod.json still says "{mod.text[key]}"')
-    path = packing.pack(kit, mod, known)
+    path = packing.pack(kit, mod, known, sums)
     say(f"{path} is ready, {path.stat().st_size:,} bytes.")

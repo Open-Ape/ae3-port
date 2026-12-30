@@ -89,6 +89,23 @@ void saving(const std::filesystem::path& file) {
     CHECK(put("volume = 7\n[sound\nvolume = 8\n").ends_with("\n[sound]\nvolume = 35\n"));
     CHECK(put("; old Mac\r[sound]\rvolume = 8\r").starts_with("; old Mac\r[sound]\rvolume = 8\r")); // one single line for us
 
+    std::string big = "[sound]\nvolume = 12\n[allowed code]\nmoon-jump = " + std::string(64, '5') + "\n;";
+    big.resize(1u << 20, 'x');
+    put_file(file, big);
+    CHECK(Settings::load(file).volume == 12 && Settings::load(file).allowed_code.size() == 1);
+    put_file(file, big + "x");
+    const auto refused = Settings::load(file);
+    CHECK(usual.volume == refused.volume && refused.allowed_code.empty() && !refused.complaints.empty() && content(file) == big + "x");
+
+    const std::filesystem::path other = file.wstring() + L".unrelated", pending = file.wstring() + L".saving";
+    put_file(file, "[sound]\nvolume = 80\n");
+    put_file(other, "keep this");
+    std::filesystem::create_hard_link(other, pending);
+    CHECK(!now.save_changes(file, usual) && content(other) == "keep this" && content(file) == "[sound]\nvolume = 80\n");
+    CHECK(std::filesystem::equivalent(other, pending));
+    std::filesystem::remove(pending);
+    std::filesystem::remove(other);
+
     // What an earlier start has left behind when it was ended does not stand in the way.
     put_file(file.wstring() + L".saving", "half a fi");
     CHECK(put("[sound]\nvolume = 80\n") == "[sound]\nvolume = 35\n");

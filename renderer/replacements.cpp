@@ -5,10 +5,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <charconv>
+#include <chrono>
 #include <cstdio>
 #include <deque>
-#include <fstream>
 #include <map>
 #include <mutex>
 #include <set>
@@ -21,6 +22,9 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 
 namespace renderer {
@@ -99,6 +103,48 @@ struct Words {
 
 [[nodiscard]] std::string pictures(std::uint64_t count) { return std::to_string(count) + (count == 1 ? " picture" : " pictures"); }
 
+// Another writer may have finished the same PNG since the folder was read. Only publish a complete file, and never replace theirs.
+[[nodiscard]] bool publish_png(const std::filesystem::path& file, std::span<const std::uint8_t> data) {
+    static std::atomic<std::uint64_t> next{static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())};
+    for (unsigned attempt = 0; attempt < 32; ++attempt) {
+        const auto part = file.parent_path() / ("open-ape-" + digits(next.fetch_add(1, std::memory_order_relaxed)) + ".part");
+#ifdef _WIN32
+        const auto output = CreateFileW(part.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (output == INVALID_HANDLE_VALUE) {
+            if (GetLastError() == ERROR_FILE_EXISTS) continue;
+            break;
+        }
+        DWORD written = 0;
+        const bool complete = WriteFile(output, data.data(), static_cast<DWORD>(data.size()), &written, nullptr) && written == data.size();
+        const bool closed = CloseHandle(output) != 0;
+        if (complete && closed && MoveFileW(part.c_str(), file.c_str())) return true;
+        const auto error = GetLastError();
+        const bool exists = error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS;
+        DeleteFileW(part.c_str());
+#else
+        auto* const output = std::fopen(part.c_str(), "wbx");
+        if (!output) {
+            if (errno == EEXIST) continue;
+            break;
+        }
+        const bool complete = std::fwrite(data.data(), 1, data.size(), output) == data.size();
+        const bool closed = std::fclose(output) == 0;
+#if defined(__linux__) && defined(RENAME_NOREPLACE)
+        // This works even on a volume without hard links.
+        if (complete && closed && ::renameat2(AT_FDCWD, part.c_str(), AT_FDCWD, file.c_str(), RENAME_NOREPLACE) == 0) return true;
+#endif
+        const bool published = complete && closed && ::link(part.c_str(), file.c_str()) == 0;
+        const bool exists = errno == EEXIST;
+        ::unlink(part.c_str());
+        if (published) return true;
+#endif
+        std::error_code ignored;
+        if (complete && closed && exists && std::filesystem::is_regular_file(file, ignored)) return false;
+        break;
+    }
+    throw std::runtime_error("a file could not be written");
+}
+
 } // namespace
 
 std::string text_of(const TextureName& name) {
@@ -143,12 +189,16 @@ struct Replacements::Entry {
     std::atomic<std::uint64_t> used{0};  // the last field that had the texture. 0: none has
     std::atomic<std::uint32_t> asked{0}; // for the picture: the strongest alpha that the texture had then. It stays when the picture is there. 0: nobody has asked
     std::atomic<bool> shown{false}, covered{false}; // covered: it would have fitted, but another one for the same texture counts more
+    // A reload is a different picture, even in the same field. Only the drawing thread reads or writes this number after publication.
+    struct Picture : ReplacementPicture {
+        std::uint64_t replay_field = 0;
+    };
     // The other way round
-    std::atomic<const ReplacementPicture*> picture{nullptr};
+    std::atomic<Picture*> picture{nullptr};
     std::atomic<bool> unchanged{false}; // as_written()
 
     // Only of the thread that reads files
-    std::unique_ptr<ReplacementPicture> kept;
+    std::unique_ptr<Picture> kept;
     bool answered = false;
     std::uint64_t needs = 0, not_before = 0; // so many bytes, for which there was no room, and the field in which it is looked for again
 
@@ -220,7 +270,7 @@ struct Replacements::Parts {
     std::vector<Entry*> there, without_room;
     struct Grave { // a draw can still have hold of a picture that has just gone
         std::uint64_t field;
-        std::unique_ptr<ReplacementPicture> picture;
+        std::unique_ptr<Entry::Picture> picture;
     };
     std::vector<Grave> graves;
     std::map<std::string, std::filesystem::path> files; // in Options::out, by the names of the textures
@@ -388,6 +438,7 @@ const ReplacementPicture* Replacements::find(Texture& t, const Colours& colours)
 
 const ReplacementPicture* Replacements::find(Texture& t, const Colours& colours, std::uint32_t known_alpha) {
     if (parts_->stopped) return nullptr;
+    const auto field = parts_->field.load(std::memory_order_relaxed);
     Entry* counts = nullptr;
     std::optional<std::size_t> as_the_game_has_it; // a folder that has the texture as it is with these colours. It leaves it to those that count less
     for (Entry* const e : t.pictures) {
@@ -396,13 +447,14 @@ const ReplacementPicture* Replacements::find(Texture& t, const Colours& colours,
             if (!e->covered.load(std::memory_order_relaxed)) e->covered = true;
             continue;
         }
-        e->used.store(parts_->field.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        e->used.store(field, std::memory_order_relaxed);
         if (e->unchanged.load(std::memory_order_relaxed)) as_the_game_has_it = e->folder;
         else counts = e;
     }
     if (!counts) return nullptr;
-    const auto* const picture = counts->picture.load();
+    auto* const picture = counts->picture.load();
     if (picture && picture->card == parts_->card_number.load(std::memory_order_relaxed)) {
+        picture->replay_field = field + 1;
         if (!counts->shown.load(std::memory_order_relaxed)) counts->shown = true;
         return picture;
     }
@@ -423,9 +475,9 @@ const ReplacementPicture* Replacements::shown(const Texture& t, const Colours& c
             unchanged = e->folder;
             continue;
         }
-        if (!e->shown.load(std::memory_order_relaxed) || e->used.load(std::memory_order_relaxed) + 1 != parts_->field.load()) return nullptr;
         const auto* picture = e->picture.load();
-        return picture && picture->card == parts_->card_number.load(std::memory_order_relaxed) ? picture : nullptr;
+        if (!picture || picture->replay_field != parts_->field.load(std::memory_order_relaxed)) return nullptr;
+        return picture->card == parts_->card_number.load(std::memory_order_relaxed) ? picture : nullptr;
     }
     return nullptr;
 }
@@ -577,7 +629,7 @@ void Replacements::Parts::answer(Entry& e) {
         if (as_written(picture, e.name)) {
             e.unchanged = true;
         } else {
-            auto made = std::make_unique<ReplacementPicture>();
+            auto made = std::make_unique<Entry::Picture>();
             if (picture.packing == Packing::none) { // with the console's alpha: then a draw shows the same as with a texture that has it, also far away
                 std::array<std::uint8_t, 256> alphas;
                 for (std::uint32_t i = 0; i < 256; ++i) alphas[i] = static_cast<std::uint8_t>(alpha_on_the_console(i, strongest));
@@ -665,19 +717,12 @@ void Replacements::Parts::write(const Write& what) {
 // `palette`: which one it has, for its words. False: there is such a file already. That one stays as it is, because somebody may have painted on it.
 bool Replacements::Parts::save(const std::filesystem::path& folder, const TextureName& name, std::span<const std::uint8_t> points, std::uint64_t palette) {
     const auto text = text_of(name);
-    const auto unfinished = folder / (text + ".part"), file = folder / (text + ".png");
-    std::error_code problem, ignored;
+    const auto file = folder / (text + ".png");
+    std::error_code ignored;
     if (files.contains(text) || std::filesystem::is_regular_file(file, ignored)) return false;
     const auto bytes_of_file = packed_png(name.width, name.height, points, text + ' ' + sum_of_points(points) + (palette && !name.palette ? ' ' + digits(palette) : ""));
     std::filesystem::create_directories(folder, ignored); // without it the next step fails
-    std::ofstream output(unfinished, std::ios::binary);   // under another name first, so that nobody ever finds a half one
-    output.write(reinterpret_cast<const char*>(bytes_of_file.data()), static_cast<std::streamsize>(bytes_of_file.size()));
-    output.close();
-    if (output) std::filesystem::rename(unfinished, file, problem);
-    if (!output || problem) {
-        std::filesystem::remove(unfinished, ignored);
-        throw std::runtime_error("a file could not be written");
-    }
+    if (!publish_png(file, bytes_of_file)) return false;
     files[text] = file;
     return true;
 }

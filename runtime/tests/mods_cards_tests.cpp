@@ -291,13 +291,118 @@ void full_disk()
     CHECK(!fs::exists(folder.path / "cards before mods"));
 }
 
+void junction(fs::path link, fs::path target)
+{
+    fs::create_directories(link.parent_path());
+    const HANDLE maker = start("cmd.exe /c mklink /J \"" + link.make_preferred().string() + "\" \"" + target.make_preferred().string() + "\"");
+    CHECK(WaitForSingleObject(maker, INFINITE) == WAIT_OBJECT_0);
+    DWORD result;
+    CHECK(GetExitCodeProcess(maker, &result) && result == 0);
+    CloseHandle(maker);
+}
+
+void separate_cards()
+{
+    const Folder folder;
+    const auto cards = folder.path / "cards", apart = cards_with_mods(cards), slot = folder.path / "real slot";
+    const auto list = one_mod(Changes::progress, true);
+    List replay;
+    replay.recorded_apart = true; // even if no mod in the recording asks for its own saves today
+    std::string problem;
+    folder.write(slot / "SAVE/marker", "normal");
+    junction(cards / "card1", slot);
+    const auto unsafe = [&] {
+        CHECK(!could_begin_with_a_copy(list, cards, problem) && problem.ends_with("So this start goes without mods."));
+        CHECK(!refused([&] { cards_for(replay, cards); }).empty());
+        CHECK(cards_for({}, cards) == cards && content(cards / "card1/SAVE/marker") == "normal");
+    };
+    junction(apart, cards);
+    unsafe();
+    fs::remove(apart);
+    junction(apart / "card2", slot);
+    unsafe();
+    fs::remove(apart / "card2");
+    junction(apart / "mods/moon-jump", slot / "SAVE");
+    unsafe();
+    fs::remove(apart / "mods/moon-jump");
+
+    folder.write("real slot two/SAVE/marker", "with mods");
+    junction(apart / "card2", folder.path / "real slot two");
+    CHECK(!could_begin_with_a_copy(list, cards, problem) && problem.empty() && cards_for(replay, cards) == apart);
+    CHECK(copy(folder).empty());
+    const auto copies = in_the_folder_of_copies(folder);
+    CHECK(copies.size() == 1 && content(cards_before_mods(cards) / *copies.begin() / "card1/SAVE/marker") == "normal");
+    CHECK(content(apart / "card2/SAVE/marker") == "with mods");
+}
+
+void live_staging()
+{
+    const Folder folder;
+    const auto cards = folder.path / "cards", first = folder.path / "cards with mods.unfinished", next = cards_before_mods(cards) / "unfinished";
+    folder.write("cards/card2/SAVE", "normal");
+    std::string problem;
+    CHECK(could_begin_with_a_copy(one_mod(Changes::progress, true), cards, problem));
+    folder.write(first / "card1/SAVE", "still in use");
+    junction(cards / "card1", first / "card1"); // changed while the player was answering
+    CHECK(!begin_with_a_copy(cards).empty() && !fs::exists(cards_with_mods(cards)));
+    CHECK(content(cards / "card1/SAVE") == "still in use");
+    fs::remove(cards / "card1");
+
+    folder.write(next / "mods/moon-jump/1.bin", "kept");
+    junction(cards_with_mods(cards) / "mods", next / "mods");
+    CHECK(!copy(folder).empty() && content(next / "mods/moon-jump/1.bin") == "kept");
+    CHECK(content(cards / "card2/SAVE") == "normal" && in_the_folder_of_copies(folder).size() == 1);
+}
+
+void live_old_copy()
+{
+    const Folder folder;
+    const auto cards = folder.path / "cards", copies = cards_before_mods(cards), old = copies / "2026-01-01 00-00-11/card2";
+    folder.write("cards/card1/SAVE", "today");
+    for (int i = 10; i <= 20; ++i)
+        folder.write(copies / ("2026-01-01 00-00-" + std::to_string(i)) / "card2/SAVE", std::to_string(i));
+    junction(cards / "card2", old); // the second oldest would be removed when the next copy is made
+    auto replay = one_mod(Changes::play, false);
+    replay.recorded_apart = false;
+    CHECK(!refused([&] { cards_for(replay, cards); }).empty());
+    CHECK(!copy(folder).empty() && in_the_folder_of_copies(folder).size() == 11);
+    CHECK(content(cards / "card2/SAVE") == "11" && content(cards / "card1/SAVE") == "today");
+    fs::remove(cards / "card2");
+    CHECK(copy(folder).empty() && !fs::exists(old) && in_the_folder_of_copies(folder).size() == 11);
+}
+
+void linked_backup()
+{
+    const Folder folder;
+    const auto cards = folder.path / "cards", copies = cards_before_mods(cards), latest = copies / "2026-01-01 00-00-00";
+    folder.write("cards/card1/SAVE", "today");
+    junction(copies, cards);
+    CHECK(!copy(folder).empty() && content(cards / "card1/SAVE") == "today");
+    fs::remove(copies);
+
+    junction(latest / "card1", cards / "card1"); // the bytes always match, even after another save
+    CHECK(!copy(folder).empty() && !copy(folder, true).empty());
+    CHECK(in_the_folder_of_copies(folder).size() == 1 && content(latest / "card1/SAVE") == "today");
+}
+
+void occupied_staging()
+{
+    const Folder folder;
+    const auto fresh = folder.path / "cards before mods/unfinished";
+    folder.write("cards/card1/SAVE", "today");
+    folder.write(fresh / "notes.txt", "mine");
+    CHECK(!copy(folder).empty() && content(fresh / "notes.txt") == "mine");
+    fs::remove(fresh / "notes.txt");
+    junction(fresh / "card1", folder.path / "cards/card1");
+    CHECK(!copy(folder).empty() && content(fresh / "card1/SAVE") == "today");
+    CHECK(content(folder.path / "cards/card1/SAVE") == "today" && in_the_folder_of_copies(folder).size() == 1);
+}
+
 void link_in_a_circle() // that has no end
 {
     const Folder folder;
     folder.write("cards/card1/SAVE", "a save");
-    const std::string link = (folder.path / "cards/card1/again").string(), target = (folder.path / "cards").string();
-    const HANDLE maker = start("cmd.exe /c mklink /J \"" + link + "\" \"" + target + "\"");
-    WaitForSingleObject(maker, INFINITE);
+    junction(folder.path / "cards/card1/again", folder.path / "cards");
     CHECK(fs::exists(folder.path / "cards/card1/again/card1/SAVE"));
     CHECK(copy(folder).starts_with("Your saves could not be copied (") && !fs::exists(folder.path / "cards before mods"));
     fs::remove(folder.path / "cards/card1/again");
@@ -610,7 +715,9 @@ void cannot_be_read() // then nobody writes over it, because the mod takes it fo
     keep.keep("moon-jump", 1, bytes("more")), keep.write(1);
     CHECK(changes == 1 && content(folder.path / "cards/mods/moon-jump/1.bin") == "more");
 
-    held = hold(folder.path / "cards/mods/moon-jump/1.bin"); // it cannot be written either
+    // Let the final read succeed but deny replacement, to exercise the write error as well.
+    held = CreateFileW((folder.path / "cards/mods/moon-jump/1.bin").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(held != INVALID_HANDLE_VALUE);
     keep.keep("moon-jump", 1, bytes("even more")), keep.write(1);
     CloseHandle(held);
     CHECK(changes == 1 && content(folder.path / "cards/mods/moon-jump/1.bin") == "more");
@@ -621,6 +728,32 @@ void cannot_be_read() // then nobody writes over it, because the mod takes it fo
         lines++;
     CHECK(lines == 3 && log.find("Mod moon-jump: 1.bin, which it has kept beside the saves, cannot be read (") != log.npos);
     CHECK(log.find("Mod moon-jump: 1.bin, which it keeps beside the saves, could not be written (") != log.npos);
+}
+
+void unreadable_at_save()
+{
+    const Folder folder;
+    ae3::open_log(folder.path / "log");
+    const fs::path file = "cards/mods/moon-jump/us/1.bin";
+    const std::string oversized(Keep::largest + 1, 'x');
+    for (bool read_first : {false, true})
+        for (bool erase : {false, true}) {
+            Keep keep;
+            int changes = 0;
+            keep.use([&] { return folder.path / "cards"; }, [&] { changes++; }, Disc::us);
+            if (read_first) {
+                folder.write(file, "before");
+                CHECK(kept(keep, 1) == "before");
+            }
+            CHECK(keep.keep("moon-jump", 1, bytes(erase ? "" : "after")));
+            folder.write(file, oversized);
+            keep.write(1);
+            CHECK(changes == 0 && content(folder.path / file) == oversized);
+            folder.write(file, "readable again");
+            keep.write(1); // a refused change must not be carried over to another save
+            CHECK(changes == 0 && content(folder.path / file) == "readable again");
+        }
+    CHECK(content(folder.path / "log").find("Mod moon-jump: 1.bin, which it has kept beside the saves, cannot be read (") != std::string::npos);
 }
 
 void always_a_whole_one() // while another program reads it, again and again
@@ -678,10 +811,16 @@ void trouble_while_writing() // what was there before is still there, or the new
             CHECK(!has_always || content(folder->path / "cards/mods/moon-jump/always.bin") == after);
             CHECK(changes == (slot == after || has_always)); // the port has to know it, or the next start believes that somebody else has saved
             (slot == before ? old : fresh)++;
+            // Even cleanup can fail while the disk refuses every call. The next save must leave that file alone.
+            const fs::path pending = folder->path / "cards/mods/moon-jump/us/1.bin.new";
+            const bool left = fs::exists(pending);
+            CHECK(!left || trouble.stays);
+            const std::string partial = left ? content(pending) : "";
             CHECK(kept(*keep, 5).empty()); // it goes on
             keep->keep("moon-jump", 1, bytes(after)), keep->write(1);
             CHECK(content(folder->path / "cards/mods/moon-jump/us/1.bin") == after);
-            CHECK(!fs::exists(folder->path / "cards/mods/moon-jump/us/1.bin.new"));
+            CHECK(fs::exists(pending) == left && (!left || content(pending) == partial));
+            CHECK(!fs::exists(folder->path / "cards/mods/moon-jump/us/1.bin.new.1"));
         });
     std::printf("trouble_while_writing: %d calls into Windows, %d times the old one, %d times the new one\n", calls, old, fresh);
     CHECK(calls > 8 && old > 8 && fresh > 8);
@@ -700,6 +839,30 @@ void cut_while_writing() // Windows writes a part, and says that all is well
     CHECK(write_all);
     keep.keep("moon-jump", 1, bytes("more weeks of play")), keep.write(1);
     CHECK(content(folder.path / "cards/mods/moon-jump/1.bin") == "weeks of play" && !fs::exists(folder.path / "cards/mods/moon-jump/1.bin.new"));
+}
+
+void occupied_temporary_name()
+{
+    const Folder folder;
+    const fs::path place = folder.path / "cards/mods/moon-jump";
+    folder.write("cards/mods/moon-jump/1.bin", "before");
+    folder.write("cards/mods/moon-jump/2.bin", "another slot");
+    fs::create_hard_link(place / "2.bin", place / "1.bin.new");
+    folder.write("cards/mods/moon-jump/1.bin.new.1", "unfinished");
+    Keep keep;
+    int changes = 0;
+    keep.use([&] { return folder.path / "cards"; }, [&] { changes++; });
+    CHECK(keep.keep("moon-jump", 1, bytes("after")));
+    keep.write(1);
+    CHECK(changes == 1 && content(place / "1.bin") == "after");
+    CHECK(content(place / "2.bin") == "another slot" && fs::equivalent(place / "2.bin", place / "1.bin.new"));
+    CHECK(content(place / "1.bin.new.1") == "unfinished" && !fs::exists(place / "1.bin.new.2"));
+
+    for (int i = 2; i < 16; i++)
+        folder.write(place / ("1.bin.new." + std::to_string(i)), "occupied");
+    CHECK(keep.keep("moon-jump", 1, bytes("later")));
+    keep.write(1);
+    CHECK(changes == 1 && content(place / "1.bin") == "after" && content(place / "1.bin.new.15") == "occupied");
 }
 
 void other_folder() // the player takes over a start that is gone through again, and from then on the real cards count
@@ -737,6 +900,11 @@ int main(int count, char **words)
                       {"cut_off", cut_off},
                       {"not_possible", not_possible},
                       {"full_disk", full_disk},
+                      {"separate_cards", separate_cards},
+                      {"live_staging", live_staging},
+                      {"live_old_copy", live_old_copy},
+                      {"linked_backup", linked_backup},
+                      {"occupied_staging", occupied_staging},
                       {"link_in_a_circle", link_in_a_circle},
                       {"trouble_while_copying", trouble_while_copying},
                       {"killed", killed},
@@ -745,8 +913,10 @@ int main(int count, char **words)
                       {"of_each_version", of_each_version},
                       {"of_strangers", of_strangers},
                       {"cannot_be_read", cannot_be_read},
+                      {"unreadable_at_save", unreadable_at_save},
                       {"always_a_whole_one", always_a_whole_one},
                       {"trouble_while_writing", trouble_while_writing},
                       {"cut_while_writing", cut_while_writing},
+                      {"occupied_temporary_name", occupied_temporary_name},
                       {"other_folder", other_folder}});
 }

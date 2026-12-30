@@ -403,6 +403,7 @@ void make_session(Options &options, const fs::path &kept, const fs::path &normal
                 };
                 inspect([&] { mark_slot(cards / "card1"); });
                 inspect([&] { mark_slot(cards / "card2"); });
+                inspect([&] { mark_slot(cards / "mods"); });
             }
         }
         if (!complete) return;

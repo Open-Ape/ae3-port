@@ -16,10 +16,15 @@ them.
   taken from them.
 - [LLVM](https://llvm.org/) (Apache-2.0 with LLVM exceptions): clang and lld build the game image and the program. They are not included.
 
+## Regional content
+
+- [rekkuson](https://github.com/rekkuson) added the Japanese films, cutscenes, title logo and song, expanded the
+  voice and dialogue options and added the matching controls in Open-Ape.
+
 ## New Game Plus
 
-Meos, BmaN and MGMoaks found the lost places on the Japanese disc and showed them in *Ape Escape 3 - Unused Maps*.
-See the [credits of New Game Plus](mods/new-game-plus/CREDITS).
+Meos, BmaN and MGMoaks found eight unused areas on the Japanese disc and showed them in *Ape Escape 3 - Unused Maps*.
+Open-Ape added routes and encounters for four of them. See [mods/new-game-plus/CREDITS](mods/new-game-plus/CREDITS) for the full credits.
 
 ## Code of others in this repository
 

@@ -34,6 +34,9 @@ if __name__ == "__main__":
         sys.exit(str(trouble))
     except KeyboardInterrupt:
         sys.exit("Stopped.")
-    except Exception:  # nobody has thought of this. The lines are for a public page, so the name of the maker's own folder does not stand in them
-        sys.exit(traceback.format_exc().replace(str(pathlib.Path.home()), "~") + "\nThis is a mistake in the kit and not in your mod. "
-                 "Please tell us, with all of these lines: https://github.com/Open-Ape/ae3-port/issues")
+    except Exception as problem:
+        if sys.flags.dev_mode:  # Local diagnostics only. Both the stack and the error itself can contain private paths.
+            traceback.print_exc()
+        sys.exit(f"The kit stopped unexpectedly ({type(problem).__name__}). "
+                 "Please report the error type, the kit version from modkit/version.txt and the steps to reproduce it at "
+                 "https://github.com/Open-Ape/ae3-port/issues. Review paths and personal details before sharing anything else.")

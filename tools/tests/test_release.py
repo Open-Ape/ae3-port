@@ -309,6 +309,7 @@ class Images(unittest.TestCase):
         self.refused('is not a compiled game for playing', files=self.japanese(link='game'))
         self.refused('is not a compiled game for playing', files=self.japanese(failed={'a.c': 'does not compile'}))
         self.refused('from different commits', files=self.japanese(decompilation='1234'))
+        self.refused('does not name a commit', files=self.japanese(decompilation=None))
         self.refused('image/SCES_536.42 and image/SCUS_975.01 hold the same file', files={'image/SCES_536.42/game.elf': self.files['image/SCUS_975.01/game.elf']})
         self.refused('nothing runs with these compiled games: image/game.elf', files={'image/game.elf': b'as in 0.1.2'})
 
@@ -391,9 +392,13 @@ class Ignored(unittest.TestCase):
                 (root / name).unlink()
 
 
+def report_header(region):
+    return {'format': 1, 'port': '0.1.4', 'interface': 0, 'disc': region, 'compared': True, 'cards': 'cards', 'says': []}
+
+
 class Mods(unittest.TestCase):
     """The program in the archive says what it thinks of the mods beside it. Here a list of answers stands in its place."""
-    files = {'ae3-port.exe': b'program', 'mods/one/mod.json': b'{}', 'mods/two/mod.json': b'{}',
+    files = {'ae3-port.exe': b'program', 'manifest.json': b'{"version":"0.1.4"}', 'mods/one/mod.json': b'{}', 'mods/two/mod.json': b'{}',
              'mods/list.json': b'{"format":1,"mods":[{"id":"one","on":false},{"id":"two","on":false}]}'}
     discs = {'SCUS_975.01': Path('american.iso'), 'SCPS_150.96': Path('japanese.iso')}
 
@@ -402,9 +407,11 @@ class Mods(unittest.TestCase):
         answers = {'american.iso': american, 'japanese.iso': japanese}
 
         def run(command, **_):
-            self.assertEqual(sorted(path.name for path in Path(command[0]).parent.iterdir()), ['ae3-port.exe', 'mods'])
-            its = answers[command[command.index('--disc') + 1]]
-            entries = [{'format': 1}, *({'id': id_, 'from': 'port', 'state': state, 'why': why, 'says': ['It says why.']} for id_, (state, why) in its.items())]
+            self.assertEqual(sorted(path.name for path in Path(command[0]).parent.iterdir()), ['ae3-port.exe', 'manifest.json', 'mods'])
+            image = command[command.index('--disc') + 1]
+            its, region = answers[image], {'american.iso': 'us', 'japanese.iso': 'jp'}[image]
+            entries = [report_header(region)]
+            entries.extend({'id': id_, 'from': 'port', 'state': state, 'why': why, 'says': ['It says why.']} for id_, (state, why) in its.items())
             return subprocess.CompletedProcess(command, 0, '\n'.join(map(json.dumps, entries)).encode())
         with mock.patch.object(release.subprocess, 'run', side_effect=run), mock.patch.object(release.make_modkit, 'PLAYER_MODS', ('one', 'two')):
             release.look_at_mods(self.files, self.discs)
@@ -437,33 +444,65 @@ class Archives(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
-        for name in ('look_at_images', 'look_at_imports'):  # they have tests of their own
-            self.enterContext(mock.patch.object(release, name))
-        self.enterContext(mock.patch.object(release, 'discs_among', side_effect=lambda images: dict.fromkeys(release.DISCS)))
-        self.mods = self.enterContext(mock.patch.object(release, 'look_at_mods'))
+        self.enterContext(mock.patch.object(release, 'ROOT', self.folder))
+        self.commit = 'a' * 40
+        (self.folder / 'version.txt').write_bytes(b'0.1.4\n')
+        (self.folder / 'decomp.lock').write_text(json.dumps({'commit': self.commit}))
+        self.images = {'SCUS_975.01': 'us.iso', 'SCES_536.42': 'eu.iso', 'SCPS_150.96': 'jp.iso'}
+        self.enterContext(mock.patch.object(release, 'discs_among', return_value=self.images))
+        self.mods = self.enterContext(mock.patch.object(release, 'look_at_mods', wraps=release.look_at_mods))
         self.compared = self.enterContext(mock.patch.object(release, 'look_for_disc', return_value=['compared']))
+        self.started = self.enterContext(mock.patch.object(release.subprocess, 'run', side_effect=self.answer))
+        self.headers = {image: json.dumps(report_header(Path(image).stem)) for image in self.images.values()}
         windows = program()
-        self.files = {'ae3-port.exe': windows, release.for_wine.NAME: release.for_wine.for_wine(windows), 'mods/one/mod.json': b'{}'}
-        self.kit = {'README.md': b'guide', 'modkit/facts/SCUS_975.01.json.xz': lzma.compress(b'{"known": 1}')}
+        self.files = {'ae3-port.exe': windows, release.for_wine.NAME: release.for_wine.for_wine(windows),
+                      'mods/list.json': json.dumps(release.make_modkit.first_list()).encode()}
+        for mod in release.make_modkit.PLAYER_MODS:
+            self.files[f'mods/{mod}/mod.json'] = json.dumps({'format': 1, 'id': mod, 'name': mod, 'version': '1.0.0', 'game': 'ape-escape-3'}).encode()
+        self.kit = {'README.md': b'guide', 'modkit/version.txt': b'0.1.4\n'}
         self.discs = [sum_of_program for _, sum_of_program in release.DISCS.values()]
+        for disc in self.images:
+            # A single loadable segment per disc. Compute its expected hash independently of link.loaded.
+            data = disc.encode()
+            header = struct.pack('<16s2H5I6H', b'\x7fELF\1\1\1', 2, 62, 1, 0, 52, 0, 0, 52, 32, 1, 0, 0, 0)
+            segment = struct.pack('<8I', 1, 84, 0x100000, 0, len(data), len(data), 5, 1)
+            self.files[f'image/{disc}/game.elf'] = header + segment + data
+            self.files[f'image/{disc}/game.json'] = json.dumps({'version': disc, 'link': 'board', 'failed': {}, 'decompilation': self.commit}).encode()
+            self.files[f'image/{disc}/moments.o'] = b'moments'
+            image = hashlib.sha256(struct.pack('<II', 0x100000, len(data)) + data).hexdigest()[:16]
+            facts = {'format': 1, 'version': disc, 'commit': self.commit, 'image': image}
+            self.kit[f'modkit/facts/{disc}.json.xz'] = lzma.compress(json.dumps(facts).encode())
 
-    def write(self, **changes):
-        """An archive with its list and the kit, as make() writes them. changes: other entries of the lists"""
+    def answer(self, command, **_):
+        self.assertEqual(command[-2:], ['--check-mods', 'json'])
+        header = self.headers[command[command.index('--disc') + 1]]
+        entries = [json.dumps({'id': mod, 'from': 'port', 'state': 'fits', 'says': []}) for mod in release.make_modkit.PLAYER_MODS]
+        lines = entries if header is None else [header, *entries]
+        return subprocess.CompletedProcess(command, 0, ('\r\n'.join(lines) + '\r\n').encode())
+
+    def write(self, *, outside=None, player='ae3-port-0.1.4-windows-x64.zip', **changes):
+        """Write both archives afresh so even mismatched contents have correct sizes and hashes."""
         date = datetime.date(2026, 12, 27)
         sums = [{'path': name, 'size': len(data), 'sha256': release.sha256(data)} for name, data in sorted(self.files.items())]
-        lists = {'version': '9.8.7', 'discs': self.discs, 'files': sums, **changes}
-        archive = self.folder / 'ae3-port-9.8.7-windows-x64.zip'
+        lists = {'format': 1, 'name': 'ae3-port', 'version': '0.1.4', 'date': str(date), 'source': 'https://github.com/Open-Ape/ae3-port/tree/v0.1.4',
+                 'program': 'ae3-port.exe', 'discs': self.discs, 'files': sums, **changes}
+        archive = self.folder / player
+        beside = {**lists, **(outside or {})}
+        kit = self.folder / f'ae3-modkit-{beside["version"]}.zip'
         about = {'archive': release.pack(archive, {**self.files, 'manifest.json': json.dumps(lists).encode()}, date),
-                 'kit': release.pack(self.folder / 'ae3-modkit-9.8.7.zip', self.kit, date)}
-        archive.with_suffix('.json').write_text(json.dumps({**about, **lists}))
+                 'kit': release.pack(kit, self.kit, date)}
+        archive.with_suffix('.json').write_text(json.dumps({**about, **beside}))
         return archive
 
-    def check(self, archive):
-        release.check(mock.Mock(disc=[], check=archive, private=[]))
+    def check(self, archive, private=()):
+        release.check(mock.Mock(disc=list(self.images.values()), check=archive, private=private))
 
-    def refused(self, archive, why):
-        with self.assertRaisesRegex(release.Refused, why):
-            self.check(archive)
+    def refused(self, archive, why, private=()):
+        with self.assertRaisesRegex(release.Refused, why) as caught:
+            self.check(archive, private)
+        self.mods.assert_not_called()
+        self.started.assert_not_called()
+        return str(caught.exception)
 
     def test_the_same_files_give_the_same_bytes(self):
         names = [self.folder / f'{n}.zip' for n in range(3)]
@@ -478,9 +517,79 @@ class Archives(unittest.TestCase):
         """The kit is compared with the discs as well, and what is packed in it once more unpacked."""
         self.check(self.write())
         self.assertEqual(self.mods.call_args.args[0].keys(), {*self.files, 'manifest.json'})
-        everything, facts = self.compared.call_args.args[0], 'ae3-modkit/modkit/facts/SCUS_975.01.json.xz'
-        self.assertEqual(everything.keys(), {*self.files, 'manifest.json', 'ae3-modkit/README.md', facts, f'{facts}, unpacked'})
-        self.assertEqual(everything[f'{facts}, unpacked'], b'{"known": 1}')
+        self.assertEqual([call.args[0][-3] for call in self.started.call_args_list], ['us.iso', 'eu.iso', 'jp.iso'])
+        everything = self.compared.call_args.args[0]
+        expected = {f'ae3-modkit/{name}': data for name, data in self.kit.items()}
+        for disc in self.images:
+            facts = f'ae3-modkit/modkit/facts/{disc}.json.xz'
+            expected[f'{facts}, unpacked'] = lzma.decompress(expected[facts])
+        self.assertEqual(everything.keys(), {*self.files, 'manifest.json', *expected})
+        for name, data in expected.items():
+            self.assertEqual(everything[name], data)
+
+    def test_region_report(self):
+        """All the mods fit in the right order, but the second comparison did not run as promised."""
+        archive = self.write()
+        header = report_header('eu')
+        for change in ({'format': 2}, {'format': True}, {'port': '0.1.3'}, {'disc': ''}, {'disc': 'us'}, {'disc': 'SCES_536.42'},
+                       {'compared': False}, {'compared': 1}, {'compared': 'true'}, {'says': ['The list cannot be read.']}):
+            with self.subTest(change), self.assertRaisesRegex(release.Refused, 'European disc'):
+                self.headers['eu.iso'] = json.dumps({**header, **change})
+                self.check(archive)
+        for key in header:
+            with self.subTest(missing=key), self.assertRaisesRegex(release.Refused, 'European disc'):
+                self.headers['eu.iso'] = json.dumps({k: v for k, v in header.items() if k != key})
+                self.check(archive)
+        for bad in (None, '', '{', 'null', '[]'):
+            with self.subTest(header=bad), self.assertRaisesRegex(release.Refused, 'European disc'):
+                self.headers['eu.iso'] = bad
+                self.check(archive)
+
+    def test_sidecar_must_describe_this_player(self):
+        for change in ({'date': '2026-12-26'}, {'source': 'another tag'}, {'program': 'other.exe'}, {'files': []}, {'extra': 1}):
+            with self.subTest(change):
+                self.refused(self.write(outside=change), 'does not agree with manifest.json')
+        self.refused(self.write(version='0.1.3', outside={'version': '0.1.4'}), 'does not agree with manifest.json')
+        self.refused(self.write(player='other.zip'), 'version.txt')
+        self.kit['modkit/version.txt'] = b'0.1.5\n'
+        self.refused(self.write(outside={'version': '0.1.5'}), 'version.txt')
+
+    def test_wrong_kit_version(self):
+        self.kit['modkit/version.txt'] = b'0.1.3\n'
+        self.refused(self.write(), 'modkit/version.txt')
+        del self.kit['modkit/version.txt']
+        self.refused(self.write(), 'modkit/version.txt')
+
+    def test_missing_or_stale_facts(self):
+        with mock.patch.dict(self.kit, {'modkit/version.txt': b'0.1.4\n'}, clear=True):
+            self.refused(self.write(), 'missing modkit/facts/')
+        for disc in self.images:
+            name = f'modkit/facts/{disc}.json.xz'
+            packed = self.kit.pop(name)
+            facts = json.loads(lzma.decompress(packed))
+            with self.subTest(missing=disc):
+                self.refused(self.write(), 'missing ' + name)
+            for change in ({'format': 2}, {'format': True}, {'version': 'another disc'}, {'commit': 'b' * 40}, {'image': '0' * 16}):
+                with self.subTest(disc=disc, change=change):
+                    self.kit[name] = lzma.compress(json.dumps({**facts, **change}).encode())
+                    self.refused(self.write(), name + ' does not describe')
+            self.kit[name] = packed
+
+    def test_changed_game_with_unchanged_kit(self):
+        image = 'image/SCPS_150.96/game.elf'
+        self.files[image] = self.files[image][:-1] + b'x'
+        self.refused(self.write(), 'SCPS_150.96.json.xz does not describe')
+
+    def test_bad_facts(self):
+        name = 'modkit/facts/SCES_536.42.json.xz'
+        for bad, why in ((b'broken', 'cannot be unpacked'), (lzma.compress(b'{'), 'cannot read'), (lzma.compress(b'{}'), 'does not describe')):
+            with self.subTest(why):
+                self.kit[name] = bad
+                self.refused(self.write(), why)
+
+    def test_matching_kit_and_player_from_another_commit(self):
+        (self.folder / 'decomp.lock').write_text(json.dumps({'commit': 'b' * 40}))
+        self.refused(self.write(), 'decomp.lock names')
 
     def test_names(self):
         for name in ('../out.txt', 'a/../../out.txt', '/out.txt', 'c:/out.txt', 'a\\out.txt', 'a//b', 'a./b', 'nul:', 'AE3-port.exe'):
@@ -510,9 +619,16 @@ class Archives(unittest.TestCase):
                     self.kit['modkit/facts/SCUS_975.01.json.xz'] = lzma.compress(text.encode())
                     self.refused(self.write(), 'SCUS_975.01.json.xz, unpacked has ')
 
+    def test_private_names_and_text_are_not_repeated(self):
+        marker = 'PrivateMarker'
+        for name, data in (('modkit/decompilation/include/PRIVATEMARKER.h', b'int n;'), ('guide', marker.encode()), ('wide', marker.encode('utf-16-le'))):
+            with self.subTest(name), mock.patch.dict(self.kit, {name: data}):
+                message = self.refused(self.write(), 'private text', [marker])
+                self.assertNotIn(marker.lower(), message.lower())
+
     def test_another_file(self):
         archive = self.write()
-        kit = self.folder / 'ae3-modkit-9.8.7.zip'
+        kit = self.folder / 'ae3-modkit-0.1.4.zip'
         for path in (archive, kit):
             data = path.read_bytes()
             path.write_bytes(data + b'x')
@@ -523,6 +639,8 @@ class Archives(unittest.TestCase):
             self.check(archive)
 
     def test_lists(self):
+        self.refused(self.write(program='other.exe'), 'does not describe this release')
+        self.refused(self.write(date='not a date'), 'no valid release date')
         self.refused(self.write(files=[]), 'the files are not those that manifest.json in it lists')
         self.refused(self.write(discs=self.discs[:2]), 'manifest.json in it promises other discs than those that the port runs with')
 
@@ -537,7 +655,8 @@ class Texts(unittest.TestCase):
 class ForRecompLauncher(unittest.TestCase):
     """The file itself, against these parts of the settings as the program writes them. release.py compares it with all of them."""
     settings = ('; A note = nothing\n[game]\ndisc =\ncards = cards\ndate =\n\n[sound]\nvolume = 80 ; 0 to 100\nmute = no\n\n'
-                '[picture]\nwidth = 960\nheight = 720\nfull_screen = no\nscale = auto\ncard =\nshow_speed = no\n\n[controllers]\nin_background = no\n')
+                '[picture]\nwidth = 960\nheight = 720\nfull_screen = no\nscale = auto\ncard =\nshow_speed = no\n'
+                'fps = 60\nsee_farther = no\nslanted = no\n\n[controllers]\nin_background = no\n')
 
     def setUp(self):
         self.content = json.loads((release.ROOT / 'recomplauncher.json').read_text(encoding='utf-8'))
@@ -553,6 +672,32 @@ class ForRecompLauncher(unittest.TestCase):
 
     def test_another_usual_value(self):
         self.refused('sound/volume is usually 70, not 80', self.settings.replace('80', '70'))
+
+    def test_picture_choices(self):
+        source = (release.ROOT / 'platform/settings.h').read_text(encoding='utf-8')
+        rates = re.search(r'frame_rates\[\]\{([^}]+)\}', source)[1]
+        for name, values in [('fps', re.findall(r'"([^"]+)"', rates)), ('see_farther', ['no', 'yes']), ('slanted', ['no', 'yes'])]:
+            with self.subTest(name=name):
+                key = 'picture/' + name
+                setting, = [entry for entry in self.content['settings'] if key in entry.get('defaults', {})]
+                self.assertEqual([choice['set'] for choice in setting['choices']], [{key: value} for value in values])
+                self.assertIn(setting['defaults'][key], values)
+
+    def test_keeps_menu_changes(self):
+        # Defaults describe missing keys. Play must leave choices made in F1 alone.
+        self.assertEqual(self.content['config'], [{'id': 'main', 'format': 'ini', 'file': [{'path': '{data}/ae3-port.ini'}]}])
+        self.assertEqual(self.content['start']['args'], ['--settings', '{data}/ae3-port.ini', '--disc', '{input:game}'])
+        detail, = [s for s in self.content['settings'] if s['id'] == 'scale']
+        self.assertEqual(detail['label'], 'Detail')
+        self.assertEqual(detail['choices'], [{'label': 'Auto', 'set': {'picture/scale': 'auto'}}] +
+                         [{'label': f'{level}x', 'set': {'picture/scale': str(level)}} for level in range(1, 9)])
+
+    def test_opens_the_players_mods(self):
+        self.assertNotIn('mods', self.content)  # no mod store
+        self.assertEqual(self.content['folders']['mods'], [{'path': '{data}/mods'}])
+        buttons = [a for a in self.content['actions'] if a.get('open') == 'mods']
+        self.assertEqual(len(buttons), 1)
+        self.assertNotIn('clear', buttons[0])
 
     def test_a_setting_that_is_gone(self):
         self.refused('there is no setting picture/scale', self.settings.replace('scale', 'size'))

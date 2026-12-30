@@ -38,7 +38,8 @@ class Port:
     def command(self, disc, options):
         """The whole command line. What the maker has written himself counts."""
         given = set(options[::2])
-        usual = {"--disc": str(disc), "--image": str(self.image)}
+        usual = {"--disc": str(disc)} if disc is not None else {}
+        usual["--image"] = str(self.image)
         return [str(self.program), *(word for name, value in usual.items() if name not in given for word in (name, value)), *map(str, options)]
 
     def says(self, disc, options):
@@ -157,8 +158,13 @@ def find_discs(kit, given=()):
         kit.remember(f"disc {release.short}", path)
     for release in RELEASES:
         path = kit.remembered(f"disc {release.short}")
-        if release.short not in found and path and path.is_file():
-            found[release.short] = path
+        if release.short in found or not path:
+            continue
+        try:
+            if path.is_file() and look_at_disc(path) == release:
+                found[release.short] = path
+        except (OSError, Trouble):
+            pass  # A remembered image can move or change. Still try the launcher's and the player's paths.
     for path in places_of_the_discs() if len(found) < len(RELEASES) else ():
         if path.is_file():
             try:
@@ -190,20 +196,28 @@ def second_disc(mod, known):
     return ["--jp-disc", str(known["jp"])] if "from_disc" in mod.text and "jp" in known else []
 
 
-def check(port, disc, mod, version, more=()):
+def check(port, disc, mod, version, more=(), *, expected=None):
     """(the entry of the port about this mod, sentences for its maker), see "--check-mods" in FORMATS.md. version: that of the kit. more: options for the port."""
     options = ["--mod", str(mod.folder), *more, "--check-mods"]
     try:
         lines = [json.loads(line) for line in port.says(disc, [*options, "json"]).split("\n")]
-        is_known = lines[0]["format"] == 1
+        number = lines[0]["format"]
+        is_known = not isinstance(number, bool) and number == 1
     except (ValueError, KeyError, TypeError):
         is_known = False
     if not is_known:
         raise Trouble(f"The port answers in a way that this kit does not know. Take both from the same release: {PAGE}")
     if len(lines) < 2:
         raise Trouble("The port has seen no mod: " + (" ".join(lines[0].get("says", [])) or "without a reason") + ".")
-    remarks = [line.strip().removeprefix("For its maker: ") for line in port.says(disc, [*options, "text"]).split("\n") if line.startswith("  For its maker: ")]
     about, entry = lines[:2]
+    if disc is not None:
+        release = expected or look_at_disc(disc)
+        if about.get("disc") != release.short:
+            raise Trouble(f"The port did not identify the {release.word} disc. Check the image named with --disc.")
+        if about.get("compared") is not True:
+            raise Trouble(f"The port could not confirm a comparison with the {release.word} game. "
+                          f"Use the port from the same release as the kit, with its image folder: {PAGE}")
+    remarks = [line.strip().removeprefix("For its maker: ") for line in port.says(disc, [*options, "text"]).split("\n") if line.startswith("  For its maker: ")]
     if entry.get("why") in ("older", "newer") and about.get("port") != version:  # then it does not help to build the mod once more with this kit
         remarks.append(f"This kit is {version}, and the port is {about.get('port')}. Take the kit of the same release: {PAGE}")
     return entry, remarks

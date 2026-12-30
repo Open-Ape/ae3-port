@@ -13,13 +13,25 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 
 namespace ae3::mods {
+
+struct CheckedValues {
+    struct Write {
+        Address here;
+        std::uint32_t bits, size;
+    };
+    std::vector<Write> writes;
+    std::vector<std::string> remarks;
+};
+
 namespace {
 
 // ---- Numbers -------------------------------------------------------------------------------------------------------------------
@@ -265,7 +277,6 @@ private:
 // The entries that count for this version of the game, or for any if there is none. The others are looked at as well.
 std::vector<Entry> entries_from(const JsonText &file, const Mod &mod, std::optional<Disc> disc)
 {
-    const std::vector<Disc> discs_of_the_mod = read_mod_json(mod.folder).discs;
     std::vector<Entry> result;
     std::map<Disc, Owners> owners;
     for (const JsonText &json : file.items()) {
@@ -276,7 +287,7 @@ std::vector<Entry> entries_from(const JsonText &file, const Mod &mod, std::optio
         if (const std::string size = std::to_string(entry.kind->size); entry.start % entry.kind->size)
             entry.place->fail("the address of a number of " + size + " bytes is a multiple of " + size);
         const JsonText *only = json.find("discs");
-        const std::vector<Disc> its_discs = only ? discs_from(*only) : discs_of_the_mod;
+        const std::vector<Disc> its_discs = only ? discs_from(*only) : mod.discs;
         const bool counts = !disc || std::find(its_discs.begin(), its_discs.end(), *disc) != its_discs.end();
         entry.was = was_from(needed(json, "was"), *entry.kind, its_discs, counts ? disc : std::nullopt);
         entry.is = is_from(needed(json, "is"), *entry.kind, entry.was.size(), mod);
@@ -344,26 +355,45 @@ std::vector<std::string> unknown_entries(const JsonText &file)
     return result;
 }
 
-std::optional<Misfit> look(const Mod &mod, const GameMap *map)
+JsonText values_file(const Mod &mod)
 {
+    const std::string bytes = read_whole(mod.folder / file_name, JsonText::largest);
+    if (!mod.sum.empty() && sha256(bytes) != mod.values_sum)
+        throw std::runtime_error("it changed while the mod was being checked. Start the game again");
+    return JsonText::read(bytes);
+}
+
+std::optional<Misfit> look(const Mod &mod, const GameMap *map, bool direct = false)
+{
+    if (map)
+        mod.checked_values.reset();
     if (!mod.has_values)
         return {};
     try {
-        const JsonText file = JsonText::read_file(mod.folder / file_name);
+        const JsonText file = values_file(mod);
         const std::optional<Disc> disc = map ? disc_of(map->places.release) : std::nullopt;
         const auto entries = entries_from(file, mod, disc);
         if (!map)
             return {};
         const std::string version = std::string("It does not fit the ") + name_of(disc.value_or(Disc::us)) + " version";
-        for (const Place &place : places_of(entries, *map)) {
-            if (!place.here)
+        auto checked = std::make_shared<CheckedValues>();
+        const auto places = places_of(entries, *map);
+        checked->writes.reserve(places.size());
+        for (const Place &place : places) {
+            if (!place.here) {
+                if (direct)
+                    throw std::runtime_error("this version of the game has nothing at " + hex(place.american));
                 return Misfit{Why::value, version + ", which has nothing at " + hex(place.american) + "."};
+            }
             Bits there = 0;
             std::memcpy(&there, at(place.here), place.kind->size); // the lowest byte comes first, on the console as well
             if (!same(*place.kind, there, place.was))
                 return Misfit{Why::value, version + ": at " + hex(place.american) + " there is " + text_of(*place.kind, there) + ", not " +
                                               text_of(*place.kind, place.was) + "."};
+            checked->writes.push_back({place.here, place.is, place.kind->size});
         }
+        checked->remarks = unknown_entries(file);
+        mod.checked_values = std::move(checked);
     } catch (const std::exception &problem) {
         return Misfit{Why::broken, about_the_file(problem) + "."};
     }
@@ -378,7 +408,7 @@ std::optional<Misfit> look_at_values(const Mod &mod) { return look(mod, nullptr)
 std::vector<std::string> remarks_about_values(const Mod &mod)
 {
     try {
-        return mod.has_values ? unknown_entries(JsonText::read_file(mod.folder / file_name)) : std::vector<std::string>();
+        return mod.has_values ? unknown_entries(values_file(mod)) : std::vector<std::string>();
     } catch (const std::exception &) { // look_at_values() says it to the player
         return {};
     }
@@ -386,23 +416,21 @@ std::vector<std::string> remarks_about_values(const Mod &mod)
 
 void write_values(const List &list, const GameMap &map)
 {
+    // A directly constructed list has no sums and may not have been checked yet. Even then every comparison sees pristine memory.
+    for (const Mod &mod : list.on)
+        if (mod.has_values && !mod.checked_values && mod.sum.empty())
+            if (const auto why = look(mod, &map, true))
+                tell("Mod %s: its numbers are not used. %s", mod.id.c_str(), why->sentence.c_str());
+
     for (auto mod = list.on.rbegin(); mod != list.on.rend(); ++mod) {
-        if (!mod->has_values)
+        if (!mod->has_values || !mod->checked_values)
             continue;
-        try { // The file can have changed since somebody looked at it. So nothing is written before all of it has been read once more.
-            const JsonText file = JsonText::read_file(mod->folder / file_name);
-            const auto places = places_of(entries_from(file, *mod, disc_of(map.places.release)), map);
-            for (const Place &place : places)
-                if (!place.here)
-                    throw std::runtime_error("this version of the game has nothing at " + hex(place.american));
-            for (const Place &place : places)
-                std::memcpy(at(place.here), &place.is, place.kind->size);
-            tell("Mod %s changes %zu %s of the game", mod->id.c_str(), places.size(), places.size() == 1 ? "number" : "numbers");
-            for (const std::string &remark : unknown_entries(file))
-                tell("Mod %s: %s", mod->id.c_str(), remark.c_str());
-        } catch (const std::exception &problem) {
-            tell("Mod %s: its numbers are not used. %s", mod->id.c_str(), about_the_file(problem).c_str());
-        }
+        const auto &writes = mod->checked_values->writes;
+        for (const auto &write : writes)
+            std::memcpy(at(write.here), &write.bits, write.size);
+        tell("Mod %s changes %zu %s of the game", mod->id.c_str(), writes.size(), writes.size() == 1 ? "number" : "numbers");
+        for (const std::string &remark : mod->checked_values->remarks)
+            tell("Mod %s: %s", mod->id.c_str(), remark.c_str());
     }
 }
 
@@ -423,7 +451,7 @@ std::vector<Win> wins_of_values(const List &list)
             std::vector<Entry> entries; // without their places, because the file does not stay
             try {
                 if (mod.has_values)
-                    entries = entries_from(JsonText::read_file(mod.folder / file_name), mod, disc);
+                    entries = entries_from(values_file(mod), mod, disc);
             } catch (const std::exception &) { // look_at_values() says it to the player
             }
             for (Entry &entry : entries) {

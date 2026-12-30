@@ -597,8 +597,48 @@ class OfTheDisc(Case):
             self.assertEqual(self.run_kit("unpack", self.discs["eu"], "--only", "ui.pck")[1], 0)
             self.assertEqual(self.run_kit("unpack", "eu", "--only", "ui.pck")[1], 0)  # now it knows
 
+    def test_ambiguous_unpack_names(self):
+        folder = self.kit.top / "unpacked"
+        for first, second in (("us/file", "us/FILE.sz"), ("us/name", "us/name/part"), ("us/a?", "us/a*"), ("us/other", "DO NOT SHARE.txt")):
+            with self.subTest(name=second), self.assertRaisesRegex(kit.Trouble, "More than one path"):
+                unpacking.destinations(folder, {"one": first, "two": second})
+
+    def test_unpack_checks_the_whole_path(self):
+        top = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        folder, elsewhere = top / "unpacked", top / "other"
+        elsewhere.write_bytes(b"keep")
+        for name in ("DO NOT SHARE.txt", "us/stage/seaside_a/start.luc", "us/system/ui.pck/arrow.clut"):
+            with self.subTest(name=name):
+                target = folder / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.hardlink_to(elsewhere)
+                with self.assertRaises(kit.Trouble):
+                    unpacking.unpack(self.kit, self.discs["us"], folder)
+                self.assertEqual(elsewhere.read_bytes(), b"keep")
+                self.assertTrue(target.samefile(elsewhere))
+                self.assertEqual([path for path in folder.rglob("*") if path.is_file()], [target])
+                shutil.rmtree(folder)
+
+    def test_link_in_unpack_folder(self):
+        top = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        folder, elsewhere = top / "unpacked", top / "other"
+        folder.mkdir()
+        elsewhere.mkdir()
+        try:
+            (folder / "us").symlink_to(elsewhere, target_is_directory=True)
+        except OSError as problem:
+            if getattr(problem, "winerror", None) != 1314 and not isinstance(problem, PermissionError):
+                raise
+            self.skipTest("This account cannot make symbolic links.")
+        with self.assertRaisesRegex(kit.Trouble, "link"):
+            unpacking.unpack(self.kit, self.discs["us"], folder)
+        self.assertEqual(list(elsewhere.iterdir()), [])
+        self.assertFalse((folder / "DO NOT SHARE.txt").exists())
+
     def test_names_for_windows(self):
         """A name in a .pck can have anything in it, and two can be the same."""
+        self.assertEqual(unpacking.safe("com¹ .txt", set()), "_com¹ .txt")
+        self.assertEqual(unpacking.safe("x" * 119 + ".end", set()), "x" * 119)
         taken = set()
         self.assertEqual([unpacking.safe(name, taken) for name in ("a.tm2", "A.tm2", "a.tm2", "..\\up/x.tm2", "con.tm2", "CON", "what?.", "", "x" * 300, "none", "none")],
                          ["a.tm2", "A (2).tm2", "a (3).tm2", ".._up_x.tm2", "_con.tm2", "_CON", "what_", "_", "x" * 120, "none", "none (2)"])
@@ -647,6 +687,51 @@ class Zip(Case):
             self.assertEqual(self.run_kit("zip", "good"), ("good 1.0.0\n  On all three discs it fits.\nThere is no room left on the drive.", 1))
         self.assertEqual(path.read_bytes(), first)
         self.assertEqual([there.name for there in path.parent.glob("good*.*")], [path.name])
+
+    def test_never_drop_a_runtime_file(self):
+        for number, name in enumerate(("code/.hidden.o", "code/SCES_536.42/.part.o", "data/.settings", "FILES.uk/.folder/level", "textures/.work/x.png")):
+            with self.subTest(name):
+                files = {name: "mine", "code/needs.json": "{}"}
+                self.assertIn(f"The zip would leave out {name},", self.zipped(f"hidden-{number}", files, 1)[1])
+
+    def test_metadata_and_files_for_people(self):
+        files = {"Picture.png": "mine", "README.txt": "text", "License.txt": "license", "Source/explain.txt": "source",
+                 "files/.DS_Store": "x", "files/desktop.ini": "x", "Source/.notes": "x", ".git/config": "x"}
+        found, _ = self.zipped("extras", files)
+        self.assertEqual(set(found), {"extras/mod.json", "extras/Picture.png", "extras/README.txt", "extras/License.txt", "extras/Source/explain.txt"})
+
+    def test_zip_uses_the_bytes_compared_with_the_disc(self):
+        folder = self.make_mod("edited", {"data/mine": b"mine"})
+        real = packing.opened
+
+        def read(data):
+            if data == b"mine":
+                (folder / "data/mine").write_bytes(b"edit")
+            return real(data)
+
+        with mock.patch.object(packing, "opened", read):
+            printed, code = self.run_kit("zip", "edited")
+        self.assertEqual(code, 0, printed)
+        self.assertEqual((folder / "data/mine").read_bytes(), b"edit")
+        with zipfile.ZipFile(folder.parent / "edited-1.0.0.zip") as archive:
+            self.assertEqual(archive.read("edited/data/mine"), b"mine")
+
+    def test_mod_changed_between_port_checks(self):
+        folder = self.make_mod("changing", {"data/mine": "mine"})
+        target = folder.parent / "changing-1.0.0.zip"
+        target.write_bytes(b"old")
+
+        class EditingPort(Port):
+            def says(self, disc, options):
+                answer = super().says(disc, options)
+                if len(self.asked) == 1:
+                    (folder / "data/mine").write_bytes(b"edit")
+                return answer
+
+        printed, code = self.run_kit("zip", "changing", program=EditingPort())
+        self.assertEqual(code, 1)
+        self.assertIn("The mod changed during the check", printed)
+        self.assertEqual(target.read_bytes(), b"old")
 
     def test_what_a_maker_has_not_written_yet(self):
         self.run_kit("new", "begun", "--kind", "file")

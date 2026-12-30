@@ -310,7 +310,7 @@ struct Found : Candidate { // and what only this file has to know about it
     bool is_a_mod = false, says_changes = false; // it has a mod.json, and that says what the mod changes
     bool by_open_ape = false;
     const CodeFiles *shipped = nullptr;
-    std::vector<Disc> discs;
+    std::string mod_json_sum;
 };
 
 Found found_in(const fs::path &folder)
@@ -322,7 +322,8 @@ Found found_in(const fs::path &folder)
     result.is_a_mod = json.is_there;
     result.says_changes = json.says_changes;
     result.by_open_ape = json.by_open_ape;
-    result.discs = std::move(json.discs);
+    result.mod.discs = std::move(json.discs);
+    result.mod_json_sum = std::move(json.sum);
     for (const std::string &remark : json.remarks)
         result.remarks.push_back("mod.json, " + remark);
     return result;
@@ -378,11 +379,16 @@ void look_closely(Found &one, const Wish &wish, std::optional<Disc> disc, KnownS
         mod.objects = std::move(for_all_versions);
     if (!one.misfit && is_for_later)
         one.misfit = {Why::newer, "It needs a newer version of the port."};
-    if (!one.misfit && disc && std::find(one.discs.begin(), one.discs.end(), *disc) == one.discs.end())
-        one.misfit = {Why::disc, "It is for " + names_of(one.discs) + " disc, and yours is " + name_of(*disc) + "."};
+    if (!one.misfit && disc && std::find(mod.discs.begin(), mod.discs.end(), *disc) == mod.discs.end())
+        one.misfit = {Why::disc, "It is for " + names_of(mod.discs) + " disc, and yours is " + name_of(*disc) + "."};
     try {
         Sums sums = sums_of(mod.folder, files, known);
         mod.sum = sums.all, mod.code_sum = sums.code;
+        if (mod.has_values) {
+            if (!one.misfit && one.mod_json_sum != sums.mod_json)
+                one.misfit = {Why::broken, "Its mod.json changed while it was being checked. Start the game again."};
+            mod.values_sum = std::move(sums.values_json);
+        }
         if (one.shipped && *one.shipped != sums.files && !one.misfit)
             one.misfit = {Why::broken, "Its program code is not the one that came with the port. Unpack the port once more, with all its files."};
         if (!sums.files.empty())
@@ -616,9 +622,10 @@ void finish_choice(List &list, const CheckMod &look)
 {
     const std::vector<Mod> all = list.on;
     for (const Mod &mod : all) {
-        if (std::none_of(list.on.begin(), list.on.end(), [&](const Mod &other) { return other.id == mod.id; }))
+        const auto selected = std::find_if(list.on.begin(), list.on.end(), [&](const Mod &other) { return other.id == mod.id; });
+        if (selected == list.on.end())
             continue; // it needs one that has just been left out
-        if (const auto misfit = look(mod))
+        if (const auto misfit = look(*selected)) // keep checked numbers on the mod that will run
             leave_out(list, mod.id, *misfit);
     }
     leave_out_the_lower(list);

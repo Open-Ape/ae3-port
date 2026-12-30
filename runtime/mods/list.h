@@ -75,6 +75,7 @@ struct FromDisc {
     SecondDisc disc = {};                    // in this start
 };
 
+struct CheckedValues;
 struct Mod {
     std::string id, name, version;
     std::string about{};             // in one line for the menu in the game
@@ -91,6 +92,9 @@ struct Mod {
     std::string sum, code_sum;       // 64 digits (sums.h). code_sum is empty if there is neither code nor a script
 
     std::shared_ptr<const CodeFiles> code_files{}; // individual files behind code_sum, for the loader
+    std::vector<Disc> discs{};   // from the selected mod.json, also the default for its numbers
+    std::string values_sum{};    // of values.json in sum
+    mutable std::shared_ptr<const CheckedValues> checked_values{}; // filled by the check at start, before the list is shared
     const Setting *setting(std::string_view key) const; // null: it has none with this key
 };
 

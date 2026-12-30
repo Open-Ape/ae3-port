@@ -724,10 +724,12 @@ void sums()
     for (int i = 0; i < 600; i++)
         place.folder.write("mods/one/textures/" + std::to_string(i) + ".png", "picture " + std::to_string(i));
     const auto sum = [&] { return find_candidates(place.wish, [](const Candidate &) { return true; }).all.at(0).mod.sum; };
+    place.folder.write("mods/sums.txt.new", "leave this alone");
     const std::string right = sum();
     CHECK(right.size() == 64 && sum() == right);
     Sleep(2500); // what has just been written is not noted
     CHECK(sum() == right && fs::exists(help));
+    CHECK(content(place.folder.path / "mods/sums.txt.new") == "leave this alone" && !fs::exists(place.folder.path / "mods/sums.txt.new.1"));
 
     // It is used: a wrong sum in it comes back. But not for program code, and only as long as the file is still the same.
     const auto rewrite = [&](std::string text) { // with the right sum at its end
@@ -1421,6 +1423,16 @@ void start_file() // what else happens to it
     CHECK(SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_READONLY));
     start = StartFile(file, {}, list, "0.1.4");
     CHECK(state() == LastStart::State::begins);
+
+    const fs::path earlier = place.folder.path / "mods/earlier.txt";
+    fs::rename(file, earlier);
+    place.folder.write("mods/start.txt", "a different start");
+    start.loaded();
+    CHECK(content(file) == "a different start");
+    place.folder.write("mods/start.txt.new", "keep me");
+    start = StartFile(file, {}, list, "0.1.4");
+    CHECK(state() == LastStart::State::begins && content(place.folder.path / "mods/start.txt.new") == "keep me");
+    fs::remove(place.folder.path / "mods/start.txt.new");
 
     // The file is gone, or cannot be written: the log says so once, and the game goes on
     const fs::path log = place.folder.path / "log.txt";

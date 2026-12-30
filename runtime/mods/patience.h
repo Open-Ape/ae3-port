@@ -6,6 +6,7 @@
 
 #include <windows.h>
 
+#include <filesystem>
 #include <string>
 
 namespace ae3::mods {
@@ -23,6 +24,22 @@ template <class Action> DWORD with_patience(Action action)
             return problem ? problem : ERROR_GEN_FAILURE;
         Sleep(50);
     }
+}
+
+// Never truncate a file left by another writer, even when the two names lead to the same file.
+inline DWORD make_pending(const std::filesystem::path &file, std::filesystem::path &fresh, HANDLE &out)
+{
+    for (unsigned attempt = 0; attempt < 16; ++attempt) {
+        fresh = file;
+        fresh += attempt ? ".new." + std::to_string(attempt) : ".new";
+        const DWORD problem = with_patience([&] {
+            out = CreateFileW(fresh.c_str(), GENERIC_WRITE | FILE_READ_ATTRIBUTES, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+            return out != INVALID_HANDLE_VALUE;
+        });
+        if (problem != ERROR_FILE_EXISTS && problem != ERROR_ALREADY_EXISTS)
+            return problem;
+    }
+    return ERROR_FILE_EXISTS;
 }
 
 // In the language of this Windows and in one line, without the full stop

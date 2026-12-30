@@ -22,6 +22,11 @@
 #include <thread>
 #include <vector>
 
+#ifndef _WIN32
+#include <csignal>
+#include <sys/resource.h>
+#endif
+
 using namespace renderer;
 
 namespace {
@@ -240,6 +245,37 @@ void test_png() {
         one[at] ^= 1;
         CHECK(damaged(one) == "is damaged");
     }
+    // One IDAT with the four bytes of the zlib sum, then IEND. Every point is already in the first IDAT.
+    const auto last = file.end() - 28;
+    for (auto end = last; end != file.end(); ++end) CHECK(!damaged({file.begin(), end}).empty());
+    Bytes missing(file.begin(), last);
+    chunk(missing, "IEND", {});
+    CHECK(damaged(missing) == "is damaged");
+    Bytes wrong(file.begin(), last), sum(last + 8, last + 12);
+    sum.back() ^= 1;
+    chunk(wrong, "IDAT", sum); // correct chunk CRC, wrong zlib sum
+    chunk(wrong, "IEND", {});
+    CHECK(damaged(wrong) == "is damaged");
+    for (const auto at : {file.size() - 13, file.size() - 1}) { // the CRC of the last IDAT or IEND
+        auto one = file;
+        one[at] ^= 1;
+        CHECK(damaged(one) == "is damaged");
+    }
+    Bytes end_with_data(file.begin(), file.end() - 12);
+    chunk(end_with_data, "IEND", {0});
+    CHECK(damaged(end_with_data) == "is damaged");
+    const Png extra{.width = 1, .height = 1, .depth = 8, .colours = 6, .rows = {255, 0, 0, 255, 1}, .palette = {}, .clear = {}};
+    CHECK(problem_of([&] { (void)read(extra); }) == "is damaged");
+
+    auto noted = packed_png(w, h, rgba.rows, "kept");
+    noted.resize(noted.size() - 12);
+    chunk(noted, "IDAT", {});
+    chunk(noted, "tEXt", {'N', 'o', 't', 'e', 0, 'O', 'K'});
+    chunk(noted, "IEND", {});
+    const auto picture = read_picture(folder.put("noted.png", noted), w, h);
+    CHECK(picture.data == rgba.rows && picture.words == "kept");
+    const auto mark = (folder.path / "private-folder" / "mark.png").string();
+    CHECK(problem_of([&] { write_png(mark, {1, 1, {255, 0, 0, 255}}); }) == "cannot write the PNG file");
     CHECK(problem_of([&] { (void)read_picture(folder.path / "nowhere.png", 4, 4); }) == "cannot be opened");
 }
 
@@ -519,6 +555,21 @@ void test_limit() {
     CHECK(look(0) && look(1) && look(2) && look(3) && !look(4) && card->made == 4);
     pass(200, {1, 2, 3, 4}); // nobody needs the first one any more
     CHECK(look(4) && look(1) && look(2) && look(3) && r.stock().bytes == 4 * bytes && card->made == 5);
+    // Read the first one again, but too late for the draw that asked. Neither kind of replay can use it yet.
+    pass(60, {4});
+    auto& first = *r.texture(names[0], {});
+    CHECK(!look(0) && look(4));
+    wait_for(r);
+    CHECK(card->made == 6);
+    r.field_ends();
+    CHECK(!r.shown(first, {}) && !r.figure(names[0], 128, false));
+    CHECK(r.shown(*r.texture(names[4], {}), {}));
+    const auto* ready = r.figure(names[0], 128, true);
+    CHECK(ready);
+    r.field_ends();
+    CHECK(r.shown(first, {}) == ready && r.figure(names[0], 128, false) == ready);
+    r.field_ends();
+    CHECK(!r.shown(first, {}) && !r.figure(names[0], 128, false));
     pass(200, {0, 4}); // and now it comes back
     CHECK(look(0) && look(4) && card->made == 6);
     r.set_limit(2 * bytes); // less than there is
@@ -669,6 +720,25 @@ void test_writing() {
         CHECK(later.files() == there);
         CHECK(bytes_in(later.path / first) == (kind ? theirs : written));
     }
+    // Both writers started before there was a PNG. One wins the name and neither owns the old partial file.
+    {
+        const Folder shared;
+        const auto part = text_of(a_sign) + ".part";
+        const Bytes sentinel{5, 4, 3};
+        shared.put(part, sentinel);
+        Replacements one({.folders = {}, .out = shared.path, .area = {}}), two({.folders = {}, .out = shared.path, .area = {}});
+        const auto offer = [&](Replacements& r, std::size_t index) {
+            auto& t = *r.texture(a_sign, indices);
+            const auto colours = with(palettes[index]);
+            while (r.wants(t, colours.sum)) r.write_out(t, colours, indices);
+        };
+        offer(one, 0), offer(two, 1);
+        one.finish(), two.finish();
+        const std::vector<std::string> saved{"1 texture was written out"}, skipped{"no new textures were written out"};
+        CHECK((one.written() == saved && two.written() == skipped) || (one.written() == skipped && two.written() == saved));
+        CHECK(shared.files() == (std::set<std::string>{part, sign_file}) && bytes_in(shared.path / part) == sentinel);
+        CHECK((point(read_picture(shared.path / sign_file, 16, 8), 0) & 0xFFFFFF) == (one.written() == saved ? 0x101010u : 0x202020u));
+    }
     // Nothing is ever written over a file that is there: here the maker has painted on a copy of the first one, with its palette in the name, and on another picture that
     // has come since the start.
     {
@@ -724,11 +794,27 @@ void test_writing() {
     }
     CHECK(place.files() == there);
 #ifndef _WIN32
-    // A full disk: whatever is written into this device, there is no room for it.
+    // Force a short write even with an exclusively created file. A link to /dev/full at the old name must no longer be followed.
     const Folder full;
-    std::filesystem::create_symlink("/dev/full", full.path / (text_of(a_sign) + ".part"));
+    const auto link = full.path / (text_of(a_sign) + ".part");
+    std::filesystem::create_symlink("/dev/full", link);
     Replacements r({.folders = {}, .out = full.path, .area = {}});
-    (void)use(r, a_sign, with(palettes[0]));
+    {
+        struct Restore {
+            rlimit limit;
+            void (*handler)(int);
+            ~Restore() { setrlimit(RLIMIT_FSIZE, &limit), std::signal(SIGXFSZ, handler); }
+        };
+        rlimit before{};
+        CHECK(getrlimit(RLIMIT_FSIZE, &before) == 0);
+        const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+        CHECK(handler != SIG_ERR);
+        const Restore restore{before, handler};
+        const rlimit short_file{1, before.rlim_max};
+        CHECK(setrlimit(RLIMIT_FSIZE, &short_file) == 0);
+        while (use(r, a_sign, with(palettes[0]))) {}
+    }
+    CHECK(std::filesystem::read_symlink(link) == "/dev/full" && std::filesystem::remove(link));
     CHECK(std::filesystem::is_empty(full.path) && r.written().size() == 2 && r.written()[0] == "no new textures were written out");
 #endif
 }
@@ -870,6 +956,9 @@ void test_letting_go() {
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     CHECK(r.stock().busy && r.stock().pictures == 0 && lost->made == 2);
     r.use(&device, next, 1u << 30); // that can lie at the same place in the memory
+    wait_for(r);
+    r.field_ends(); // two hits on the lost card in that very field cannot count for the new pictures
+    CHECK(r.stock().pictures == 3 && !r.shown(*r.texture(names[0], {}), {}) && !r.figure(names[1], 128, false));
     until([&] { return shows(0) && shows(1) && shows(2); });
     CHECK(*next->there == 3);
 }

@@ -4,9 +4,17 @@ In Mods, turn on New Game Plus and restart the game. Choose New Game
 at the title screen to play the original story, or New Game Plus to
 play with the extra monkeys and areas. Survival is available immediately.
 
-Both stories share six save slots. Pick a free slot to keep your other
-story. Look for the New Game Plus label on the save and load screens.
-You can load that save with the mod off. Turn it back on for the extras.
+Both stories share six slots in the active save folder. Pick a free
+slot to keep your other story. Look for the New Game Plus label on
+the save and load screens. You can load the story with this mod off
+if you still use the same folder. Turn it back on for the extras.
+
+If you use Cheats or turn on Keep saves apart for any active mod,
+the whole game uses a separate folder, usually "cards with mods".
+If a save disappears after you change mods, check which folder you
+used. To return to regular saves, turn off mods that require separate
+saves. In Open-Ape, clear Keep saves apart for any mods you leave on.
+Then restart the game.
 
 The four rooms below use data from the Japanese disc. If you play the
 American or European version, select your Japanese ISO next to New Game

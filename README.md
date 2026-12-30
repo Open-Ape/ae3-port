@@ -3,36 +3,52 @@
 <h1 align="center">Ape Escape 3 PC Port (ae3-port)</h1>
 
 <p align="center">
-<a href="https://github.com/Open-Ape/open-ape/releases"><img src="https://img.shields.io/github/v/release/Open-Ape/open-ape?include_prereleases&label=Download%20the%20launcher&color=2ea44f" alt="Download the launcher"></a>
 <a href="https://github.com/Open-Ape/ae3-port/releases"><img src="https://img.shields.io/github/v/release/Open-Ape/ae3-port?include_prereleases&label=port" alt="Newest version of the port"></a>
 <a href="https://github.com/Open-Ape/ae3-port/actions/workflows/build.yml"><img src="https://github.com/Open-Ape/ae3-port/actions/workflows/build.yml/badge.svg" alt="Build and test"></a>
 <a href="https://github.com/Open-Ape/ae3-port/actions/workflows/port.yml"><img src="https://github.com/Open-Ape/ae3-port/actions/workflows/port.yml/badge.svg" alt="Whole port"></a>
 <a href="https://discord.gg/NeUzz78wzC"><img src="https://img.shields.io/badge/Discord-join%20us-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 
-**Ape Escape 3** runs on 64-bit Windows using the game data from your own PS2 disc image.
-To play, [download the Open-Ape launcher](https://github.com/Open-Ape/open-ape/releases).
-Run `Open-Ape.exe`, select your ISO, then choose **Get Ape Escape 3** and **Play**.
+**Ape Escape 3** is a native Windows port of the PlayStation 2 game.
 
-You'll need Windows 11 or Windows 10 version 1909 or later and a GPU with Direct3D 11.
-One American (SCUS-97501), European (SCES-53642) or Japanese (SCPS-15096) disc is enough.
-Keep the ISO in place. The port reads levels, movies and sound from that file. No PS2 BIOS is required.
+## How to play
 
-[Player's guide](docs/README-for-players.txt) · [0.1.4 release notes](docs/releases/v0.1.4.md) · [Regional differences](docs/regional-content.md) · [Build from source](#build-it-yourself)
+Use an ISO of your own American (SCUS-97501), European (SCES-53642) or Japanese (SCPS-15096) disc. One image is enough. Keep it in place so the game can read it. No BIOS is required.
+
+- **[Open-Ape](https://github.com/Open-Ape/open-ape/releases)** — Run `Open-Ape.exe`, select your ISO, choose **Get Ape Escape 3**, then **Play**.
+- **[RecompLauncher](https://recomplauncher.com/game/ae3-port)** — Select your ISO on the game's setup page and choose **Play**.
+
+## What's in it
+
+- Play with a keyboard or controller. [getchuman](https://github.com/getchuman) added USB support for the Switch 2 Pro Controller.
+- Press **F1** to pause, remap controls or change the game speed.
+- Choose the original PS2 frame rate, 60 fps or a higher rate up to your screen's refresh rate.
+- Adjust picture detail, drawing distance and ground smoothing.
+- Choose **New Game Plus**, **Modern camera** or **Cheats**. All three start off.
+- With the American and Japanese discs, choose Japanese films, the title screen, voices or dialogue. [rekkuson](https://github.com/rekkuson) added the film and title choices and expanded the voice and dialogue options.
+
+You'll need 64-bit Windows 11 or Windows 10 version 1909 or later and a graphics card with Direct3D 11.
+
+The player's guide is `README.txt` in the Windows archive. [View the source template](docs/README-for-players.txt).
+
+[0.1.4 release notes](docs/releases/v0.1.4.md) · [Regional differences](docs/regional-content.md) · [Build from source](#build-it-yourself)
+
+<a href="https://github.com/Open-Ape/open-ape/releases"><img src="https://img.shields.io/github/v/release/Open-Ape/open-ape?include_prereleases&label=Download%20Open-Ape&color=2ea44f" alt="Download Open-Ape"></a>
+
+In Open-Ape 0.1.2, choose a second disc under **Settings → Regional content**. In RecompLauncher, close the game and edit `[game]` in `recompdata/ae3-port.ini`. Set `jp_disc` to your Japanese ISO path or `pal_disc` to your European ISO path. The file explains the regional choices.
 
 ## State
 
-The port is in **stage 4 of 6** as of 28 December 2026. Players have finished the American story
+The port is in **stage 4 of 6** as of 30 December 2026. Players have finished the American story
 with both characters. Those reports cover versions 0.1.0 through 0.1.2.
 We still need complete runs on more PCs, especially with the European and Japanese discs.
 
-In **0.1.4**, press **F1** during play to change controls, picture settings or mods.
 All three regions default to the *60* setting. For the European game's original 50 Hz timing,
 choose *Picture → Frames per second → As on the PS2* and restart.
 
-The [bundled mods](mods/README.md) start disabled. To try *New Game Plus*, enable it under
-*Mods*, restart and select *New Game Plus* at the title screen. **Use a free save slot.**
-The original story and New Game Plus share six slots. Four restored rooms require a Japanese
+To try [New Game Plus](mods/README.md), save your game, enable the mod under **F1 → Mods**,
+then restart and select *New Game Plus* at the title screen. **Use a free save slot.**
+Both stories share six slots in the active save folder. Four restored rooms require a Japanese
 disc, even if you're playing in English. The [room guide](mods/new-game-plus/README.txt) explains
 where to find them.
 

@@ -3,12 +3,10 @@
 
 static const _Alignas(16) char back[32] = "warp_CtoB", robot[32] = "enemy_monkeyrobot";
 
-static int deaths;
 static f32 remaining;
 
 void hall_begin(void)
 {
-    deaths = 0;
     remaining = 200;
     floor_begin(); /* look-floor: the same visit as the retained health */
 }
@@ -21,14 +19,6 @@ static int inside(void)
 int hall_unfinished(void)
 {
     return !place_flags(&hall)[2];              /* the button's own gflg_save */
-}
-
-void hall_death(int last, const void *death)
-{
-    (void)death;
-    if (!inside()) return;
-    ++deaths;
-    ae3_log("Hall death %d, opponent %d, last life %d", deaths, (s32)remaining, last);
 }
 
 const struct OldDoor ring_door = {

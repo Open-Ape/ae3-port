@@ -1,6 +1,6 @@
 # Ape Escape 3 playtest results
 
-29 December 2026. Unless a row names another disc, it covers the American release.
+30 December 2026. Unless a row names another disc, it covers the American release.
 See [European and Japanese results](#the-european-and-the-japanese-version) for those discs.
 
 ## Windows playthroughs
@@ -24,6 +24,12 @@ on earlier builds before starting this run.
   then the credits and the hub. After a game over in the fortress, the player continued and
   replayed the stage. The log shows no dropped frames or audio gaps. The port repeated a short
   audio segment five times when the game ran late.
+- **0.1.4 test build, 30 December.** Full screen at 240 fps with Detail at 4x and *See farther* set
+  to **Full detail**. With mods off, about 12 minutes. A new game through Seaside Resort,
+  Hide-n-Seek Forest, Saru-mon's Castle and Monkey White, then Tomoki City and Eversummer Island
+  from a finished save. With New Game Plus on, more than 12 minutes. The raft to the fishing village
+  and back, the vent tunnel to the factory in Tomoki City, and the tank in Winterville. The game
+  never paused. The longest step took 27 milliseconds.
 
 ## Integrated graphics
 
@@ -239,7 +245,7 @@ doesn't tell us which button they pressed.
 | Nintendo Switch 2 Pro Controller, by USB | new in 0.1.3. The person who has added it has tried it with a real one on Windows 11, in the game too | only the parts' own tests |
 | Other controllers | no | no |
 | Vibration | with the download nobody has said yet that it was felt. With the Switch 2 Pro Controller it was checked by the person who has added that one | the game's side of it runs |
-| Pulling the controller out during the game | no | yes, without a real one: the game goes on, the player stands still, and moves again when the controller is back |
+| Disconnecting a controller during play | no | In an earlier US simulation, play continued and the character stood still until reconnection. Scripts also simulated disconnects on both other discs in 0.1.3. In 0.1.4, the port pauses if Player 1's controller disconnects within a minute of use. |
 | Full screen, widescreen (16:9) | yes, the whole game as Yumi | only the parts' own tests |
 | GeForce cards | RTX 5070 Ti and RTX 4090: played; RTX 3050 Ti in a laptop: started, a recorded session gave the same result | RTX 4090 |
 | Intel graphics | 0.1.1 on a Core i5 of the 10th generation: playable, with stutter in cutscenes and menus; on HD Graphics 620: far too slow. 0.1.2 not yet | 0.1.2 on the UHD Graphics of a Core i7 of the 11th generation and on a Core Ultra 5: see above |
@@ -267,7 +273,7 @@ The table covers tests on Windows 11 with a GeForce RTX 4090.
 | Upgrade and recovery | no | Windows tests of the upgrade from 0.1.3, returning to 0.1.3 after a stop, and accepting and declining recovery in 0.1.4. The tests used copies of saves. |
 | Choosing mods with a controller | no | on all three discs, a simulated controller switched on a test build of New Game Plus, chose gadgets and morphs and confirmed a restart. The new recording named the mod and the choice |
 | The full story with New Game Plus, Modern camera and Cheats together | no | no |
-| The kit for makers of mods | no | every command of [the guide](mods/README.md) as it stands there, from a folder with blanks and an ü in its name. Nobody but its makers has made a mod with it yet |
+| Mod kit | no | Earlier checks used a folder with spaces and the letter ü. On Windows with the American disc, an offline check of [chapter 3](mods/README.md#3-a-number) found the speed value, checked and zipped `faster-run`, and rejected a wrong `was` value. It did not play the mod. |
 
 ### Monkey Blue's music in New Game Plus
 
@@ -331,6 +337,11 @@ repeated these full controller trips on the European and Japanese discs.
 
 - **A PC that is too slow** shows fewer pictures, and in the end the game slows down. The picture gets coarser by itself if the graphics card or chip needs too long, but not
   below the resolution of the console. With 4 of its 16 processors and a third of their time the Core i7 above still kept 99.6 % of the game's speed in the first eight minutes, without a gap in the sound; 487 of 28,391 pictures never reached the screen.
+- **Switching versions.** Close one version before starting the other. Tests of the 0.1.3 and 0.1.4 folder locks showed that
+  both versions can claim the same new save folder if the paths differ only in capitalization. Use the same spelling in both versions.
+- **Brief flicker.** Blue handprints on the crates at the entrance to Eversummer Island can flicker with Smoother ground
+  off and See farther set to Original (PS2). A dark spot can flash below Yumi's backpack in Specter TV Studio.
+  We also saw both effects in 0.1.3.
 - **Small things in the picture.** Flat pictures can lie up to one point of the game's own resolution too far to the left or too high. The rain in
   one part of Bootown has hard edges. The picture behind some menus is less sharp than the rest.
 - **Some versions of Wine on Linux.** Proton 8 and Wine 11.20 cannot start the port, which says so in one sentence, and after its source Wine 11.18 to 11.21 cannot either. Proton 9, 10 and 11 can.
@@ -343,6 +354,7 @@ repeated these full controller trips on the European and Japanese discs.
 
 | | Repaired |
 |---|---|
+| On copies of saves, an oversized write to a full memory card left a partial save in 0.1.3. An older write could also overwrite newer progress. | In the same tests, 0.1.4 kept the complete save on the full card and rejected the outdated write. |
 | On PCs without a separate graphics card sound and picture stuttered, mostly in cutscenes and menus: the processor waited for the graphics chip many times for each picture, and on a 60 Hz screen one late picture cost the ones after it as well | in 0.1.2. The two players who had reported it have not looked again yet |
 | In some cutscenes, and behind the pause menu, a line at the right or lower edge of the picture was dark or had colors from the other side | in 0.1.2 |
 | The sky of Toytown turned into blocks of color after the switch that makes it day, but only from a few places: when you look up from the purple steps in the first-person view. Two players have seen it, on two PCs. The cause is a [mistake in the data of the original disc](original-mistakes.md), so the console probably shows it too; we have not checked that on one yet | in 0.1.1. The player who had reported it has looked again: the sky is right |

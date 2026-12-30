@@ -15,12 +15,24 @@ namespace ae3 {
 
 static std::FILE *log_file;
 static std::atomic<bool> whole{true};
+static thread_local bool owns_log = false;
+static std::atomic<std::uint64_t> last_cycle{0};
+
+// Other threads can log between fields, while the game is advancing the clock.
+std::uint64_t publish_log_time()
+{
+    const auto now = console_time.now();
+    last_cycle.store(now, std::memory_order_relaxed);
+    return now;
+}
 
 void open_log(const std::filesystem::path &file)
 {
     log_file = _wfsopen(file.c_str(), L"wb", _SH_DENYWR); // others may read it while the game runs
     if (!log_file)
         throw std::runtime_error("Cannot write " + file.string() + ".");
+    owns_log = true;
+    publish_log_time();
 }
 
 void close_log()
@@ -28,6 +40,7 @@ void close_log()
     if (log_file)
         std::fclose(log_file);
     log_file = nullptr;
+    owns_log = false;
 }
 
 void tell(const char *format, ...)
@@ -36,7 +49,8 @@ void tell(const char *format, ...)
         return;
     // In whole numbers: a line can come from the exception handler, and there floats are rounded as the game wants it.
     constexpr std::uint64_t second = Clock::cycles_per_second, parts = 1'000'000;
-    const std::uint64_t now = console_time.now(), time = now / second * parts + (now % second * parts + second / 2) / second;
+    const std::uint64_t now = owns_log ? publish_log_time() : last_cycle.load(std::memory_order_relaxed);
+    const std::uint64_t time = now / second * parts + (now % second * parts + second / 2) / second;
     char head[48];
     std::snprintf(head, sizeof head, "%4llu.%06llu  ", static_cast<unsigned long long>(time / parts), static_cast<unsigned long long>(time % parts));
     va_list rest, again;

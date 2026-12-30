@@ -48,7 +48,10 @@ there is:
 
     python modkit
 
-If the shop of Windows opens instead, type `py` in place of `python`, here and everywhere below.
+If the Microsoft Store opens, use `py` instead of `python` throughout this guide.
+
+**Only try code you trust.** Running `python modkit try` gives the mod permission to run code without another prompt.
+The game uses separate settings and saves in `try\` by default. The mod can still read, change or delete your files.
 
 | In the folder | |
 |---|---|
@@ -118,6 +121,9 @@ all pictures in a folder `painted` of the kit:
 
 ## 3. A number
 
+To make and check your first number mod without starting the game, skip to **Which numbers are there?** below.
+The commands with `try` start the game.
+
     python modkit new my-number --kind number
     python modkit try my-number
 
@@ -130,7 +136,7 @@ With this one you jump half as high again. Two text files make it. In `mod.json`
 ]
 ```
 
-And `values.json` says which numbers of the game become others:
+`values.json` changes both jumps. Here is the entry for the first jump.
 
 ```json
 [
@@ -145,9 +151,12 @@ For a `try`, a setting stands on the command line:
     python modkit try my-number --set height=triple
 
 **Which numbers are there?** The people who made the game had a menu of their own, in which they tried out how the player moves. Its words are still in the game,
-and `find` looks for them on your disc:
+and `find` looks for them on your disc. The first time, replace the example path with the path to your ISO. Keep the quotes.
 
-    python modkit find speed
+    python modkit find speed --disc "D:\Games\my disc.iso"
+
+The kit remembers the disc in `modkit.ini`. If it already knows your disc, `python modkit find speed` is enough.
+If it says nothing has "speed" in its name, give it the ISO path as shown above.
 
 It prints lines like these. `run` is running, and `swm` is swimming:
 
@@ -164,7 +173,8 @@ that the game uses. Ask for the last address:
         On your disc: 77.92199
         In values.json: { "at": "00697668", "kind": "f32", "was": 77.92199, "is": 77.92199 }
 
-The last line is ready for `values.json`. Behind `is` comes what you want.
+Copy just the part from `{` through `}` on the last line. Put it inside the square brackets `[ ]` in `values.json`.
+Separate entries with a comma. Change `is` to the value you want and leave `was` alone.
 
 **A whole mod of your own.** This makes the folder:
 
@@ -197,7 +207,19 @@ and this into its `values.json`:
 ]
 ```
 
-`"$speed"` stands for the setting whose `key` is `speed`. Now you can try it:
+`"$speed"` stands for the setting whose `key` is `speed`. Replace `your name` with your name or nickname.
+
+To check the mod without playing, use the folder that contains `ae3-port.exe`. The kit remembers it too.
+
+    python modkit check faster-run --port "C:\Games\ae3-port"
+
+Look for `it fits` beside your disc. If you skipped `find`, add `--disc "D:\Games\my disc.iso"` with your own path.
+To make a local zip, run this command from the kit folder.
+
+    python modkit zip faster-run
+
+You should see `mods\faster-run-1.0.0.zip`. Before sharing it, test the mod in the game as described in chapter 7.
+To play with the usual speed setting or with a different one, use one of these commands.
 
     python modkit try faster-run
     python modkit try faster-run --set speed=110
@@ -218,16 +240,20 @@ A setting is one of three kinds. [FORMATS.md, section 3](FORMATS.md#3-modjson), 
 | `number` | a number between `from` and `to` | `"$key"` |
 | `choice` | a list | `{ "$key": { "low": 1.0, "high": 3.0 } }` |
 
-**`changes` in `mod.json`** says how much a mod does, and what happens with the saves of the player:
+**`changes` in `mod.json`** describes what your mod does. Each row assumes this is the only mod on and the player uses the default save settings.
 
 | | |
 |---|---|
 | `look` | only how it looks and sounds. The normal saves are used |
 | `play` | it changes how the game plays. The normal saves are used. The port copies them before, and the best times in them stay as they are |
 | `mode` | Adds a way to play. Other stories stay as they are. The game uses your normal saves and copies them once before the first start. Best times work as usual. Settings take effect the next time you start the game. |
-| `progress` | it gives things, or opens or skips parts. It gets saves of its own, beside the normal ones |
+| `progress` | Gives items, unlocks content or skips parts of the game. Uses the shared folder for modded saves. |
 
-With `play` the port keeps the old best times. It still saves new results in Super Monkey Throw Stadium, so a mod that changes this mini game had better be `progress`.
+The game uses one save folder for all active mods. If any is a `progress` mod or has `saves_apart` set to `true`,
+the default folder for the whole session is `cards with mods`. See [how the port chooses a save folder](FORMATS.md#15-saves).
+
+On regular saves, `play` keeps the old Time Attack records. The game still saves new results in Super Monkey Throw Stadium,
+so use `progress` for a mod that changes that minigame.
 
 ---
 
@@ -526,8 +552,8 @@ any:
 
 ## 6. Trying things out
 
-`try` looks at the mod as the port does, builds its source if there is any, and starts the game with this mod alone. Nothing happens to your own saves and settings:
-the game has others in the folder `try\` of the kit.
+`try` builds the mod if it has source code, checks it and starts the game. This command gives the mod permission to run code for that session.
+The game normally keeps its settings and saves in the kit's `try\` folder. That folder does not limit which files the mod can access.
 
 - **Your own saves.** Begin with them if the place that you need comes late in the game: copy the folder `cards` into `try\`. You find it beside `ae3-port.ini`, with
   the launcher that is `Documents\Open-Ape\Ape Escape 3`. If your mod is `progress`, the copy has to have the name `cards with mods`.
@@ -538,7 +564,7 @@ the game has others in the folder `try\` of the kit.
       python modkit try my-picture eu --disc "D:\Games\my european disc.iso"
       python modkit check my-picture
 
-  `check` starts nothing. It asks the port what it thinks of the mod, for each disc that the kit knows.
+  `check` runs the port without starting the game. It checks the mod against each disc the kit knows.
 - **Without a window.** Behind a lone `--` stand options for the port itself. This plays nothing, runs as fast as the PC can, stops after 3,000 pictures of the
   television and writes every 500th of them into a folder:
 
@@ -575,11 +601,11 @@ The files in `code\` are a program, and it runs with the rights of the person
 who plays. It can read their documents, change and delete files, start other programs and use the internet. Neither the port nor the launcher nor this kit can see from
 outside whether a mod does that, and nobody at Open-Ape looks at the mods of others. So nobody can tell you that a mod with code is harmless.
 
-That is why such a mod stays off until its player has said yes, and why the launcher asks again when the code has changed.
+The launcher asks before running code in a mod you add and asks again if the code changes.
+With `python modkit try`, the command itself grants permission for that run. There is no second prompt.
 
-- As a player: switch on program code only from people whom you trust, just as with any other program from the internet.
-- As a maker: leave the folder `source` in your mod. Then others can read it and build it themselves. Do nothing outside of the game, not even something useful,
-  that you have not said in the description.
+- Only run code from people you trust.
+- Include the `source` folder so others can read and build your mod. Describe anything it does outside the game.
 
 ---
 
@@ -590,7 +616,7 @@ That is why such a mod stays off until its player has said yes, and why the laun
 | `python` is not known, or the shop opens | Python is missing, or the terminal is older than the installation. Open a new one, or type `py` in place of `python` |
 | `mod.json, line 5: Here something is wrong. Mostly a comma is missing at the end of the line before, or a bracket.` | Look at the end of line 4 first. Texts need quotation marks at both ends |
 | `It does not fit the American version: at 00697668 there is 77.92199, not 78.` | `was` has to be the number that the game has. `find` with this address shows it |
-| The picture of the game is still there | Is the name of the file still the one that `textures` wrote, up to the first blank? Is the size 1, 2, 3 or more times the one in the name? Have you painted on it? `python modkit check` says what is wrong with a picture, and so does the terminal when the game has ended |
+| The picture of the game is still there | Is the name of the file still the one that `textures` wrote, up to the first blank? Is the size 1, 2, 3 or more times the one in the name? Have you painted on it? `python modkit check my-picture` (use your own mod ID) says what is wrong with a picture, and so does the terminal when the game has ended |
 | Nothing happens with a new file | The game does not look for this name. Scripts are only run in the folder of a place, and the capitals have to be right |
 | Nothing happens with a script | Write `print("here")` above everything else in it, and look for this word in what `try` prints. Without it the game has not run your script: is it in the folder of the place where you were? If it has run, does its name come behind `area.luc` (chapter 4)? |
 | A place is empty, without its monkeys | A mistake in a script, outside of its functions (chapter 4). `try` prints the line |
@@ -598,8 +624,9 @@ That is why such a mod stays off until its player has said yes, and why the laun
 | The game runs, but your function never does | Put an `ae3_log` into it, and look with `-- --watch` whether the game calls it at all |
 | `It was made for an older version of the port and has to be built again.` | Take the kit of the same version as the port, and `build` |
 
-If you are stuck, come to our [Discord](https://discord.gg/NeUzz78wzC). A mistake in the kit or on this page belongs into the
-[list of problems](https://github.com/Open-Ape/ae3-port/issues).
+For help, visit [Discord](https://discord.gg/NeUzz78wzC). You can [report a problem with the kit or this guide](https://github.com/Open-Ape/ae3-port/issues).
+Keep the full Python traceback private, even if the kit asks for every line. Report the exception type, the kit version in
+`modkit\version.txt` and the steps that led to the error. Remove personal details and file paths before sharing anything else.
 
 ---
 

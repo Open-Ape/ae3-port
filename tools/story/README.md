@@ -10,7 +10,14 @@ the image of the game from `tools/gamebuild`. Nothing here is part of the progra
     python story.py first                          power-on, empty memory card, Yumi, to the end and beyond
     python story.py second kei=1 skip=1 play=60    the same with Kei, films skipped, one second at random in each part
     python story.py third file=0 cards=<folder>    from the newest save of these memory cards (a copy is used)
-    python story.py fourth mods=<folder>           with the mods that are on in the list.json of this folder (docs/mods/FORMATS.md)
+    python story.py fourth mods=<folder>           for mods without code, enabled in this folder's list.json
+
+The `mods=` example copies the executable without its release manifest and supplies no settings file for code permissions.
+An enabled mod that needs permission can be left out. Before counting a mod as tested, check the numbered entries
+in `run.log` for its ID. Look for lines beginning with `Mod 1:`, `Mod 2:` and so on. A `Mod left out:` line explains a skip.
+
+For code mods, use a setup that [explicitly authorizes the code](../../docs/mods/FORMATS.md#5-sums).
+Put the matching `moments.o` beside `game.elf` and `game.json` in `AE3_IMAGE`.
 
 The American, the European and the Japanese disc will all do. Each has its own image: `gamebuild.commit` puts them into `image/`, `image-SCES_536.42/` and `image-SCPS_150.96/`. If the image does
 not fit the disc, the program says so and ends. Each version keeps saves of its own, so take `cards=` from a run with the same one.

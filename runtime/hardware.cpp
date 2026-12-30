@@ -141,6 +141,8 @@ void Hardware::run_to(std::uint64_t cycle)
             raise(vertical_blank_end);
         } else {
             field_++;
+            published_field_.store(field_, std::memory_order_relaxed);
+            publish_log_time();
             happens(vertical_sync);
             raise(vertical_blank_start);
             sif.pass_sound_on();

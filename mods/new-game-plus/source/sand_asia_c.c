@@ -637,14 +637,19 @@ static f32 seat_height(int pier, f32 tick)
     return keys[COUNT(keys)-1][1+pier];
 }
 
+static int idle_clip(const char *clip)
+{
+    return clip && clip[0] &&
+        (same(clip,"ape_nrm_std_b") || same(clip,"ape_nrm_lookf_b") ||
+         same(clip,"ape_nrm_lookl_b") || same(clip,"ape_nrm_lookr_b") ||
+         same(clip,"ape_nrm_looklb_b") || same(clip,"ape_nrm_lookrb_b"));
+}
+
 static int chair_before(struct Chair *seat, struct Ape *body)
 {
     struct Puppet *p = body->model;
     const char *clip = func_00275D5C(p,0);
-    int resting = body->mood < 2 && clip &&
-        (same(clip,"ape_nrm_std_b") || same(clip,"ape_nrm_lookf_b") ||
-         same(clip,"ape_nrm_lookl_b") || same(clip,"ape_nrm_lookr_b") ||
-         same(clip,"ape_nrm_looklb_b") || same(clip,"ape_nrm_lookrb_b"));
+    int resting = body->mood < 2 && idle_clip(clip);
     int expected = seat->getting_up ? clip && same(clip,recline) : resting;
     if (body->gone || body->gadget || !expected) {
         leave_seat(seat);
@@ -689,7 +694,8 @@ static void fit_chair(struct Chair *seat)
         f32 shift = close_lids(phase);
         f32 answer = close_lids(seat->reply/1.5f);
         if (seat->reply > 0) seat->reply -= D_00635488;
-        int nap = same(func_00275D5C(p,0),"ape_nrm_std_b");
+        const char *clip = func_00275D5C(p,0);
+        int nap = clip && same(clip,"ape_nrm_std_b");
         f32 shut = !pier ? 1-answer : nap ? fraction(shift*2) : close_lids((time-.18f)/.16f);
         shut *= 1-fraction(4*answer);
         __builtin_memcpy(local,reclining[pier],seat->nodes*sizeof *local);
@@ -792,7 +798,10 @@ static void settle(struct Ape *body, struct Puppet *puppet)
     }
     if (!in_mound(body)) return;
     const char *name = func_00275D5C(puppet,0);
-    if (!posed && (!name || !name[0])) return;
+    if (!name || !name[0]) {
+        if (posed) burst(body);
+        return;
+    }
     int rest = same(name,"ape_sna_kutu_b");
     if (!body->gadget && (rest || same(name,"ape_sna_jtbt1_b") ||
         same(name,"ape_sna_jtbt2_b") || same(name,"ape_sna_fnd_b"))) {
@@ -863,9 +872,7 @@ void sand_before(struct Ape *body)
      * village's own questioning head shake until the real alarm. */
     if (covered && !body->gadget && !rising) {
         const char *want = func_00275D5C(puppet,0);
-        if (body->mood < 2 && (same(want,"ape_nrm_std_b") || same(want,"ape_nrm_lookl_b") ||
-            same(want,"ape_nrm_lookr_b") || same(want,"ape_nrm_lookf_b") ||
-            same(want,"ape_nrm_looklb_b") || same(want,"ape_nrm_lookrb_b"))) {
+        if (body->mood < 2 && idle_clip(want)) {
             static const _Alignas(16) char look[32] = "ape_sna_jtbt1_b";
             func_00276B68(puppet,look,1,0,0);
             *(f32 *)((u8 *)puppet + 0x10c) = 0;

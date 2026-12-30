@@ -137,6 +137,7 @@ public:
         Group textures, palettes, targets, uploads; // uploads lie in main memory, the rest on the card
     };
     [[nodiscard]] Kept kept() const;
+    [[nodiscard]] Kept::Group textures_kept() const; // constant time, on the drawing thread
 
 private:
     struct OfDevice;

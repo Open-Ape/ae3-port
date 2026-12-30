@@ -7,11 +7,12 @@
   "game": "ape-escape-3",
   "discs": ["us", "eu", "jp"],
   "changes": "progress",
-  "about": "No damage, endless lives, all gadgets and more. Has its own saves.",
+  "about": "No damage, endless lives and more. Cheats uses the shared folder for modded saves even with every switch off.",
   "settings": [
     { "key": "no_damage", "group": "Safety", "kind": "tick", "name": "No damage", "usual": false,
       "about": "Keep your cookies. Hits still knock you back. Falls bring you back to the stage." },
-    { "key": "lives", "group": "Safety", "kind": "tick", "name": "Keep your lives", "usual": false },
+    { "key": "lives", "group": "Safety", "kind": "tick", "name": "Keep your lives", "usual": false,
+      "about": "Deaths and thieves cost you no lives. You can still pick up extra lives." },
     { "key": "costume_energy", "group": "Safety", "kind": "tick", "name": "Endless morphs", "usual": false,
       "about": "Keep your energy and stop the timer. Deep water and falls can still end a morph." },
     { "key": "ammo", "group": "Safety", "kind": "tick", "name": "Keep your Slingback Shooter pellets", "usual": false,
@@ -37,9 +38,11 @@
     { "key": "four_seconds", "group": "For fun", "kind": "tick", "name": "Four-second morphs", "usual": false,
       "about": "This time limit applies even with Endless morphs on." },
 
-    { "key": "mesal_hits", "group": "Mesal Gear Solid", "kind": "tick", "name": "Ignore hits", "usual": false },
+    { "key": "mesal_hits", "group": "Mesal Gear Solid", "kind": "tick", "name": "Ignore hits", "usual": false,
+      "about": "In Mesal Gear Solid, hits on your character have no effect." },
     { "key": "mesal_guards", "group": "Mesal Gear Solid", "kind": "tick", "name": "Hide from guards", "usual": false,
       "about": "Cameras and story alarms still work." },
-    { "key": "mesal_weapons", "group": "Mesal Gear Solid", "kind": "tick", "name": "Keep weapons full", "usual": false }
+    { "key": "mesal_weapons", "group": "Mesal Gear Solid", "kind": "tick", "name": "Keep weapons full", "usual": false,
+      "about": "In Mesal Gear Solid, your weapons refill automatically as you use them." }
   ]
 }

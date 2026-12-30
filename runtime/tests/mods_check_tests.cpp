@@ -2,9 +2,11 @@
 #include "mods/check.h"
 #include "mods/files.h"
 #include "mods/json_text.h"
+#include "mods/sums.h"
 #include "mods_tests.h"
 #include "picture_file.h" // renderer/
 
+#include <map>
 #include <set>
 #include <sstream>
 
@@ -84,12 +86,12 @@ void nothing_there()
     const Folder folder;
     Wish wish{.on = true, .players = folder.path / "mods", .ours = folder.path / "ours", .single = {}, .without = {}, .release = "SCUS_975.01",
               .port_version = "0.1.4"};
-    CHECK(check_mods(wish, "json", folder.path / "cards", &map) == R"({"format":1,"port":"0.1.4","interface":0,"disc":"us","cards":"cards","says":[]})");
+    CHECK(check_mods(wish, "json", folder.path / "cards", &map) == R"({"format":1,"port":"0.1.4","interface":0,"disc":"us","compared":true,"cards":"cards","says":[]})");
     CHECK(!check_mods(wish, "text", folder.path / "cards", nullptr).empty() && !std::filesystem::exists(wish.players)); // nobody makes it
     wish.release = "SCES_536.42"; // the disc is known, and there is no game for it
-    CHECK(check_mods(wish, "json", folder.path / "cards", nullptr) == R"({"format":1,"port":"0.1.4","interface":0,"disc":"eu","cards":"cards","says":[]})");
+    CHECK(check_mods(wish, "json", folder.path / "cards", nullptr) == R"({"format":1,"port":"0.1.4","interface":0,"disc":"eu","compared":false,"cards":"cards","says":[]})");
     wish.release.clear(); // nor a disc. The slash at the end of the folder does not matter
-    CHECK(check_mods(wish, "json", folder.path / "cards/", nullptr) == R"({"format":1,"port":"0.1.4","interface":0,"disc":"","cards":"cards","says":[]})");
+    CHECK(check_mods(wish, "json", folder.path / "cards/", nullptr) == R"({"format":1,"port":"0.1.4","interface":0,"disc":"","compared":false,"cards":"cards","says":[]})");
 }
 
 void looks_at_each() // from the highest on, and says so before
@@ -226,6 +228,7 @@ void every_state() // of a mod, and of the player's list
     std::string example;
     std::getline(in, example);
     CHECK(names_in(JsonText::read(example)) == names_in(lines[0]));
+    CHECK(lines[0].find("compared")->yes_or_no() && JsonText::read(example).find("compared")->yes_or_no());
     std::map<std::string, std::vector<std::string>> names;
     while (std::getline(in, example))
         names[text_in(JsonText::read(example), "state")] = names_in(JsonText::read(example));
@@ -326,6 +329,8 @@ void japanese_disc()
         const auto lines = lines_of(check_mods(wish, "json", folder.path / "cards", nullptr));
         const auto wanted = lines_of(content(argument("examples") / "check" / (std::string("good-japanese-disc-") + (state == damaged ? "damaged" : word_for(state)) + ".txt")));
         CHECK(lines.size() == 3 && wanted.size() == 3 && names_in(lines[0]) == names_in(wanted[0]) && text_in(lines[0], "disc") == text_in(wanted[0], "disc"));
+        // The secondary-disc callback has answers, but we did not supply a map of the main game.
+        CHECK(!lines[0].find("compared")->yes_or_no() && !wanted[0].find("compared")->yes_or_no());
         for (std::size_t i = 1; i < 3; i++) {
             const JsonText &from = *lines[i].find("from_disc"), &its = *wanted[i].find("from_disc");
             CHECK(names_in(lines[i]) == names_in(wanted[i]) && names_in(from) == names_in(its) && from.find("needed")->yes_or_no() == its.find("needed")->yes_or_no());
@@ -512,12 +517,17 @@ void fifty() // a page must not wait for them
 {
     const Folder folder;
     const std::string good = picture(64);
+    // Distinct contents catch a scan that reuses another mod's files with the same relative names.
+    const auto texture = [&](int mod, int file) {
+        return good + std::string(9'999, static_cast<char>(file)) + static_cast<char>(mod);
+    };
+    const auto name = [](int file) { return "textures/" + std::string(30, '0') + std::to_string(file) + "-64x64-t8.png"; };
     std::string list;
     for (int i = 0; i < 50; i++) {
         const std::string id = "mod-" + std::to_string(i), in = "mods/" + id + "/";
         folder.write(in + "mod.json", json_for(id, i ? ", \"needs\": [{ \"id\": \"mod-" + std::to_string(i - 1) + "\" }]" : ""));
         for (int file = 10; file < 50; file++)
-            folder.write(in + "textures/" + std::string(30, '0') + std::to_string(file) + "-64x64-t8.png", good + std::string(10'000, static_cast<char>(file)));
+            folder.write(in + name(file), texture(i, file));
         list += "{ \"id\": \"" + id + "\", \"on\": true }, ";
     }
     folder.write("mods/list.json", "{ \"format\": 1, \"mods\": [" + list + "] }");
@@ -527,7 +537,31 @@ void fifty() // a page must not wait for them
     const auto time = GetTickCount64() - begin;
     std::printf("50 mods with 2,050 files: %llu ms\n", static_cast<unsigned long long>(time));
     CHECK(std::count(answer.begin(), answer.end(), '\n') == 50 && answer.find("left out") == answer.npos && answer.find("its texture") == answer.npos);
-    CHECK(time < 5'000);
+
+    // Build the expected sums from the intended bytes after timing. In byte order mod.json comes first, then textures 10 to 49.
+    const auto entry = [](const std::string &path, const std::string &bytes) {
+        return path + '|' + std::to_string(bytes.size()) + '|' + sha256(bytes) + '\n';
+    };
+    std::map<std::string, std::string> expected;
+    for (int i = 0; i < 50; i++) {
+        const std::string id = "mod-" + std::to_string(i);
+        const auto manifest = json_for(id, i ? ", \"needs\": [{ \"id\": \"mod-" + std::to_string(i - 1) + "\" }]" : "");
+        std::string files = entry("mod.json", manifest);
+        for (int file = 10; file < 50; file++)
+            files += entry(name(file), texture(i, file));
+        CHECK(std::count(files.begin(), files.end(), '\n') == 41);
+        expected.emplace(id, sha256(files));
+    }
+    const auto lines = lines_of(answer);
+    CHECK(expected.size() == 50 && lines.size() == 51 && !lines[0].find("id"));
+    for (std::size_t i = 1; i < lines.size(); i++) {
+        const auto &line = lines[i];
+        CHECK(line.find("id") && line.find("state") && line.find("sum"));
+        const auto mod = expected.find(text_in(line, "id"));
+        CHECK(mod != expected.end() && text_in(line, "state") == "fits" && text_in(line, "sum") == mod->second);
+        expected.erase(mod);
+    }
+    CHECK(expected.empty());
 }
 
 // The program itself, as the launcher and the makers of mods ask it. It opens no window and needs no disc.

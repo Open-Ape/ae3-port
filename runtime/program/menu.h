@@ -29,7 +29,7 @@ public:
 
     void take(const Input& input); // in every field, and more often while the menu is open
     bool opened() const { return opened_; }
-    void close() { opened_ = false; }
+    void close() { opened_ = false; listening_ = nullptr; }
     bool closing() const { return closing_; }
     bool start_again() const { return start_again_; }
     void stay() { start_again_ = closing_ = false; } // the player hears why, and can ask once more

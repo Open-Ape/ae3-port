@@ -4,12 +4,14 @@ No file of the game goes into it. Each file of the mod is compared with the disc
 that the maker has. The same mod gives the same bytes every time, as long as Python packs in the same way: that of 3.14 does it in another one than 3.13.
 """
 import contextlib
+import hashlib
+import os
 import struct
 import zipfile
 import zlib
 
 from . import disc as discs
-from .checking import files_of
+from .checking import LANGUAGES
 from .kit import RELEASES, Trouble, in_one_step, say, shown
 
 # What Windows starts by a double click. The launcher takes no zip with one, and no mod needs one. FORMATS.md has the same list.
@@ -17,6 +19,7 @@ PROGRAMS = (".exe", ".dll", ".com", ".scr", ".sys", ".cpl", ".ocx", ".msi", ".ms
 # Below source\ a script is a text like any other: nobody starts it there.
 SCRIPTS = (".bat", ".cmd", ".ps1", ".psm1", ".psd1", ".vbs", ".vbe", ".js", ".jse", ".ws", ".wsf", ".wsh", ".hta", ".sct", ".scf", ".reg", ".url", ".appref-ms")
 OF_NOBODY = ("thumbs.db", "desktop.ini", ".ds_store")  # Windows and macOS put these into folders by themselves
+RUNTIME_FOLDERS = {*LANGUAGES, "code", "data", "textures", "scripts", "texts"}
 PIECE = 32      # bytes that are compared at once
 SMALL = 64      # a file with fewer bytes can be the same by chance
 LARGE = 4 << 20  # the films and the sound of the game begin here. To compare every byte of them would take minutes
@@ -26,10 +29,33 @@ DATE = (1980, 1, 1, 0, 0, 0)  # the first one that a zip knows
 
 
 def files_in(mod):
-    """{its name in the mod, with /: path} of each file that goes into the zip."""
-    names = {path.relative_to(mod.folder): path for path in mod.folder.rglob("*") if path.is_file()}
-    return {name.as_posix(): names[name] for name in sorted(names, key=lambda name: name.as_posix())
-            if not any(part.startswith(".") for part in name.parts) and name.name.lower() not in OF_NOBODY and "__pycache__" not in name.parts}
+    """Files to share and metadata to leave out. Never quietly lose something the running mod could need."""
+    files, skipped = {}, {}
+    for path in mod.folder.rglob("*"):
+        if not path.is_file():
+            continue
+        name = path.relative_to(mod.folder)
+        hidden = any(part.startswith(".") for part in name.parts) or "__pycache__" in name.parts
+        metadata = path.name.lower() in OF_NOBODY
+        if metadata or hidden:
+            if not metadata and name.parts[0].lower() in RUNTIME_FOLDERS:
+                raise Trouble(f"The zip would leave out {shown(name)}, which the mod may need. "
+                              "Rename the hidden file or folder and try again. For a built object, rename its source.")
+            skipped[name.as_posix()] = path
+        else:
+            files[name.as_posix()] = path
+    return dict(sorted(files.items())), skipped
+
+
+def mod_sum(lines, skipped):
+    """Match the port's sum (FORMATS.md, section 5). Even excluded metadata can count in the original folder."""
+    for name, path in skipped.items():
+        if not name.lower().startswith("source/"):
+            with path.open("rb") as file:
+                size = os.fstat(file.fileno()).st_size
+                digest = hashlib.file_digest(file, "sha256").hexdigest()
+            lines[name] = f"{name}|{size}|{digest}\n"
+    return hashlib.sha256("".join(lines[name] for name in sorted(lines)).encode()).hexdigest()
 
 
 def is_for_windows(name):
@@ -38,26 +64,33 @@ def is_for_windows(name):
     return name.endswith(PROGRAMS) or name.endswith(SCRIPTS) and not name.startswith("source/")
 
 
-def pack(kit, mod, known):
+def pack(kit, mod, known, sums):
     """Writes <id>-<version>.zip beside the folder of the mod and returns its path. known: {short name: image} of the discs that the maker has."""
-    files = files_in(mod)
+    files, skipped = files_in(mod)
     if refused := [name for name in files if is_for_windows(name)]:
         raise Trouble(f"{shown(refused[0])} is a program or a script for Windows. The launcher takes no mod with one, and no mod needs one."
                       + (" Only below source\\ a script may lie, for people to read." if refused[0].lower().endswith(SCRIPTS) else ""))
-    with contextlib.ExitStack() as opened_ones:
-        its_discs = [opened_ones.enter_context(discs.Disc(known[release.short])) for release in RELEASES if release.short in known]
-        refused, remarks = of_the_game(kit, mod, files, its_discs)
-    for remark in remarks:
-        say("  For you: " + remark)
-    if refused:
-        raise Trouble("\n".join(["Files of the game must not be shared, so there is no zip:", *("  " + sentence for sentence in refused),
-                                 "Put work of your own in their place, or change the game with program code while it runs."]))
     target = mod.folder.parent / f"{mod.id}-{mod.version}.zip"
-    with in_one_step(target) as part, zipfile.ZipFile(part, "w") as file:
-        for name, path in files.items():
+    lines = {}
+    with in_one_step(target) as part, zipfile.ZipFile(part, "w") as archive:
+        def add(name, data):
+            if not name.lower().startswith("source/") and name.lower() not in ("picture.png", "readme.txt", "license.txt"):
+                lines[name] = f"{name}|{len(data)}|{hashlib.sha256(data).hexdigest()}\n"
             entry = zipfile.ZipInfo(f"{mod.id}/{name}", DATE)
             entry.create_system = 0  # Windows, wherever this runs
-            file.writestr(entry, path.read_bytes(), zipfile.ZIP_DEFLATED, 9)
+            archive.writestr(entry, data, zipfile.ZIP_DEFLATED, 9)
+
+        with contextlib.ExitStack() as opened_ones:
+            its_discs = [opened_ones.enter_context(discs.Disc(known[release.short])) for release in RELEASES if release.short in known]
+            refused, remarks = of_the_game(kit, files, its_discs, add)
+        for remark in remarks:
+            say("  For you: " + remark)
+        if refused:
+            raise Trouble("\n".join(["Files of the game must not be shared, so there is no zip:", *("  " + sentence for sentence in refused),
+                                     "Put work of your own in their place, or change the game with program code while it runs."]))
+        actual = mod_sum(lines, skipped)
+        if not sums or any(value != actual for value in sums):
+            raise Trouble("The mod changed during the check or the port did not confirm its contents. Check the files and try again.")
     return target
 
 
@@ -67,16 +100,17 @@ def sum_of(data):
     return len(data), zlib.crc32(data)
 
 
-def of_the_game(kit, mod, files, its_discs):
-    """(sentences about files that are the game's, sentences about files with a part that is). its_discs: those of the maker, open."""
+def of_the_game(kit, files, its_discs, add):
+    """Check each file against the open discs, passing the checked bytes to add. Return refusals and remarks."""
     whole = {(size, int(sum_, 16)): path for path, places in kit.files.items() for _, size, sum_ in places.values() if size >= SMALL}
     pieces, there = entries_on(its_discs), {}  # there: the files on the discs by the names that a mod has for them
     for disc in its_discs:
         for path in disc.archive:
             there.setdefault(plain_name(path.split("/", 2)[-1]), []).append((disc, path))
-    same_name = {name: there[plain_name(behind)] for name, (_, behind) in files_of(mod).items() if plain_name(behind) in there}
     refused, remarks = [], []
     for name, path in files.items():
+        top, _, behind = name.partition("/")
+        same_name = there.get(plain_name(behind)) if top.lower() in LANGUAGES else None
         its = path.read_bytes()
         data = opened(its)
         parts = [(entry, part) for entry, part in package(data) if len(part) >= SMALL] if data[:4] == b"PCK\0" else []
@@ -89,9 +123,11 @@ def of_the_game(kit, mod, files, its_discs):
         elif same := [entry for entry, part in parts if sum_of(part) in pieces]:
             refused.append(f"{shown(name)} has {len(same)} of its {len(parts)} parts from the disc, for example {same[0]}.")
         # Of a pack only the parts are compared: everybody's pack of this name has the same table.
-        elif name in same_name and (share := share_of_the_disc(b"".join(part for _, part in parts) or data, same_name[name])) >= A_FEW:
+        elif same_name and (share := share_of_the_disc(b"".join(part for _, part in parts) or data, same_name)) >= A_FEW:
             sentence = f"{share:.0%} of {shown(name)} stands in the file of the same name on the disc."
             (refused if share >= MOST_OF_IT else remarks).append(sentence if share >= MOST_OF_IT else sentence + " Only work of your own may be shared.")
+        if not refused:
+            add(name, its)  # These exact bytes passed the disc checks. Do not reopen a file that may have changed.
     return refused, remarks
 
 

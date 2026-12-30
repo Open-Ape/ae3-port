@@ -7,6 +7,7 @@ Nothing in here comes from the real one, only a few names of files do.
     Port(...)                  in place of the program: answers --check-mods, and starts no game
 """
 import contextlib
+import hashlib
 import io
 import json
 import lzma
@@ -252,6 +253,18 @@ def make_disc(folder, version, more=()):
 
 # --- the port -------------------------------------------------------------------------------------------------------
 
+def mod_sum(folder):
+    """The checksum the stand-in reports, including metadata but excluding files for people."""
+    lines = []
+    for path in folder.rglob("*"):
+        name = path.relative_to(folder).as_posix()
+        if path.is_file() and name.lower() not in ("picture.png", "readme.txt", "license.txt") and not name.lower().startswith("source/"):
+            data = path.read_bytes()
+            lines.append((name, len(data), hashlib.sha256(data).hexdigest()))
+    text = "".join(f"{name}|{size}|{digest}\n" for name, size, digest in sorted(lines))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 class Port:
     """In place of ae3-port.exe. says: {version: (state, [sentences])} for --check-mods, "fits" without a word if a version is not in it. for_maker: its remarks.
     log: the lines of a start; code: how it ends; why: the word for why a mod is left out; version: its own."""
@@ -266,7 +279,11 @@ class Port:
         with discs.Disc(disc) as opened:
             state, sentences = self.answers.get(opened.release, ("fits", []))
         if options[-1] == "json":
-            return "\n".join(map(json.dumps, ({"format": 1, "port": self.version}, {"id": "x", "state": state, "why": self.why, "says": sentences})))
+            short = next(release.short for release in RELEASES if release.name == opened.release)
+            header = {"format": 1, "port": self.version, "interface": 0, "disc": short, "compared": True, "cards": "cards", "says": []}
+            folder = pathlib.Path(options[options.index("--mod") + 1])
+            entry = {"id": "x", "state": state, "why": self.why, "says": sentences, "sum": mod_sum(folder)}
+            return "\n".join(map(json.dumps, (header, entry)))
         return "\n".join([f"x: {state}", *(f"  For its maker: {remark}" for remark in self.for_maker)])
 
     def start(self, program, disc, folder, options):

@@ -45,8 +45,9 @@ RUNNING WITHOUT THE LAUNCHER
 3. Select your .iso file when prompted. To switch discs later, change the path after
    "disc =" in ae3-port.ini.
 
-RecompLauncher uses recomplauncher.json to start the port. Look for saves in the game's
-recompdata\cards folder. One Linux user reported that 0.1.3 launched after 0.1.2 failed.
+RecompLauncher uses recomplauncher.json to start the port. Look for saves in
+"recompdata\cards" or "recompdata\cards with mods" in the game folder.
+One Linux user reported that 0.1.3 launched after 0.1.2 failed.
 We have no Windows play reports for RecompLauncher.
 
 
@@ -157,7 +158,12 @@ The Japanese version has everything in Japanese.
 If you play the American version and also own the European or the Japanese disc, the game can take voices,
 the names and notes of the monkeys and a few monkeys from there. You never need this, and it is off at first.
 The launcher has a page for it from its version 0.1.1 on, "Regional content". In ae3-port.ini it is the part
-from "pal_disc" to "voices". A few mods can use the Japanese disc as well, also with the European version.
+from "pal_disc" to "title". A few mods can use the Japanese disc as well, also with the European version.
+
+With port 0.1.4 and launcher 0.1.2, rekkuson added two choices for the Japanese disc.
+"Films and cutscenes" changes the story films and the voices in the opening.
+"Title screen logo and song" changes the title and the pictures in the opening.
+You can choose them separately. The menus and subtitles stay in American English.
 
 
 OPTIONAL GAME SETTINGS
@@ -185,11 +191,13 @@ Changes take effect at the next start. You can go back to the game and save firs
 before it closes the game and starts it again. Everything since your last save is lost.
 
 - New Game Plus adds a choice at the title screen. On the American disc, "New Game" starts
-  the original story and "New Game Plus" starts the expanded one. Both use the same six save
-  slots, so save to a free slot if you want to keep both stories. Survival opens immediately.
-- Modern camera moves the camera to the right stick. R1 jumps and R2 uses your gadget.
-  With normal saves, Time Attack displays new records without saving them while this mod is on.
-- Cheats has its own saves. Options include endless lives, all gadgets and no damage.
+  the original story and "New Game Plus" starts the expanded one. Both stories share six slots in
+  the active save folder. Pick a free slot to keep both stories. Survival opens immediately.
+- Modern camera puts the camera on the right stick by default. R1 jumps and R2 uses your gadget.
+  Choose Original to keep the game's controls. With either layout, Time Attack displays new
+  records without saving them to your regular saves.
+- Cheats offers endless lives, all gadgets and no damage. It uses the shared folder for modded
+  saves even when all its options are off.
 
 The pirate harbor, fishing village, vent tunnel and twins' room require the Japanese disc.
 If you play the US or European version, select your Japanese ISO under Mods in Open-Ape or put
@@ -211,9 +219,12 @@ You can switch mods on in the menu or in mods\list.json. For example, this switc
 
 - If two added mods replace the same file, the higher one wins. If a mod does not fit your
   disc or this version of the port, the game starts without it, and the log says why.
-- The usual backup folder is "cards before mods". Mods that give you things or skip parts of the
-  game have their own saves in "cards with mods". If you chose another name for your cards,
-  the backup and separate save folders start with that name too.
+- The whole game uses one save folder at a time. If any active mod requires separate saves
+  or has "Keep saves apart" on, the game reads and writes saves in "cards with mods".
+  To return to regular saves, turn off mods that require separate saves. In Open-Ape, clear
+  "Keep saves apart" for any mods you leave on. Then restart the game.
+  The backup folder is "cards before mods". If you chose a different name for "cards", use it
+  in place of "cards" in both folder names.
 - If the game stops in a mod, the next start asks whether to go without it. "on = no" in the part [mods] of
   ae3-port.ini switches off all of them at once.
 - Some mods have program code. It can do on your PC whatever you can do there yourself, and nobody checks it
@@ -247,15 +258,18 @@ folder first. To add a second card, create cards\card2.
 
 To back up your progress, copy "cards" and, if present, "cards with mods" to a safe location.
 
-For a manual update, unpack the new version in a fresh folder. Copy these from the old folder
-before starting the game.
+Close the game before switching versions. For a manual update, unpack the new version in a fresh
+folder. Copy the following from the old folder before you start the game.
 
   - ae3-port.ini
   - "cards", "cards with mods" and "cards before mods", if present
     If you chose a different name for your cards, use that name in place of "cards".
-  - mods\list.json and the folders for any mods you added yourself
+  - mods\list.json if present. Otherwise, keep the new list.
+  - The folders for any mods you added yourself
 
 Keep the new copies of the three bundled mods. New settings use their defaults.
+If a save is missing, check the disc region, the "cards" path under [game] in ae3-port.ini
+and which mods are on before you format a card.
 
 
 IF THE GAME STOPS

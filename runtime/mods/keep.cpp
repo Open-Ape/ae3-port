@@ -53,13 +53,10 @@ DWORD replace(const fs::path &file, const std::vector<std::uint8_t> &bytes)
     fs::create_directories(file.parent_path(), trouble);
     if (trouble)
         return static_cast<DWORD>(trouble.value());
-    fs::path fresh = file;
-    fresh += ".new";
+    // A previous start may have left its temporary file, or the name may refer to another save.
+    fs::path fresh;
     HANDLE out = INVALID_HANDLE_VALUE;
-    DWORD problem = with_patience([&] {
-        out = CreateFileW(fresh.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        return out != INVALID_HANDLE_VALUE;
-    });
+    DWORD problem = make_pending(file, fresh, out);
     if (problem)
         return problem;
     DWORD put = 0;
@@ -76,6 +73,12 @@ DWORD replace(const fs::path &file, const std::vector<std::uint8_t> &bytes)
 }
 
 std::string name_of(int where) { return where == Keep::always ? "always.bin" : std::to_string(where) + ".bin"; }
+
+void cannot_read(const std::string &mod, int where, DWORD problem)
+{
+    tell("Mod %s: %s, which it has kept beside the saves, cannot be read (%s). It stays as it is.", mod.c_str(), name_of(where).c_str(),
+         words_for(problem).c_str());
+}
 
 } // namespace
 
@@ -105,8 +108,7 @@ std::size_t Keep::kept(std::string_view mod, int where, std::span<std::uint8_t> 
     std::vector<std::uint8_t> bytes;
     if (const DWORD problem = read(file, bytes); problem && !is_not_there(problem)) {
         if (unreadable_.insert(place).second)
-            tell("Mod %s: %s, which it has kept beside the saves, cannot be read (%s). It stays as it is.", place.first.c_str(),
-                 name_of(where).c_str(), words_for(problem).c_str());
+            cannot_read(place.first, where, problem);
         return 0;
     }
     unreadable_.erase(place);
@@ -133,6 +135,11 @@ void Keep::write(int slot)
         const Waiting waiting(waits_for);
         std::vector<std::uint8_t> before;
         const DWORD reading = read(file, before);
+        if (reading && !is_not_there(reading)) {
+            // Only kept() can give the mod a false empty result. A later save can retry this internal read.
+            cannot_read(place.first, place.second, reading);
+            continue;
+        }
         if (bytes.empty() ? is_not_there(reading) : !reading && before == bytes) // one saved game can call this more than once
             continue;
         if (const DWORD problem = bytes.empty() ? take_away(file) : replace(file, bytes))

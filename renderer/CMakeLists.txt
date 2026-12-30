@@ -205,7 +205,7 @@ if(BUILD_TESTING)
         add_test(NAME film_software COMMAND film_check "${film}" every=10) # more memories than wait for a card
         add_test(NAME film_compared COMMAND film_check "${film}" warp every=30 kept=${film}/kept)
         add_test(NAME film_at_the_end COMMAND film_check "${film}" warp every=0 fresh kept=${film}/kept)
-        add_test(NAME film_textures COMMAND film_textures "${film}" "${film}/start" card=warp most=0) # a folder without pictures, so nothing may be different
+        add_test(NAME film_textures COMMAND film_textures "${film}" "${film}/start" card=warp most=0 strict) # a folder without pictures, so nothing may be different
         set_tests_properties(make_film PROPERTIES FIXTURES_SETUP film)
         set_tests_properties(film_software film_compared film_at_the_end film_textures PROPERTIES FIXTURES_REQUIRED film)
         set_tests_properties(film_at_the_end PROPERTIES DEPENDS film_compared)

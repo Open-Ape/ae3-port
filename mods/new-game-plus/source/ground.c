@@ -137,15 +137,17 @@ void area_part_failed(const void *owner)
         return;
     }
     absent |= bit(p);
-    ae3_log("Room %s failed its setup. Taking the safe exit.", p->area);
     if (first_time & bit(p)) {
         marks.found &= ~saved_bit(p);
         if (!temporary_stage) before.found &= ~saved_bit(p);
     }
-    if (p->back && (!p->when || p->when()))
+    if (p->back && (!p->when || p->when())) {
+        ae3_log("Room %s failed its setup. Taking the safe exit.", p->area);
         func_002082CC(p->back->area, p->back->start);
-    else if (p->escape)
-        p->escape();
+    } else {
+        ae3_log("Skipping the extra in %s (setting %s).", p->area, p->tick ? p->tick : "none");
+        if (p->escape) p->escape();
+    }
 }
 
 const struct Guest *by_number(int number, const struct Place **place)

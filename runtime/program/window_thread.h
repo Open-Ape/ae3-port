@@ -42,9 +42,9 @@ private:
     std::atomic<renderer::Form> form_{renderer::Form::normal};
     std::mutex lock_;
     Menu::Input input_;
-    bool in_menu_ = false;
+    bool in_menu_ = false, mark_on_f9_ = true;
     bool speed_held_ = false, wait_for_speed_release_ = false; // only the thread calling poll()
-    unsigned menu_key_ = 0, speed_key_ = 0;
+    unsigned menu_key_ = 0;
     std::optional<bool> full_, toggled_;
     std::optional<std::pair<unsigned, unsigned>> size_;
     std::pair<unsigned, unsigned> is_;

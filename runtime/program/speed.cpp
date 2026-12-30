@@ -87,21 +87,78 @@ void Speed::menu(bool opened)
     }
 }
 
-void Speed::drawing(std::uint64_t field, const renderer::DrawingCost &cost, bool standalone)
+namespace {
+
+void details(const char *reason, std::uint64_t picture, const renderer::DrawingCost &cost)
+{
+    using Cost = renderer::DrawingCost;
+    const auto most = cost.longest();
+    tell("%s picture %llu, longest draw step %s %.2f ms, texture %.2f ms, upload %.2f ms, "
+         "texture store %s%zu entries, %zu bytes, %llu made, %llu dropped, queue wait %.2f ms, "
+         "%u timeouts, %u extra misses, %u occluded presents",
+         reason, static_cast<unsigned long long>(picture), Cost::names[most], cost.ms(most),
+         cost.ms(Cost::texture), cost.ms(Cost::upload), cost.store.available ? "" : "unavailable, ",
+         cost.store.count, cost.store.bytes, static_cast<unsigned long long>(cost.store.made),
+         static_cast<unsigned long long>(cost.store.dropped), cost.queue_ms, cost.timeouts, cost.extra_misses, cost.occluded);
+}
+
+} // namespace
+
+void Speed::stopped() const
+{
+    const auto active = drawing_step_.load(std::memory_order_relaxed);
+    tell("Watchdog at %s, drawing thread in %s, last texture store %zu bytes, last queue wait %.2f ms",
+         stage_.load(std::memory_order_relaxed),
+         active < renderer::DrawingCost::count ? renderer::DrawingCost::names[active] : "between timed steps",
+         store_bytes_.load(std::memory_order_relaxed), queue_ms_.load(std::memory_order_relaxed));
+}
+
+void Speed::delay(std::uint64_t field, const char *where, double ms, std::uint64_t picture, const renderer::DrawingCost &cost)
+{
+    // Keep the longest step when several parts of the same field were slow.
+    if (!last_delay_ || last_delay_->field != field || ms > last_delay_->ms)
+        last_delay_ = Delay{field, picture, where, ms, cost};
+}
+
+void Speed::refresh_delay(std::uint64_t field, double ms)
 {
     if (!into_log_) return;
+    delay(field, "refresh wait", ms, picture_, cost_);
+    details("Refresh delay", picture_, cost_);
+}
+
+void Speed::drawing(std::uint64_t field, const renderer::DrawingCost &cost, bool standalone, unsigned mark)
+{
+    if (!into_log_) return;
+    store_bytes_.store(cost.store.bytes, std::memory_order_relaxed);
+    queue_ms_.store(cost.queue_ms, std::memory_order_relaxed);
+    if (mark) {
+        tell("F9 mark %u completed at picture %llu", mark, static_cast<unsigned long long>(field));
+        details("Marked", field, cost);
+        if (last_delay_) {
+            const auto &last = *last_delay_;
+            tell("Last delay before collecting mark %u, field %llu, %s %.2f ms",
+                 mark, static_cast<unsigned long long>(last.field), last.where, last.ms);
+            details("Delayed", last.picture, last.cost);
+        }
+    }
     // The pause menu and the last drain have no matching call to shown().
     if (standalone || menu_began_) return display_times(field, cost, true);
     picture_ = field;
     cost_ = cost;
 }
 
-void Speed::display_times(std::uint64_t picture, const renderer::DrawingCost &cost, bool standalone) const
+void Speed::display_times(std::uint64_t picture, const renderer::DrawingCost &cost, bool standalone)
 {
     using Cost = renderer::DrawingCost;
     Cost::Clock::duration total{};
     for (auto span : cost.times) total += span;
     if ((standalone || show_ < 50) && total < std::chrono::milliseconds(50)) return;
+    const auto most = cost.longest();
+    const bool handoff = !standalone && milliseconds(longest_) > cost.ms(most);
+    delay(hardware.fields(), handoff ? slowest_ : Cost::names[most],
+          handoff ? milliseconds(longest_) : cost.ms(most), picture, cost);
+    details("Display delay", picture, cost);
     // These intervals are exclusive. GPU execution of the texture filters
     // is part of the card's overall time, not the CPU mip checks here.
     tell("Display timings field %llu, picture %llu (ms): handoff %.2f, longest %s %.2f, frame wait %.2f, "
@@ -131,6 +188,7 @@ void Speed::shown(bool has_picture, std::optional<bool> late)
 
 void Speed::field_starts()
 {
+    waiting_for("game work");
     const std::int64_t last = began_;
     began_ = now();
     const std::uint64_t accesses = hardware.accesses();
@@ -147,6 +205,12 @@ void Speed::field_starts()
                  slowest_, milliseconds(longest_), static_cast<unsigned long long>(picture_),
                  renderer::DrawingCost::names[most], cost_.ms(most), cost_.ms(renderer::DrawingCost::wait),
                  cost_.ms(renderer::DrawingCost::resize), cost_.ms(renderer::DrawingCost::latency), cost_.ms(renderer::DrawingCost::present));
+        }
+        if (into_log_ && whole >= 50) {
+            // Work and handoff can both be slow, or neither alone may reach 50 ms.
+            delay(hardware.fields(), "game work", work, picture_, cost_);
+            delay(hardware.fields(), slowest_, milliseconds(longest_), picture_, cost_);
+            if (show_ < 50) details("Field delay", picture_, cost_);
         }
         recent_ = recent_ == 0 ? whole : recent_ + (whole - recent_) / 40;
         for (Part *p : {&part_, &all_}) {

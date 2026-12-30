@@ -26,6 +26,11 @@ directional buttons. Movement and gadget directions stay the same. Use the
 game's own camera option to reverse up and down. Original keeps the old
 controls and applies only the camera speeds and direction.
 
-With your normal saves, the game shows new best times in Time Attack but
-doesn't save them. Turn on Keep saves apart in the launcher to save them
-separately.
+With Modern controls, you can choose when the camera comes back by
+itself. Choose 'After a moment' for a delay of about 1.5 seconds.
+Choose Never to stop it from coming back on its own.
+
+While this mod is on, even with Original controls, Time Attack shows
+new best times but doesn't save them with your normal saves. Turn on
+Keep saves apart in the launcher to save them separately. Cheats and
+other mods that use separate saves share this folder.

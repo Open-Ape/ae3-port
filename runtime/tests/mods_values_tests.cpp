@@ -1,6 +1,7 @@
 // Numbers of the game that mods change before it runs (mods/values.h). docs/mods/examples/values has the files, and what a made-up game has in its
 // memory.
 #include "log.h"
+#include "mods/mod_json.h"
 #include "mods/values.h"
 #include "mods_tests.h"
 
@@ -75,6 +76,7 @@ Mod moon_jump(const Folder &folder, const std::string &values, const std::string
     folder.write(id + "/values.json", values);
     Mod mod;
     mod.id = mod.name = id, mod.folder = folder.path / id, mod.has_values = true;
+    mod.discs = read_mod_json(mod.folder).discs;
     using enum Setting::Kind;
     mod.settings = {{"extra", tick, 0, 0, 0, {}, false},
                     {"height", choice, 0, 0, 0, {"low", "high", "moon"}, std::string("high")},
@@ -426,7 +428,7 @@ void wins()
              Disc::us) == "high over low in the number at 0062A0F4; ");
 }
 
-void changed_since() // between the look and the writing. Then the log says why, and none of the numbers is written
+void changed_since() // a directly constructed list still checks each whole file before writing
 {
     const GameMap map = made_up_game();
     const Folder folder;
@@ -446,6 +448,80 @@ void changed_since() // between the look and the writing. Then the log says why,
     CHECK(says(": its numbers are not used. values.json, line 1, column 79: at 00100000 there is code, and only numbers can be changed"));
     CHECK(says(": its numbers are not used. values.json: this version of the game has nothing at FFFFFFFC"));
     CHECK(says(": its numbers are not used. values.json, line 1, column 71: a value has to stand here"));
+}
+
+void checked_at_start() // the same selection and comparison as at start, with time to edit the files before the game runs
+{
+    const GameMap map = made_up_game();
+    const Folder folder;
+    const std::string good = R"([{ "at": "0062A0F0", "kind": "f32", "was": 1, "is": 2 }])";
+    const std::string changed = R"([{ "at": "0062A0F0", "kind": "f32", "was": 1, "is": 9 }])";
+    const auto values = "moon-jump/values.json";
+    Wish wish;
+    wish.players = folder.path / "players";
+    wish.ours = folder.path / "ours";
+    wish.single = folder.path / "moon-jump";
+    wish.release = "SCUS_975.01";
+    wish.port_version = "0.1.4";
+    const auto select = [&] {
+        moon_jump(folder, good);
+        List list = read_list(wish);
+        CHECK(list.on.size() == 1 && list.left_out.empty() && !list.on.front().sum.empty());
+        return list;
+    };
+    const auto compare = [&](List &list) {
+        finish_choice(list, [&](const Mod &mod) { return look_at_values(mod, map); });
+    };
+    for (const std::string &later : std::vector<std::string>{
+             changed, R"([{ "at": "0062A0F0", "kind": "f32", "was": 8, "is": 2 }])",
+             R"([{ "at": "0062A0F0", "kind": "f32", "was": 1, "is": 5, "discs": ["eu"] }])",
+             R"([{ "at": "0062A0F4", "kind": "s16", "was": 10, "is": 37 }])", "nonsense"}) {
+        List list = select();
+        const std::string recorded = for_the_recording(list);
+        CHECK(!recorded.empty());
+        compare(list);
+        CHECK(list.on.size() == 1 && list.left_out.empty());
+        folder.write(values, later);
+        write_values(list, map);
+        CHECK(get("f32", 0x0062A0F0) == 2 && get("s16", 0x0062A0F4) == 10 && for_the_recording(list) == recorded);
+        put("f32", 0x0062A0F0, 1);
+    }
+
+    // The default discs belong to the selected description even if it is edited before the comparison.
+    for (bool before : {true, false}) {
+        List pinned = select();
+        if (before)
+            moon_jump(folder, good, "moon-jump", R"(["eu"])");
+        compare(pinned);
+        CHECK(pinned.on.size() == 1 && pinned.left_out.empty());
+        if (before)
+            CHECK(std::filesystem::remove(wish.single / "values.json"));
+        else
+            moon_jump(folder, good, "moon-jump", R"(["eu"])");
+        write_values(pinned, map);
+        CHECK(get("f32", 0x0062A0F0) == 2);
+        put("f32", 0x0062A0F0, 1);
+    }
+
+    // Earlier edits must not produce a plan under somebody else's sum, or leave a dependent mod on.
+    List early = select();
+    Mod &other = early.on.emplace_back();
+    other.id = other.name = "needs-it";
+    other.needs.push_back({"moon-jump", ""});
+    folder.write(values, changed); // same size
+    compare(early);
+    CHECK(early.on.empty() && early.left_out.size() == 2 && early.left_out[0].because.why == Why::broken &&
+          early.left_out[1].because.why == Why::needs);
+    write_values(early, map);
+    CHECK(get("f32", 0x0062A0F0) == 1);
+
+    // Change the description between discovery and computing the mod's sum.
+    moon_jump(folder, good);
+    const Candidates edited = find_candidates(wish, [&](const Candidate &) {
+        moon_jump(folder, good, "moon-jump", R"(["eu"])");
+        return true;
+    });
+    CHECK(edited.all.size() == 1 && edited.all[0].misfit && edited.all[0].misfit->why == Why::broken);
 }
 
 void remarks() // about entries that nobody knows, for makers
@@ -506,6 +582,6 @@ int main(int count, char **words)
     return run_cases(count, words,
                      {{"no_numbers", no_numbers}, {"all_examples", all_examples}, {"other_discs", other_discs}, {"every_kind", every_kind},
                       {"settings_in_numbers", settings_in_numbers}, {"broken_files", broken_files}, {"order_of_mods", order_of_mods},
-                      {"wins", wins}, {"changed_since", changed_since}, {"damaged_files", damaged_files}, {"only_on_the_disc", only_on_the_disc},
-                      {"remarks", remarks}});
+                      {"wins", wins}, {"changed_since", changed_since}, {"checked_at_start", checked_at_start}, {"damaged_files", damaged_files},
+                      {"only_on_the_disc", only_on_the_disc}, {"remarks", remarks}});
 }

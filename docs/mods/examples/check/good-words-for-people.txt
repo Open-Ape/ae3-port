@@ -1,2 +1,2 @@
-{"format":1,"port":"0.1.4","interface":0,"disc":"us","cards":"cards","says":[]}
+{"format":1,"port":"0.1.4","interface":0,"disc":"us","compared":true,"cards":"cards","says":[]}
 {"id":"quotes","folder":"C:\\Games\\mods\\quotes","name":"A \"name\" \\ with <b>signs</b> & ö 猿","version":"1.0.0","from":"player","state":"fits","kinds":["files"],"changes":"play","source":false,"sum":"9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a","code_sum":"","wins":[],"says":[]}

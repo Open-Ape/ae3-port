@@ -11,10 +11,13 @@ The last picture is drawn again and again, with the menu over it in the pixels o
 Nobody hears the game meanwhile, the controllers stop shaking, and Windows may switch the screen off. The log does not take the pause for a slow game or for
 a gap in the sound.
 
-Colors, the window, the sound and the controllers follow while the menu is open. Detail and smoother ground come with the next picture that the game
-draws, and their lines say so. For a field or two that picture is as coarse as on the console. What counts from the next start says that in its line.
-The game that runs never hears of any of it. The one exception is Detail, as with `scale` before: in the TV studio the game shows a picture that it reads
-back from the graphics card, and its bytes depend on the detail.
+Colors, window settings, sound and controls update while the menu is open. Resume play to see changes to
+Detail, Smoother ground and See farther. For a field or two the picture can be as coarse as on the console.
+The menu marks settings that need a restart.
+
+Detail affects the picture the game reads back from the graphics card in the TV studio.
+Changing See farther from Original (PS2) to Full detail also changed drawing memory and some sound samples
+in a [recorded American session](TESTED.md#new-in-014-including-the-ports-menu-buttons-picture-and-speeds).
 
 A key or a button that has done something in the menu stays away from the game until it is let go: the game goes on only then. What was held before
 and all the time is not touched. The other way round, a key or a button that the player has given to the game never opens the menu. If the game has
@@ -58,7 +61,7 @@ At the usual speed the samples go through as they are. The file of `--sound` is 
 | `runtime/program/menu.h` | What the menu says, and what a press does |
 | `runtime/program/menu_draw.cpp` | How a page looks, for any window and any size of the words |
 | `runtime/program/menu_session.h` | The thread that writes the settings file, and the presses of a test |
-| `runtime/program/screen.cpp` | The pause itself (`wait_for_menu()`), what counts at once (`apply_menu()`) and the speed (`set_speed()`) |
+| `runtime/program/menu_on_screen.cpp` | Pausing (`wait_for_menu()`), applying changes (`apply_menu()`) and setting the speed (`set_speed()`) |
 | `renderer/window/overlay.h` | Draws plates and words over the finished picture |
 | `platform/setting_words.h`, `settings.h` | The words, and the settings file |
 | `platform/sound_stream.h` | The sound at other speeds |
@@ -87,7 +90,10 @@ fast forward from field 300 on and lets it go at field 450:
 ```
 
 Each line stands for one field, in increasing order, and has to close the menu again that it opens. The keys have the names of the settings file. They go to the
-menu alone and never into the recording, and the player's settings are not touched. Then memory, buttons, sound, pictures and saves must be the same byte for
-byte, and the log as well, apart from the version, the times of the graphics card and what it says about the menu and the speed. Detail is the exception
-from above. In a hidden run it only changes at a picture that is saved, so add `--pictures` and a small `--every` to try it. Hidden runs do not wait for
-the clock, so how fast it really is and how it sounds has to be tried in the window.
+menu alone and never into the recording, and the player's settings are not touched. For the speed changes above,
+memory, buttons, sound, pictures and saves must match byte for byte. The logs must match apart from the version,
+graphics timings and messages about the menu and speed.
+
+Keep Detail and See farther the same for that comparison. Check each separately and report any differences.
+In a hidden run Detail changes only when a picture is saved, so use `--pictures` and a small `--every` value.
+Hidden runs do not wait for the clock. Check actual speed and listen to the sound in a window.

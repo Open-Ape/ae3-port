@@ -40,8 +40,10 @@ struct Screen::Parts { // they go in the opposite order
         renderer::Reserve reserve;
         std::atomic<double> refresh; // seconds
         std::atomic<std::uint64_t> done_count{0}; // so many of them are on their way to the screen, or left out
+        std::atomic<std::uint64_t> menu_picture{0}; // menu request in progress, including the wait for the previous picture
         std::mutex lock; // for `presenter`
     } both{field};
+    std::uint64_t last_menu_picture = 0; // only the watchdog
 
     struct Game {
         explicit Game(Parts &parts);
@@ -68,6 +70,7 @@ struct Screen::Parts { // they go in the opposite order
         Graphics::Ticket field_end = 0; // the last list or picture that the field before has posted
         struct Asked { // a picture: its place among the lists, and its number for the drawing thread, which is known when the lists before it are done
             renderer::DrawingCost cost;
+            unsigned mark = 0;
             std::uint64_t field = 0;
             Graphics::Ticket ticket = 0;
             std::size_t work = 0;

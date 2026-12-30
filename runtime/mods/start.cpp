@@ -22,17 +22,25 @@ namespace fs = std::filesystem;
 constexpr std::size_t largest = 1 << 20; // bytes of start.txt. A start with a hundred mods has less than 10 KB
 constexpr int most_bad_starts = 999'999;
 
-// Writes a text and waits until it is on the disk. `how`: CREATE_ALWAYS, or OPEN_EXISTING to write behind what is there.
-DWORD write_through(const fs::path &file, DWORD how, const std::string &text)
+// Keep the identity from creation. If another start replaces this record, its log must stay separate.
+DWORD write_through(const fs::path &file, BY_HANDLE_FILE_INFORMATION &record, const std::string &text, fs::path *pending = nullptr)
 {
     HANDLE out = INVALID_HANDLE_VALUE;
-    DWORD problem = with_patience([&] {
-        out = CreateFileW(file.c_str(), how == CREATE_ALWAYS ? GENERIC_WRITE : FILE_APPEND_DATA | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_DELETE,
-                          nullptr, how, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD problem = pending ? make_pending(file, *pending, out) : with_patience([&] {
+        out = CreateFileW(file.c_str(), FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                          nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         return out != INVALID_HANDLE_VALUE;
     });
     if (problem)
         return problem;
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(out, &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || info.nNumberOfLinks != 1 ||
+        (!pending && (record.dwVolumeSerialNumber != info.dwVolumeSerialNumber || record.nFileIndexHigh != info.nFileIndexHigh ||
+                      record.nFileIndexLow != info.nFileIndexLow))) {
+        CloseHandle(out);
+        return ERROR_INVALID_DATA;
+    }
+    if (pending) record = info;
     DWORD put = 0;
     if (!WriteFile(out, text.data(), static_cast<DWORD>(text.size()), &put, nullptr) || put != text.size() || !FlushFileBuffers(out))
         problem = std::max<DWORD>(GetLastError(), 1);
@@ -139,6 +147,7 @@ Advice advice_after(const LastStart &last, const Wish &wish)
 struct StartFile::Parts {
     std::mutex lock; // for everything below
     fs::path file;
+    BY_HANDLE_FILE_INFORMATION record{};
     std::string loads; // the mod into whose files somebody looks at the moment
     bool ends = false, has_failed = false;
     std::string cannot; // what is wrong with the file, until it has been told
@@ -147,7 +156,7 @@ struct StartFile::Parts {
     void add(const std::string &line, bool is_last = false) // with the lock
     {
         if (!ends)
-            note(write_through(file, OPEN_EXISTING, line + "\n")); // if it fails, the next line can still go well, and the last one is what counts
+            note(write_through(file, record, line + "\n")); // if it fails, the next line can still go well, and the last one is what counts
         ends = ends || is_last;
         loads.clear();
     }
@@ -165,15 +174,27 @@ struct StartFile::Parts {
 
 StartFile::StartFile(const fs::path &file, const LastStart &last, const List &list, const std::string &port_version)
 {
-    fs::path fresh = file; // the new one is written beside the old one first, so that there is always a whole one
-    fresh += ".new";
-    SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_NORMAL); // whoever copies files from a disc makes them read-only
-    const auto remove = [&] { // what is there belongs to an earlier start, and nobody may take it for what happens in this one
-        for (const fs::path &old : {file, fresh})
-            with_patience([&] { return DeleteFileW(old.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND; });
+    const auto remove_old = [&] {
+        with_patience([&] { return DeleteFileW(file.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND; });
     };
+    const DWORD flags = GetFileAttributesW(file.c_str());
+    if (flags != INVALID_FILE_ATTRIBUTES && (flags & FILE_ATTRIBUTE_READONLY) && !(flags & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        std::error_code error;
+        if (fs::hard_link_count(file, error) == 1 && !error)
+            SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_NORMAL);
+    }
     if (list.on.empty()) {
-        remove();
+        remove_old();
+        fs::path interrupted = file;
+        interrupted += ".new";
+        try {
+            const DWORD old = GetFileAttributesW(interrupted.c_str());
+            if (old != INVALID_FILE_ATTRIBUTES && !(old & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
+                read_whole(interrupted, largest).starts_with("bad starts "))
+                DeleteFileW(interrupted.c_str());
+        } catch (const std::exception &) {
+            // Leave an unknown partial file alone.
+        }
         return;
     }
     parts_ = std::make_shared<Parts>();
@@ -186,11 +207,13 @@ StartFile::StartFile(const fs::path &file, const LastStart &last, const List &li
     for (const Mod &mod : list.on)
         text += (&mod == &list.on.front() ? "" : ", ") + mod.id + " " + mod.version;
     text += "\nbegins\n";
-    DWORD problem = write_through(fresh, CREATE_ALWAYS, text);
+    fs::path fresh;
+    DWORD problem = write_through(file, parts_->record, text, &fresh);
     if (!problem)
         problem = with_patience([&] { return MoveFileExW(fresh.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH); });
     if (problem) {
-        remove();
+        remove_old();
+        if (parts_->record.nNumberOfLinks) DeleteFileW(fresh.c_str());
         parts_->note(problem);
         parts_->ends = true;
     }

@@ -204,7 +204,12 @@ bool Presenter::room_for_extra(double earliest, double deadline, bool* had_to_wa
         const bool waits = WaitForSingleObject(room_, 0) != WAIT_OBJECT_0;
         if (had_to_wait) *had_to_wait = waits;
         const auto left = static_cast<DWORD>(std::clamp((deadline - now()) * 1000, 0.0, 20.0));
-        if (waits && WaitForSingleObject(room_, left) != WAIT_OBJECT_0) return false;
+        if (waits) {
+            const double from = now();
+            const bool missed = WaitForSingleObject(room_, left) != WAIT_OBJECT_0;
+            DrawingStep::queue(now() - from, missed, true);
+            if (missed) return false;
+        }
         has_room_ = true;
     }
     // The game thread owns timer_ and WaitForVBlank. A low limit on a faster
@@ -233,6 +238,7 @@ Presenter::Surface Presenter::begin(Form form) {
         const double from = now();
         const bool lost = WaitForSingleObject(room_, 100) == WAIT_TIMEOUT;
         const double time = now();
+        DrawingStep::queue(time - from, lost, false);
         if (lost) owed_ = paid ? 0 : owed_ + 1;
         else taken_ = time, waited_ = time - from;
     }
@@ -267,7 +273,9 @@ Presenter::Surface Presenter::begin(Form form) {
 void Presenter::present(bool at_once) {
     DrawingStep timing(DrawingCost::present);
     has_room_ = false;
-    check(chain_->Present(at_once ? 0 : 1, 0), "Present");
+    const auto status = chain_->Present(at_once ? 0 : 1, 0);
+    if (status == DXGI_STATUS_OCCLUDED) DrawingStep::occluded();
+    check(status, "Present");
 }
 
 double Presenter::now() {

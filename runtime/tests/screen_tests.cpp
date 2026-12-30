@@ -260,10 +260,33 @@ void restored(double seconds)
 void end(const char *file, bool fails)
 {
     open_log(file);
+    // A long wait followed by a fast marked picture. Never put timings in a deterministic log.
+    {
+        using Step = renderer::DrawingStep;
+        using Cost = renderer::DrawingCost;
+        Step::finish();
+        Step::textures({7, 12345, 42, 35, true});
+        Step::queue(.125, true, false);
+        Step::queue(.004, true, true);
+        Step::occluded();
+        auto slow = Step::finish();
+        slow.times[Cost::wait] = std::chrono::milliseconds(129);
+        const auto next = Step::finish();
+        CHECK(!next.store.available && !next.timeouts && !next.extra_misses && !next.occluded && next.queue_ms == 0);
+        Speed probe;
+        probe.drawing(900, slow, true, 77);
+        probe.into_log(true);
+        probe.drawing(901, slow, true, 0);
+        probe.drawing(902, next, true, 99);
+        probe.waiting_for("previous picture");
+        probe.stopped();
+    }
+    speed.into_log(true);
     {
         auto options = hidden(1);
         options.pictures = "screen_tests", options.every = 1000;
         const Screen screen(options);
+        screen.parts_->window.marks = 17;
         hardware.run_to(PictureClock::field_start(CardLoad::most_on_their_way));
         graphics.wait(); // only one thread at a time may give work to the drawing thread, and until now that is the one with the lists
         screen.parts_->drawing.later([] { Sleep(100); });
@@ -271,10 +294,24 @@ void end(const char *file, bool fails)
         if (fails)
             graphics.post([] { throw std::runtime_error("the last list fails"); });
     }
+    speed.into_log(false);
+    close_log();
     std::ifstream log(file);
-    bool told = false, failed = false;
-    for (std::string line; std::getline(log, line);)
-        told |= line.find("The graphics card has worked") != std::string::npos, failed |= line.find("the last list fails") != std::string::npos;
+    bool told = false, failed = false, delay = false, recovered = false, stopped = false;
+    unsigned marks = 0;
+    for (std::string line; std::getline(log, line);) {
+        const auto has = [&](std::string_view word) { return line.find(word) != std::string::npos; };
+        told |= has("The graphics card has worked");
+        failed |= has("the last list fails");
+        CHECK(!has("mark 77") && !has("picture 900,"));
+        if (has("F9 mark 17 completed")) ++marks;
+        delay |= has("Delayed picture 901, longest draw step frame wait 129.00") &&
+                 has("texture store 7 entries, 12345 bytes, 42 made, 35 dropped") &&
+                 has("queue wait 129.00 ms, 1 timeouts, 1 extra misses, 1 occluded presents");
+        recovered |= has("Marked picture 902,") && has("queue wait 0.00 ms");
+        stopped |= has("Watchdog at previous picture, drawing thread in between timed steps");
+    }
+    CHECK(marks == 1 && delay && recovered && stopped);
     std::printf("end: the time of the card is %s%s\n", told ? "told" : "missing", failed ? ", and what has failed" : "");
     CHECK(told && failed == fails);
 }
@@ -630,12 +667,23 @@ void long_pause()
     Player player;
     Screen screen(player.with_menu(0));
     Screen::Parts &p = *screen.parts_;
+    // The watchdog can see a draw at every look, even with the field number unchanged.
+    for (unsigned i = 1; i <= 100; ++i) {
+        p.both.menu_picture = i;
+        CHECK(!screen.same_menu_picture());
+    }
+    CHECK(screen.same_menu_picture() && screen.same_menu_picture()); // still waiting for picture 100
+    p.both.menu_picture = 101;
+    CHECK(!screen.same_menu_picture());
+    p.both.menu_picture = 0;
+    CHECK(!screen.same_menu_picture() && !screen.same_menu_picture()); // waiting for input
     for (int i = 0; i < 8; ++i) player.field();
     screen.on_drawing_thread([] {});
     const auto pictures = p.game.asked_count, fields = p.card.card_fields;
     const double until = renderer::Presenter::now() + 0.7;
     player.field({"F1"}, [&](std::size_t look) {
         CHECK(p.game.menu.opened() == (look > 0) && p.game.asked_count - p.both.done_count <= 2);
+        CHECK(p.both.menu_picture == 0);
         if (look && renderer::Presenter::now() > until) player.keys.resize(player.looks), player.keys.push_back("F1");
     });
     const auto under = p.game.asked_count - pictures - 1;
@@ -676,21 +724,40 @@ void not_painted()
     Screen screen(player.with_menu(1));
     Screen::Parts &p = *screen.parts_;
     player.field();
-    screen.on_drawing_thread([&] {
+    const auto fail_to_paint = [&] {
         ID3D11Device *const device = p.card.presenter->device();
         const D3D11_TEXTURE2D_DESC form{64, 64, 1, 1, DXGI_FORMAT_R32G32B32A32_UINT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
         ComPtr<ID3D11Texture2D> texture;
         ComPtr<ID3D11RenderTargetView> view;
         CHECK(SUCCEEDED(device->CreateTexture2D(&form, nullptr, &texture)) && SUCCEEDED(device->CreateRenderTargetView(texture.Get(), nullptr, &view)));
         p.card.paint({{{{0, 0, 8, 8}, 0xffffffff}}, {}}, view.Get());
-    });
-    CHECK(!p.both.paints);
+    };
+    const auto lose_overlay = [&](std::string_view action, std::vector<std::string_view> keys) {
+        player.field(std::move(keys), [&, action](std::size_t look) {
+            CHECK(look < player.keys.size());
+            if (look + 1 != player.keys.size()) return;
+            CHECK(p.game.menu.listening_ && p.game.menu.listening_->name == action);
+            screen.on_drawing_thread(fail_to_paint);
+        });
+        CHECK(!p.both.paints && !p.game.menu.opened());
+    };
+    // Lose the overlay while waiting for a new button for Cross. The next press belongs to the game.
+    lose_overlay("cross", {"F1", "Down", "Down", "Down", "Enter", "Enter", "Down", "Down", "Enter", ""});
+    Menu::Input next;
+    next.devices.emplace_back().now.buttons = platform::button::square;
+    p.game.menu.take(next);
+    CHECK(p.game.menu.values.controller.buttons == player.settings.controller.buttons && !p.game.menu.changed() && !p.game.menu.holds());
+    screen.on_drawing_thread([] {});
     const auto scale = p.card.scale;
     player.field({"F1"});
     CHECK(!p.game.menu.opened() && player.looks < 5 && p.card.troubles == 0 && p.card.scale == scale); // and the game goes on with the same renderer
     p.both.loses = true;
     player.field({"F1", "", "F1"});
     CHECK(p.both.paints); // the next card may be able to
+    // A key may already be in the poll that discovers the failure.
+    const auto keys_before = player.settings.keys;
+    lose_overlay("left_stick_up", {"F1", "Down", "Down", "Down", "Enter", "Down", "Enter", "Enter", "Y"});
+    CHECK(p.game.menu.values.keys == keys_before && player.settings.keys == keys_before);
 
     // The presenter also takes a card that Windows cannot draw letters on. That has to be said, and not end the program.
     ComPtr<ID3D11Device> plain;
@@ -886,11 +953,29 @@ void pressed()
     CHECK(seen() == std::pair(std::string("F1"), false));
     press(VK_F1, true);
     CHECK(seen() == std::pair(std::string("F1"), true));
+    thread.menu(true, player.settings);
+    press(VK_F9);
+    CHECK(thread.marks == 0 && seen().first == "F9"); // available for binding
+    // Even a second key for a game action takes precedence over saving a picture.
+    auto &walk = player.settings.keys[platform::Action::slowly];
+    walk.push_back(VK_F9);
+    thread.menu(false, player.settings);
+    press(VK_F9);
+    CHECK(thread.marks == 0 && seen().first.empty());
+    walk.pop_back();
+    thread.menu(false, player.settings);
+    press(VK_F9), press(VK_F9, true);
+    CHECK(thread.marks.exchange(0) == 1);
     // Whoever holds F9 for fast forward does not want a picture each time.
     player.settings.speed_key = "F9";
     thread.menu(false, player.settings);
     press(VK_F9);
     CHECK(thread.marks == 0);
+    player.settings.speed_key = "Tab";
+    player.settings.menu_key = "F9";
+    thread.menu(false, player.settings);
+    press(VK_F9);
+    CHECK(thread.marks == 0 && seen().first == "F9");
     std::puts("pressed: what the window tells of the keys");
 }
 

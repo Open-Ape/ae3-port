@@ -31,6 +31,7 @@ struct Answer {
 };
 struct Answers {
     std::optional<Disc> disc;
+    bool compared = false;
     std::string port_version, cards;
     std::vector<std::string> says, remarks; // about the whole list. The remarks are for makers
     std::vector<Answer> all;
@@ -69,6 +70,8 @@ Answers answers(const Candidates &candidates, const Wish &wish, const std::files
 
     Answers result;
     result.disc = candidates.disc;
+    // Identifying a disc can succeed even if its corresponding game image could not be loaded.
+    result.compared = result.disc.has_value() && map;
     result.port_version = wish.port_version;
     result.remarks = candidates.remarks;
     if (!candidates.problem.empty())
@@ -147,7 +150,8 @@ std::string about_disc(const Mod &mod) // what it takes from the Japanese disc. 
 std::string as_json(const Answers &answers)
 {
     std::string text = "{\"format\":1,\"port\":" + in_quotes(answers.port_version) + ",\"interface\":" + std::to_string(interface_number) + //
-                       ",\"disc\":" + in_quotes(answers.disc ? word_for(*answers.disc) : "") + ",\"cards\":" + in_quotes(answers.cards) +
+                       ",\"disc\":" + in_quotes(answers.disc ? word_for(*answers.disc) : "") + ",\"compared\":" +
+                       (answers.compared ? "true" : "false") + ",\"cards\":" + in_quotes(answers.cards) +
                        ",\"says\":" + in_brackets(answers.says) + "}";
     for (const Answer &answer : answers.all) {
         const Mod &mod = answer.one->mod;

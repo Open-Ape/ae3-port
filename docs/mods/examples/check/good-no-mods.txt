@@ -1,1 +1,1 @@
-{"format":1,"port":"0.1.4","interface":0,"disc":"us","cards":"cards","says":[]}
+{"format":1,"port":"0.1.4","interface":0,"disc":"us","compared":true,"cards":"cards","says":[]}

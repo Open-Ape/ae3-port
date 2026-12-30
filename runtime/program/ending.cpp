@@ -127,11 +127,13 @@ double Ending::patience()
     window->say(lasts > worth_a_word && !window->closed() ? Waiting::sentence() : std::string());
     if (hardware.fields() >= PictureClock::fields_in_a_minute() / 6) // ten seconds
         start_file.runs();
-    const bool waits = lasts > 0 || window->waits_for_player() || window->looks_for_card();
+    const bool file_or_card = lasts > 0 || window->looks_for_card();
+    const bool player = window->waits_for_player();
     if (window->closed()) { // whoever has closed the window waits for nothing
-        closed_while_waiting = closed_while_waiting || waits;
+        closed_while_waiting = closed_while_waiting || file_or_card || player;
         return 3;
     }
+    const bool waits = file_or_card || (player && !window->same_menu_picture());
     return waits ? Stillness::for_ever : 10;
 }
 

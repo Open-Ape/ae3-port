@@ -15,11 +15,12 @@
     },
     {
       "key": "horizontal", "kind": "number", "name": "Speed left and right",
+      "about": "1 is normal speed. Choose 0.5 for half speed or 2 for double speed.",
       "from": 0.25, "to": 2, "step": 0.05, "usual": 1
     },
     {
       "key": "vertical", "kind": "number", "name": "Speed up and down",
-      "about": "To reverse up and down, use the camera option in the game.",
+      "about": "1 is normal speed. To reverse up and down, use the camera option in the game.",
       "from": 0.25, "to": 2, "step": 0.05, "usual": 1
     },
     {
@@ -28,12 +29,13 @@
     },
     {
       "key": "return", "kind": "choice", "name": "The camera comes back by itself", "usual": "delay",
+      "about": "Modern only. Choose 'After a moment' for a delay of about 1.5 seconds after you stop turning.",
       "choices": [["original", "As in the original"], ["delay", "After a moment"], ["never", "Never"]]
     },
     {
       "key": "gadget", "kind": "choice", "name": "Gadget with R2", "usual": "swing",
       "choices": [["swing", "Swing where I walk, or hold R2 and use the right stick"], ["stick", "Only when I hold R2 and move the right stick"]],
-      "about": "For right stick lessons, center it, hold R2, then move it. If already looking, keep aiming until you center it."
+      "about": "Modern only. For stick lessons, center the stick, hold R2, then move it. Already aiming? Center it to switch."
     }
   ]
 }

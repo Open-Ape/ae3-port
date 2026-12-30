@@ -19,7 +19,7 @@ from .made_up import Case
 STAND_IN = r'''
 import pathlib, sys, time
 kind, options = sys.argv[1], sys.argv[2:]
-said = {"good": '{"format": 1}\r\n{"id": "a"}\r\n', "old": "", "silent": ""}
+said = {"good": '{"format": 1, "disc": "us", "compared": true}\r\n{"id": "a"}\r\n', "old": "", "silent": ""}
 if kind in said:
     sys.stdout.buffer.write(said[kind].encode())
     sys.stderr.write("ae3-port: there is no option --check-mods\nmore about it\n" if kind == "old" else "")
@@ -66,11 +66,12 @@ class Program(unittest.TestCase):
     def test_command_line(self):
         """What the maker writes behind -- counts before what the kit says by itself."""
         its = port.Port("C:/a port/ae3-port.exe")
+        self.assertNotIn("--disc", its.command(None, ["--mod", "b"]))
         self.assertEqual(its.command("a.iso", ["--mod", "b"]), [str(its.program), "--disc", "a.iso", "--image", str(Path("C:/a port/image")), "--mod", "b"])
         self.assertEqual(its.command("a.iso", ["--image", "c", "--log", Path("--disc")]), [str(its.program), "--disc", "a.iso", "--image", "c", "--log", "--disc"])
 
     def test_says(self):
-        self.assertEqual(self.stand_in("good").says("a.iso", []), '{"format": 1}\n{"id": "a"}')
+        self.assertEqual(self.stand_in("good").says("a.iso", []), '{"format": 1, "disc": "us", "compared": true}\n{"id": "a"}')
         for kind, words in (("old", "The port does not answer: ae3-port: there is no option --check-mods\nThis port is too old: mods begin with version 0.1.4."),
                             ("silent", "The port does not answer: without a reason")):
             with self.subTest(kind), self.assertRaises(Trouble) as trouble:
@@ -181,6 +182,15 @@ class Places(Case):
             with self.assertRaisesRegex(Trouble, words):
                 port.find_discs(self.kit, [path])
 
+    def test_stale_image_does_not_hide_a_disc(self):
+        for path in (self.discs["jp"], self.put(self.home / "damaged.iso", "no")):
+            self.kit.remember("disc us", path)
+            with self.subTest(path=path), mock.patch.object(port, "places_of_the_discs", return_value=[self.discs["us"]]):
+                self.assertEqual(port.find_discs(self.kit), {"us": self.discs["us"]})
+        self.kit.remember("disc us", self.discs["us"])
+        with mock.patch.object(port, "places_of_the_discs", return_value=[self.discs["jp"]]):
+            self.assertEqual(port.find_discs(self.kit, [self.discs["eu"]]), self.discs)
+
     def test_discs_of_the_launcher(self):
         with mock.patch.dict("os.environ", {"OPEN_APE_HOME": str(self.home)}):
             for entry in ({"Path": str(self.home / "gone.iso")}, {"Path": 3}, 3, {"Path": str(self.put(self.home / "a.iso", "no"))}, {}):
@@ -213,11 +223,42 @@ class Places(Case):
         with mock.patch.object(port, "is_console", return_value=True), mock.patch.object(port, "ask", return_value=str(self.discs["us"])):
             self.assertEqual(said_by(port.need_disc, self.kit, (), kit.RELEASES[:1])[0][1], self.discs["us"])
 
+    def test_check_needs_the_requested_game(self):
+        mod = kit.read_mod(self.make_mod("compare"))
+        entry = {"id": "compare", "state": "fits", "says": []}
+        partial = {"format": 1, "disc": "", "compared": False}
+        for fields in ({"disc": "eu"}, {"disc": "eu", "compared": False}, {"disc": "eu", "compared": 1},
+                       {"disc": "us", "compared": True}, {"disc": "", "compared": True}, {"compared": True}):
+            answer = json.dumps({"format": 1, **fields}) + "\n" + json.dumps(entry)
+            its = mock.Mock()
+            its.says.return_value = answer
+            with self.subTest(fields), self.assertRaisesRegex(Trouble, "European"):
+                port.check(its, self.discs["eu"], mod, "9.8.7")
+            its.says.assert_called_once()
+        its = mock.Mock()
+        its.says.side_effect = [json.dumps(partial) + "\n" + json.dumps(entry), "x: fits"]
+        self.assertEqual(port.check(its, None, mod, "9.8.7"), (entry, []))
+
+    def test_partial_comparison_stops_check_try_and_zip(self):
+        self.tell_the_kit()
+        self.make_mod("partial", discs=["us"])
+        for command in ("check", "try", "zip"):
+            program = made_up.Port()
+            program.says = mock.Mock(return_value='{"format":1,"disc":"us","compared":false}\n{"id":"partial","state":"fits","says":[]}')
+            with self.subTest(command):
+                printed, code = self.run_kit(command, "partial", program=program)
+                self.assertEqual(code, 1)
+                self.assertIn("could not confirm a comparison", printed)
+                self.assertNotIn("it fits", printed)
+                self.assertFalse(program.starts)
+                self.assertFalse((self.kit.top / "mods/partial-1.0.0.zip").exists())
+
     def test_check(self):
         """What the port says about a mod, once for a program and once for its maker."""
         mod = kit.read_mod(self.make_mod("plain"))
         its = made_up.Port({made_up.EU: ("left out", ["Why."])}, ["Do this."])
-        self.assertEqual(port.check(its, self.discs["eu"], mod, "9.8.7"), ({"id": "x", "state": "left out", "why": "broken", "says": ["Why."]}, ["Do this."]))
+        entry = {"id": "x", "state": "left out", "why": "broken", "says": ["Why."], "sum": made_up.mod_sum(mod.folder)}
+        self.assertEqual(port.check(its, self.discs["eu"], mod, "9.8.7"), (entry, ["Do this."]))
         with self.assertRaisesRegex(Trouble, r"^The port has seen no mod: There is no such folder\.$"):
             port.check(mock.Mock(says=lambda disc, options: '{"format": 1, "says": ["There is no such folder"]}'), self.discs["eu"], mod, "9.8.7")
         for answer in ('{"format": 2}\n{"id": "x"}', "[]\n[]", '{"id": "x"}', "Mods: 1 on"):  # one of another release

@@ -14,6 +14,7 @@ struct ModJson {
     // What could be read, also if something is wrong with the rest: id, name, version, needs, not_with, and the settings with their usual values.
     // `changes` is what it says. Without an id or a name both are the name of the folder.
     Mod mod;
+    std::string sum;                 // of the exact bytes read here
     bool is_there = false;            // otherwise this folder is no mod
     bool says_changes = false;
     bool by_open_ape = false;         // only for copies left from an older release. Never gives permission to run code

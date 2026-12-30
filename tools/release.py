@@ -6,7 +6,8 @@
 Run it where the program can be built ("Developer PowerShell for VS", with LLVM in the path). It builds the program anew in <out>/build; with --build
 <folder> it takes one that is there. The number of the version stands in version.txt.
 
-An archive that was made where no disc is, for example by GitHub (--not-compared instead of --disc), is checked later, before anybody gets it:
+For an archive made with --not-compared, verify the signatures of both ZIPs first. From the matching release tag, run the check below before publishing.
+It starts the program from the player archive after the other checks pass.
 
     python tools/release.py --check <archive> --disc <American> --disc <European> --disc <Japanese>
 
@@ -44,6 +45,7 @@ import for_wine
 import known_runs
 import make_modkit
 from gamebuild import kit_facts, link
+from modkit.kit import RELEASES
 
 ROOT = Path(__file__).resolve().parent.parent
 NAME = 'ae3-port'
@@ -57,6 +59,7 @@ DISCS = {
     'SCPS_150.96': ('Japanese', '07a3711c8a7785b663c6094ffe32371ee659410e'),
 }
 
+REGIONS = {release.name: release.short for release in RELEASES}
 GAME = ('game.elf', 'game.json', 'moments.o')  # what the program needs of each compiled game
 
 # Parts of every Windows 10 from version 1909 on, and what is used of them. A name that is not here stops the release: look it up at learn.microsoft.com first.
@@ -206,9 +209,11 @@ def look_at_images(files):
         if None in there:
             raise Refused(f'the compiled game for the {version} disc is missing: image/{disc} has to hold {", ".join(GAME)}')
         game = json.loads(there[1])
+        if not isinstance(game, dict) or not isinstance(game.get('decompilation'), str) or not game['decompilation']:
+            raise Refused(f'image/{disc}/game.json does not name a commit of the decompilation')
         if game.get('version') != disc:
             raise Refused(f'image/{disc} holds the compiled game for {game.get("version", "a disc that it does not name")}')
-        if game['link'] != 'board' or game['failed']:
+        if game.get('link') != 'board' or game.get('failed', True):
             raise Refused(f'image/{disc} is not a compiled game for playing')
         for data in there[:2]:  # moments.o is so small that it can be the same for two of them
             other = seen.setdefault(sha256(data), disc)
@@ -220,6 +225,13 @@ def look_at_images(files):
     if strangers := sorted(name for name in files if name.startswith('image/') and name.split('/')[1] not in DISCS):
         raise Refused('nothing runs with these compiled games: ' + ', '.join(strangers))
     return next(iter(commits))
+
+
+def locked_images(files):
+    decompilation = look_at_images(files)
+    if (wanted := json.loads((ROOT / 'decomp.lock').read_text(encoding='utf-8'))['commit']) != decompilation:
+        raise Refused(f'the compiled games come from {decompilation}, and decomp.lock names {wanted}')
+    return decompilation
 
 
 def look_at_hashes(files, trial):
@@ -270,10 +282,33 @@ def mod_files(kit):
         return {path.relative_to(folder).as_posix(): path.read_bytes() for path in sorted(Path(folder, 'mods').rglob('*')) if path.is_file()}
 
 
+def mod_report(output, disc, version):
+    """A known disc alone does not mean the program could load the game and compare the mods with it."""
+    region = DISCS[disc][0]
+    try:
+        header, *entries = [json.loads(line.decode('utf-8')) for line in output.splitlines()]
+    except ValueError:
+        raise Refused(f'the program gave an unreadable mod report for the {region} disc') from None
+    if (not isinstance(header, dict) or type(header.get('format')) is not int or header['format'] != 1
+            or header.get('port') != version or type(header.get('interface')) is not int or header['interface'] < 0
+            or not isinstance(header.get('cards'), str)):
+        raise Refused(f'the mod report for the {region} disc has the wrong header or port version')
+    if header.get('disc') != REGIONS[disc] or header.get('compared') is not True:
+        raise Refused(f'the program did not confirm a comparison with the {region} disc')
+    if header.get('says') != []:
+        raise Refused(f'the program could not confirm the list of mods for the {region} disc')
+    if any(not isinstance(entry, dict) or not isinstance(entry.get('id'), str) or entry.get('from') not in ('port', 'player')
+           or not isinstance(entry.get('state'), str) or not isinstance(entry.get('says'), list)
+           or any(not isinstance(sentence, str) for sentence in entry['says']) for entry in entries):
+        raise Refused(f'the program gave an unreadable mod report for the {region} disc')
+    return entries
+
+
 def look_at_mods(files, discs):
     """The program of the archive says for each disc what it thinks of the mods beside it. Each of the port's own mods has to fit every disc."""
     mods = {name.split('/')[1] for name in files if name.startswith('mods/') and name != 'mods/list.json'}
     order = list(make_modkit.PLAYER_MODS)
+    version = json.loads(files['manifest.json'])['version']
     if json.loads(files.get('mods/list.json', b'null')) != make_modkit.first_list():
         raise Refused('mods/list.json must have the mods of the port in their order, all off')
     if mods != set(order):
@@ -285,11 +320,11 @@ def look_at_mods(files, discs):
             path.write_bytes(data)
         for disc, image in discs.items():
             command = [f'{folder}/{NAME}.exe', '--settings', f'{folder}/player/{NAME}.ini', '--disc', str(image), '--check-mods', 'json']
-            said = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, check=True).stdout.decode('utf-8')
-            entries = [json.loads(line) for line in said.splitlines()[1:]]
+            output = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, check=True).stdout
+            entries = mod_report(output, disc, version)
             seen = [entry['id'] for entry in entries if entry['from'] == 'port']
             if set(seen) != mods:
-                raise Refused(f'the archive has the mods {", ".join(sorted(mods))}, and the program sees others: {said}')
+                raise Refused(f'the archive has the mods {", ".join(sorted(mods))}, and the program sees others')
             if seen != order:
                 raise Refused(f'the order of the mods at the first start differs from mods/list.json: {seen}')
             for entry in entries:
@@ -408,14 +443,42 @@ def opened(files):
 
 
 def look_for_private_words(files, more):
-    found = []
+    words, found = private_words(more), []
+    encoded = [word.encode(encoding) for word in words for encoding in ('utf-8', 'utf-16-le')]
     for name, data in files.items():
+        lower_name = name.lower()
+        if any(word in lower_name for word in words):
+            found.append('a file name contains private text')
+            continue
         low = data.lower()
-        for word in private_words(more):
-            if word.encode() in low or word.encode('utf-16-le') in low:
-                found.append(f'{name} has "{word}" in it')
+        if any(word in low for word in encoded):
+            found.append(f'{name} has private text in it')
     if found:
         raise Refused('\n  '.join(['A file tells where it was made:'] + found))
+
+
+def release_contents(files, kit, version, decompilation, private):
+    """Check the kit bytes that go into the archive, also when the archive was made elsewhere."""
+    try:
+        everything = opened({**files, **{f'{KIT}/{name}': data for name, data in kit.items()}})
+    except lzma.LZMAError:
+        raise Refused('an .xz file in the release cannot be unpacked') from None
+    look_for_private_words(everything, private)
+    if kit.get('modkit/version.txt') != (version + '\n').encode():
+        raise Refused('modkit/version.txt is missing or does not name the version of the port')
+    for disc in DISCS:
+        name = f'modkit/facts/{disc}.json.xz'
+        if name not in kit:
+            raise Refused(f'the kit is missing {name}')
+        try:
+            facts = json.loads(everything[f'{KIT}/{name}, unpacked'])
+            image = link.loaded(files[f'image/{disc}/game.elf'])
+        except (ValueError, struct.error):
+            raise Refused(f'cannot read {name} or its compiled game') from None
+        if (not isinstance(facts, dict) or type(facts.get('format')) is not int or facts['format'] != kit_facts.FORMAT
+                or facts.get('version') != disc or facts.get('commit') != decompilation or facts.get('image') != image):
+            raise Refused(f'{name} does not describe the compiled game in the player archive')
+    return everything
 
 
 def discs_among(images):
@@ -476,14 +539,21 @@ def look_for_disc(files, discs, report):
     return summary[1:]
 
 
+def release_info(version, date):
+    return {'format': 1, 'name': NAME, 'version': version, 'date': str(date), 'source': f'{PAGE}/tree/v{version}', 'program': f'{NAME}.exe',
+            'discs': [sum_of_program for _, sum_of_program in DISCS.values()]}
+
+
+def file_list(files):
+    return [{'path': name, 'size': len(data), 'sha256': sha256(data)} for name, data in sorted(files.items()) if name != 'manifest.json']
+
+
 def make(options):
     out, keep = options.out.resolve(), options.keep.resolve()
     discs = discs_among(options.disc) if options.disc else {}  # first of all, because a build and a comparison take minutes
     images = image_files(options.image)
-    decompilation = look_at_images(images)
+    decompilation = locked_images(images)
     look_at_hashes(images, options.trial)
-    if (wanted := json.loads((ROOT / 'decomp.lock').read_text(encoding='utf-8'))['commit']) != decompilation:
-        raise Refused(f'the compiled games come from {decompilation}, and decomp.lock names {wanted}')
     version = (ROOT / 'version.txt').read_text().strip()
     out.mkdir(parents=True, exist_ok=True)
     git = lambda *words: subprocess.run(['git', '-C', str(ROOT), *words], capture_output=True, text=True, check=True).stdout.strip()
@@ -499,7 +569,8 @@ def make(options):
     program = (built / f'{NAME}.exe').read_bytes()
     build_number, symbols = symbols_of(program)
     libraries = look_at_imports(program)
-    source = f'{PAGE}/tree/v{version}'
+    about_release = release_info(version, options.date)
+    source = about_release['source']
     with tempfile.TemporaryDirectory() as folder:
         shutil.copy(built / f'{NAME}.exe', folder)
         about = subprocess.run([f'{folder}/{NAME}.exe', '--version'], capture_output=True, text=True, check=True).stdout.strip()
@@ -531,12 +602,9 @@ def make(options):
         **mod_files(kit),
         'recomplauncher.json': text(for_recomplauncher),
     }
-    sums = [{'path': name, 'size': len(data), 'sha256': sha256(data)} for name, data in sorted(files.items())]
-    about_release = {'format': 1, 'name': NAME, 'version': version, 'date': str(options.date), 'source': source, 'program': f'{NAME}.exe',
-                     'discs': [sum_of_program for _, sum_of_program in DISCS.values()]}
+    sums = file_list(files)
     files['manifest.json'] = (json.dumps({**about_release, 'files': sums}, indent=2) + '\n').encode()
-    everything = opened({**files, **{f'{KIT}/{name}': data for name, data in kit.items()}})
-    look_for_private_words(everything, options.private)
+    everything = release_contents(files, kit, version, decompilation, options.private)
     report = out / 'compared-with-the-discs.txt'
     if discs:
         look_at_mods(files, discs)
@@ -586,9 +654,9 @@ def unpacked(path):
         entries, seen = archive.infolist(), set()
         for name in (entry.orig_filename for entry in entries):  # Python makes / of each \\ and cuts at a zero
             if any(part in ('', '.', '..') or part[-1] in ' .' for part in name.split('/')) or re.search(r'[\\:\x00-\x1f]', name):
-                raise Refused(f'{Path(path).name} has a file with a name that does not belong into an archive: {name!r}')
+                raise Refused(f'{Path(path).name} has a file with a name that does not belong into an archive')
             if name.lower() in seen:
-                raise Refused(f'{Path(path).name} has {name!r} twice')
+                raise Refused(f'{Path(path).name} has the same file name twice')
             seen.add(name.lower())
         return {entry.filename: archive.read(entry) for entry in entries}
 
@@ -599,27 +667,37 @@ def check(options):
     archive = options.check.resolve()
     beside = archive.with_suffix('.json')
     about = json.loads(beside.read_text(encoding='utf-8'))
-    kit_archive = archive.with_name(f'{KIT}-{about["version"]}.zip')
+    version = (ROOT / 'version.txt').read_text().strip()
+    if not isinstance(about, dict) or about.get('version') != version or archive.name != f'{NAME}-{version}-windows-x64.zip':
+        raise Refused('the player archive and its list must match the version in version.txt. Use the matching release tag')
+    kit_archive = archive.with_name(f'{KIT}-{version}.zip')
     for path, its in ((archive, about.get('archive')), (kit_archive, about.get('kit'))):
         data = path.read_bytes()
         if its != {'name': path.name, 'size': len(data), 'sha256': sha256(data)}:
             raise Refused(f'{beside.name} is about another file than this {path.name}')
     files, kit = unpacked(archive), unpacked(kit_archive)
-    lists = [('manifest.json in it', json.loads(files['manifest.json'])), (beside.name, about)]
-    for name, content in lists:
-        wanted = {entry['path']: (entry['size'], entry['sha256']) for entry in content['files']}
-        if wanted != {path: (len(data), sha256(data)) for path, data in files.items() if path != 'manifest.json'}:
-            raise Refused(f'the files are not those that {name} lists')
-        if sorted(content['discs']) != sorted(sum_of_program for _, sum_of_program in DISCS.values()):
-            raise Refused(f'{name} promises other discs than those that the port runs with')
-    look_at_images(files)
+    manifest = json.loads(files.get('manifest.json', b'null'))
+    if (not isinstance(manifest, dict) or type(manifest.get('format')) is not int or type(about.get('format')) is not int
+            or manifest != {key: value for key, value in about.items() if key not in ('archive', 'kit')}):
+        raise Refused(f'{beside.name} does not agree with manifest.json in the archive')
+    if manifest.get('files') != file_list(files):
+        raise Refused('the files are not those that manifest.json in it lists')
+    try:
+        date = datetime.date.fromisoformat(manifest.get('date'))
+    except (TypeError, ValueError):
+        raise Refused('manifest.json has no valid release date') from None
+    expected = release_info(version, date)
+    if manifest.get('discs') != expected['discs']:
+        raise Refused('manifest.json in it promises other discs than those that the port runs with')
+    if manifest != {**expected, 'files': manifest['files']}:
+        raise Refused('manifest.json does not describe this release of the port')
+    decompilation = locked_images(files)
     look_at_imports(files[f'{NAME}.exe'])
     look_at_second_file(files)
-    everything = opened({**files, **{f'{KIT}/{name}': data for name, data in kit.items()}})
-    look_for_private_words(everything, options.private)
+    everything = release_contents(files, kit, version, decompilation, options.private)
     say('\n'.join(look_for_disc(everything, discs, archive.with_suffix('.compared-with-the-discs.txt'))))
     look_at_mods(files, discs)  # last: this starts the program
-    say(f'\nGood: {archive}, version {lists[0][1]["version"]}, SHA-256 {sha256(archive.read_bytes())}')
+    say(f'\nGood: {archive}, version {version}, SHA-256 {sha256(archive.read_bytes())}')
 
 
 def main():
@@ -631,7 +709,7 @@ def main():
     parser.add_argument('--not-compared', action='store_true', help='the discs are not here')
     parser.add_argument('--out', type=Path, help='folder for the archive')
     parser.add_argument('--keep', type=Path, help='private folder for the symbols of all releases; <out>/symbols by default')
-    parser.add_argument('--check', type=Path, metavar='ARCHIVE', help='make nothing, but check this one')
+    parser.add_argument('--check', type=Path, metavar='ARCHIVE', help='verify both ZIP signatures first. This check starts the program in the player archive')
     parser.add_argument('--build', type=Path, help='a build of the program that is there already')
     parser.add_argument('--date', type=datetime.date.fromisoformat, default=datetime.date.today(), help='of the release, like 2026-12-23')
     parser.add_argument('--private', action='append', default=[], help='one more word that no file may contain')

@@ -71,6 +71,7 @@ public:
     std::shared_ptr<void> keep_window() const; // until the next start has a window of its own
     void on_drawing_thread(std::function<void()> work); // waits for it
     bool waits_for_player() const; // the game stands still until a button is pressed
+    bool same_menu_picture(); // watchdog only: still submitting or waiting for the same menu picture as at the last look
     void say(const std::string &text); // over the picture, while no new one comes; empty: nothing any more. From any thread
     bool looks_for_card() const; // it was lost, for example because its driver is replaced: the game waits, and that can take some seconds
 
@@ -79,7 +80,7 @@ private:
     bool second_half(bool next = false) const; // of the lines of a film, for the picture that is shown now, or for the one that follows
     void wait_for_player();
     void set_title(const wchar_t *more);
-    void show_later(std::function<void()> work);
+    void show_later(std::function<void()> work, unsigned mark = 0);
     void wait_for_all_but(std::size_t pictures);
     void collect_times(std::uint64_t through, bool final = false);
     void draw(bool shows, bool late, const std::array<std::uint64_t, 15> &registers, bool second_field, renderer::Form form,

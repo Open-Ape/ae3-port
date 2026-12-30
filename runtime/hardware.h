@@ -6,6 +6,7 @@
 #include "ipu.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -50,7 +51,7 @@ public:
     bool extra_scratchpad() const;
     bool scratchpad_idle() const { return dma_.scratchpad_idle(); }
     std::uint64_t accesses() const { return accesses_; }
-    std::uint64_t fields() const { return field_; }
+    std::uint64_t fields() const { return published_field_.load(std::memory_order_relaxed); }
     std::uint64_t mask_of_graphics() const { return graphics_mask_; }
     void mask_graphics(std::uint64_t mask) { graphics_mask_ = mask; }
 
@@ -105,6 +106,7 @@ private:
     std::uint32_t repeated_ = 0;
     std::uint32_t still_reads_ = 0; // since ten seconds in which nothing has changed
     std::string serial_line_;
+    std::atomic<std::uint64_t> published_field_{0}; // the watchdog and profiler also read the field number
 };
 extern Hardware hardware;
 

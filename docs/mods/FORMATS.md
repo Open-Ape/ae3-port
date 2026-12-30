@@ -628,7 +628,7 @@ One JSON object in each line, in UTF-8. The launcher reads up to 20,000 mods and
 replace the same files need half a million. The first line is about the port:
 
 ```json
-{"format":1,"port":"0.1.4","interface":0,"disc":"us","cards":"cards with mods","says":[]}
+{"format":1,"port":"0.1.4","interface":0,"disc":"us","compared":true,"cards":"cards with mods","says":[]}
 ```
 
 | Entry | |
@@ -636,6 +636,7 @@ replace the same files need half a million. The first line is about the port:
 | `port` | its version |
 | `interface` | the highest number of `ae3_mod.h` that it knows |
 | `disc` | the version of the game that it would start: `us`, `eu`, `jp`. Empty if it knows no disc; then nobody is left out because of a version, and numbers and code are not compared with the game. A mistake in `values.json` itself shows all the same |
+| `compared` | True when the port loaded the game for the identified disc to check numbers and code. A known disc alone is insufficient. If false or absent, do not count the report as a full game comparison. |
 | `cards` | the name of the folder with the saves that a start would use now |
 | `says` | sentences for the player about the whole list, for example that `list.json` cannot be read |
 

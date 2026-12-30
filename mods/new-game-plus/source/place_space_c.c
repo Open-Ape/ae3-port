@@ -148,7 +148,7 @@ const struct Place hall = {
              "new_ent('Monkey',{name='ape_spa_08',tag_name='ngp_lab_station'})\n"
              "new_ent('Monkey',{name='ape_spa_09',tag_name='ape_spa_09'})",
     .prepare = ready, .back = &(const struct Back){"space_b", "player_b4"},
-    .old_door = &ring_door, .begin = hall_begin, .step = hall_step, .death = hall_death,
+    .old_door = &ring_door, .begin = hall_begin, .step = hall_step,
     .open_riddle = hall_unfinished,
     .flags = {"enter_space_c", "monkeyrobot_space_c", "sw_kabe_spc_c"}
 };

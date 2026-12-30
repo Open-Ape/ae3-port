@@ -47,8 +47,8 @@ def llvm():
         if (folder / "clang.exe").exists() and (folder / "ld.lld.exe").exists():
             version = subprocess.run([folder / "clang.exe", "--version"], capture_output=True, text=True).stdout.split("\n")[0]
             if CLANG not in version:
-                print(f"note: {version.strip()}. The port is built with {CLANG}. Another version works if it is 22 or newer, "
-                      "but the game image gets other bytes than the one in the downloads.")
+                print(f"note: {version.strip()}. Use LLVM 23 for the bundled mods. The downloads use {CLANG}. "
+                      "Other compiler versions can produce different game images.")
             return folder
     stop(f"clang is not here. Install LLVM: winget install LLVM.LLVM --version {CLANG}")
 

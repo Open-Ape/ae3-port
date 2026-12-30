@@ -7,7 +7,7 @@ import runpy
 import sys
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest import mock
 
 from gamebuild import agree, frontend
@@ -81,14 +81,18 @@ class Texts(unittest.TestCase):
 
 class Start(unittest.TestCase):
     def test_a_mistake_of_the_kit(self):
-        """Nobody has thought of it. Whoever sends the lines to us does not tell his name with them."""
-        with mock.patch.object(commands, "run", side_effect=ValueError(f"what is this in {Path.home()}")), mock.patch.object(sys, "path", list(sys.path)), \
+        """The message for a public report contains neither the exception text nor the paths of the stack."""
+        private = PureWindowsPath("Z:/other drive/private folder")
+        problem = ValueError(f"{Path.home()} {str(private)!r} {private.as_posix()}")
+        with mock.patch.object(commands, "run", side_effect=problem), mock.patch.object(sys, "path", list(sys.path)), \
                 mock.patch.multiple(sys, stdout=io.TextIOWrapper(io.BytesIO()), stderr=io.TextIOWrapper(io.BytesIO())), self.assertRaises(SystemExit) as end:
             runpy.run_path(str(ROOT / "tools/modkit/__main__.py"), run_name="__main__")
         said = str(end.exception)
-        self.assertTrue(said.startswith("Traceback "), said)
-        self.assertIn("ValueError: what is this in ~\n\nThis is a mistake in the kit and not in your mod. Please tell us", said)
-        self.assertNotIn(str(Path.home()), said)
+        self.assertIn("ValueError", said)
+        self.assertIn("kit version from modkit/version.txt and the steps", said)
+        self.assertIn("Review paths and personal details", said)
+        for detail in ("Traceback", "private folder", str(Path.home()), str(ROOT)):
+            self.assertNotIn(detail, said)
 
 
 class Places(Case):

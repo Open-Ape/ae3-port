@@ -1,17 +1,17 @@
 #include "settings.h"
 #include "setting_words.h"
 
+#include <windows.h>
+
 #include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
-#include <io.h>
 #include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
-#include <share.h>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -407,8 +407,15 @@ Settings Settings::load(const std::filesystem::path& file) {
         in.open(file, std::ios::binary);
     }
     if (in) {
-        std::string text(most_bytes, '\0'); // whatever is longer is not a settings file
+        std::string text(most_bytes + 1, '\0');
         in.read(text.data(), static_cast<std::streamsize>(text.size()));
+        // Do not interpret just the beginning of the player's choices or permissions.
+        if (!in.eof() || in.bad()) {
+            Settings defaults;
+            defaults.complaints.emplace_back(in.bad() ? "the settings file could not be read completely" :
+                                                        "the settings file is larger than 1 MB");
+            return defaults;
+        }
         text.resize(static_cast<std::size_t>(in.gcount()));
         return read(text);
     }
@@ -449,12 +456,21 @@ std::optional<std::string> whole(const std::filesystem::path& file) {
 bool replace_file(const std::filesystem::path& file, const std::string& out, const std::optional<std::string>& expected) {
     auto fresh = file;
     fresh += ".saving";
-    std::FILE* const to = _wfsopen(fresh.c_str(), L"wb", _SH_DENYRW);
-    if (!to) return false;
-    // On the disk, before it takes the other's place
-    const bool good = std::fwrite(out.data(), 1, out.size(), to) == out.size() && std::fflush(to) == 0 && _commit(_fileno(to)) == 0;
+    // Reuse a regular interrupted write, but never truncate another file through a link.
+    const HANDLE to = CreateFileW(fresh.c_str(), GENERIC_WRITE | FILE_READ_ATTRIBUTES, 0, nullptr, OPEN_ALWAYS,
+                                  FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (to == INVALID_HANDLE_VALUE) return false;
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(to, &info) || info.nNumberOfLinks != 1 ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))) {
+        CloseHandle(to);
+        return false;
+    }
+    DWORD written = 0;
+    const bool good = WriteFile(to, out.data(), static_cast<DWORD>(out.size()), &written, nullptr) && written == out.size() &&
+                      SetEndOfFile(to) && FlushFileBuffers(to);
     std::error_code error;
-    if (std::fclose(to) == 0 && good && whole(file) == expected) {
+    if (CloseHandle(to) && good && whole(file) == expected) {
         std::filesystem::rename(fresh, file, error);
         if (!error) return true;
     }

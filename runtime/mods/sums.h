@@ -61,6 +61,7 @@ private:
 using CodeFiles = std::map<std::string, std::pair<std::uint64_t, std::string>>; // relative path to size and SHA-256
 struct Sums {
     CodeFiles files;
+    std::string mod_json, values_json; // individual sums included in all
     std::string all;  // of the whole mod, without what cannot change the game: its picture, README.txt, LICENSE.txt and source/
     std::string code; // of code/ and scripts/ alone. Empty: it has neither
 };

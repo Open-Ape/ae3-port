@@ -69,6 +69,15 @@ extern s32 func_00236508(void);    /* presentStage_countMonkeysToCatch */
 extern s32 func_002369F4(void);    /* presentStage_isTomoOrSpaceInStory */
 struct Targets { u8 pad[4]; void **items; s32 count; u8 gap[12]; s32 type, index; };
 
+static const struct Targets *catch_targets(u8 *action, int all)
+{
+    u8 *owner = action ? *(u8 **)(action + 0x20) : NULL;
+    const struct Targets *list = owner ? *(struct Targets **)(owner + 0x40c) : NULL;
+    if (!list || !list->items || list->count <= 0) return NULL;
+    if (!all && (unsigned)list->index >= (unsigned)list->count) return NULL;
+    return list;
+}
+
 static const struct Place *guest_target(void *item)
 {
     u8 *actor = func_00352868(item);
@@ -84,11 +93,13 @@ static const struct Place *guest_target(void *item)
 static void rank_net(u8 *action, int all)
 {
     if (!guest_stage || !playable() || !story_mode() || (u8)func_002369F4()) return;
-    struct Targets *list = *(struct Targets **)(*(u8 **)(action + 0x20) + 0x40c);
+    const struct Targets *list = catch_targets(action, all);
+    if (!list) return;
     int first = all ? 0 : list->index;
     int count = all ? list->count : 1;
     int ordinary = count, passage = 0;
     for (int i = first; i < first + count; ++i) {
+        if (!list->items[i]) return; /* Keep the game's rank for an incomplete catch. */
         const struct Place *p = guest_target(list->items[i]);
         if (p) {
             --ordinary;
@@ -122,8 +133,8 @@ AE3_WRAP(s32, func_0034E318, (u8 *action)) /* CatchAction_stepBeginSuccess */
 {
     int aisle = 0;
     if (in_play(&audience)) {
-        struct Targets *list = *(struct Targets **)(*(u8 **)(action + 0x20) + 0x40c);
-        if (list && list->items && (unsigned)list->index < (unsigned)list->count)
+        const struct Targets *list = catch_targets(action, 0);
+        if (list && list->items[list->index])
             aisle = guest_target(list->items[list->index]) == &audience;
     }
     s32 result = AE3_NEXT(func_0034E318)(action);

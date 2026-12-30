@@ -4,6 +4,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <future>
 #include <utility>
 
@@ -28,7 +29,7 @@ WindowThread::WindowThread(const renderer::Window::Options &options, bool full_s
         window->events.screens_changed = [this] { screens_changed = true; };
         window->events.key = [this](unsigned key, bool repeated) {
             const std::lock_guard hold(lock_);
-            if (key == VK_F9 && !repeated && !in_menu_ && key != menu_key_ && key != speed_key_)
+            if (key == VK_F9 && !repeated && !in_menu_ && mark_on_f9_)
                 marks++;
             if ((in_menu_ || key == menu_key_ || key == VK_ESCAPE) && (!repeated || input_.key.empty())) // a press that nobody has seen yet stays one
                 input_.key = platform::name_of_key(static_cast<std::uint8_t>(key)), input_.repeated = repeated;
@@ -71,7 +72,9 @@ void WindowThread::menu(bool open, const platform::Settings &settings)
         const std::lock_guard hold(lock_);
         in_menu_ = open;
         menu_key_ = platform::key_of(settings.menu_key).value_or(0);
-        speed_key_ = platform::key_of(settings.speed_key).value_or(0);
+        mark_on_f9_ = menu_key_ != VK_F9 && platform::key_of(settings.speed_key) != VK_F9;
+        for (std::size_t i = 0; mark_on_f9_ && i < platform::action_count; ++i)
+            if (std::ranges::count(settings.keys[static_cast<platform::Action>(i)], VK_F9)) mark_on_f9_ = false;
         input_ = {};
     }
     wake(); // for the pointer

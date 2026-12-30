@@ -10,6 +10,7 @@ import os
 import pathlib
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import threading
@@ -45,15 +46,44 @@ def copy_folder(source, target, without=()):
             shutil.copyfile(path, target / name)
 
 
+def check_output(path, *, folder=False):
+    """Check one component below the chosen root, parents first. A missing output can be made."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    # Windows marks links and junctions with the name surrogate bit. Other reparse points include ordinary cloud files.
+    tag = getattr(info, "st_reparse_tag", None) or 0
+    if stat.S_ISLNK(info.st_mode) or tag & 0x20000000:
+        raise Trouble(f"{path} is a link. Choose a folder without links inside it.")
+    if not (stat.S_ISDIR(info.st_mode) if folder else stat.S_ISREG(info.st_mode) and info.st_nlink <= 1):
+        raise Trouble(f"The kit needs a {'folder' if folder else 'regular file with no other names'} at {path}. Move what is there first.")
+    return True
+
+
 @contextlib.contextmanager
 def in_one_step(path):
-    """Gives a path to write to, which becomes `path` at the end. If something goes wrong before that, as on a full drive, what was there is there still."""
-    part = path.with_name(path.name + ".part")
+    """Write to a new file beside the old one. On failure leave the old file and other writers' temporary files alone."""
+    check_output(path)
+    with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".part", delete=False) as file:
+        part = pathlib.Path(file.name)
+        original = part.lstat()
+
+    def ours():
+        try:
+            return os.path.samestat(original, part.lstat())
+        except FileNotFoundError:
+            return False
+
     try:
         yield part
+        if not ours():
+            raise Trouble(f"The temporary file for {path} changed. Try again.")
         part.replace(path)
-    finally:
-        part.unlink(missing_ok=True)
+    except BaseException:
+        if ours():
+            part.unlink(missing_ok=True)
+        raise
 
 
 @dataclass(frozen=True)

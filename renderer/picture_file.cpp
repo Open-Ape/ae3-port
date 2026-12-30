@@ -88,6 +88,7 @@ public:
         sum_ = crc32(0, head.data() + 4, 4);
     }
     [[nodiscard]] bool is(const char* name) const { return !std::memcmp(name_.data(), name, 4); }
+    [[nodiscard]] bool ancillary() const { return name_[0] >= 'a' && name_[0] <= 'z'; }
     [[nodiscard]] std::uint32_t left() const { return left_; }
     [[nodiscard]] std::size_t read(std::uint8_t* to, std::size_t most) {
         const auto count = std::min<std::size_t>(most, left_);
@@ -237,7 +238,7 @@ void to_points(const PngHead& head, const std::uint8_t* row, std::uint8_t* to) {
     Inflating inflating;
     auto& zip = inflating.stream;
     zip.next_out = row.data(), zip.avail_out = static_cast<uInt>(row.size());
-    for (std::uint32_t y = 0; y < head.height;) {
+    for (std::uint32_t y = 0;;) {
         while (!zip.avail_in) {
             if (!chunk.left()) {
                 chunk.end(), chunk.next();
@@ -248,18 +249,29 @@ void to_points(const PngHead& head, const std::uint8_t* row, std::uint8_t* to) {
         }
         const auto result = inflate(&zip, Z_NO_FLUSH);
         if (result == Z_MEM_ERROR) throw std::bad_alloc();
-        if (result != Z_OK && result != Z_STREAM_END && result != Z_BUF_ERROR) damaged();
-        if (zip.avail_out) {
-            if (result == Z_STREAM_END) damaged(); // fewer points than it says
-            continue;
+        if (result != Z_OK && result != Z_STREAM_END) damaged();
+        if (!zip.avail_out) {
+            if (y == head.height) damaged(); // even one more byte is too much
+            undo_difference(row[0], row.data() + 1, above.data() + 1, size, step);
+            to_points(head, row.data() + 1, picture.data.data() + std::size_t{y} * head.width * 4);
+            std::swap(row, above), ++y;
+            // The sum may be in another IDAT. Give inflate one byte of room to finish checking it.
+            zip.next_out = row.data(), zip.avail_out = y == head.height ? 1u : static_cast<uInt>(row.size());
         }
-        undo_difference(row[0], row.data() + 1, above.data() + 1, size, step);
-        to_points(head, row.data() + 1, picture.data.data() + std::size_t{y} * head.width * 4);
-        std::swap(row, above), ++y;
-        zip.next_out = row.data(), zip.avail_out = static_cast<uInt>(row.size());
+        if (result == Z_STREAM_END) {
+            if (y != head.height) damaged();
+            break;
+        }
     }
-    while (chunk.left()) (void)chunk.read(packed.data(), packed.size());
-    chunk.end(); // only now it is certain that the last points are right
+    while (chunk.left()) (void)chunk.read(packed.data(), packed.size()); // include any padding in the chunk's sum
+    chunk.end();
+    for (chunk.next(); chunk.is("IDAT") && !chunk.left(); chunk.next()) chunk.end();
+    for (; chunk.ancillary(); chunk.next()) { // e.g. words after the picture
+        while (chunk.left()) (void)chunk.read(packed.data(), packed.size());
+        chunk.end();
+    }
+    if (!chunk.is("IEND") || chunk.left()) damaged();
+    chunk.end();
     std::uint8_t lowest = 255, highest = 0;
     for (std::size_t i = 3; i < picture.data.size(); i += 4) lowest = std::min(lowest, picture.data[i]), highest = std::max(highest, picture.data[i]);
     picture.lowest_alpha = lowest, picture.highest_alpha = highest;

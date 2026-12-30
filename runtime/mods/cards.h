@@ -18,7 +18,7 @@ std::filesystem::path cards_with_mods(const std::filesystem::path &cards);
 std::filesystem::path cards_before_mods(const std::filesystem::path &cards);
 
 // The folder that this start uses: the one with mods if a mod of the list keeps its saves apart, otherwise the normal one. An empty path stays empty:
-// there is no card.
+// there is no card. Throws std::runtime_error if a modded start cannot use the saves safely, including when going on from a recording.
 std::filesystem::path cards_for(const List &list, const std::filesystem::path &cards);
 
 // Copies the normal saves before mods that are more than `look` come near them. There is nothing to do if the list keeps its saves apart, if there is

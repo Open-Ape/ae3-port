@@ -372,11 +372,10 @@ void KnownSums::write()
     }
     text += std::string(last_line) + sha256(text) + '\n';
     // Beside it first, so that there is always a whole one. If the launcher and the game do that at the same time, one of them gives up.
-    fs::path fresh = file_;
-    fresh += ".new";
+    fs::path fresh;
     DWORD put = 0;
-    const HANDLE handle = CreateFileW(fresh.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (handle == INVALID_HANDLE_VALUE)
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    if (make_pending(file_, fresh, handle))
         return;
     const bool whole = text.size() <= largest_help && WriteFile(handle, text.data(), static_cast<DWORD>(text.size()), &put, nullptr) && put == text.size();
     CloseHandle(handle);
@@ -408,7 +407,7 @@ Sums sums_of(const fs::path &mod, const std::vector<FileInMod> &files, KnownSums
         known.write();
     }
 
-    CodeFiles verified;
+    Sums result;
     std::string all, code;
     for (std::size_t i = 0; i < files.size(); i++) {
         if (is_for_people(files[i]))
@@ -419,11 +418,17 @@ Sums sums_of(const fs::path &mod, const std::vector<FileInMod> &files, KnownSums
         const std::string line = files[i].path + '|' + std::to_string(files[i].size) + '|' + sums[i] + '\n';
         all += line;
         if (files[i].is_code()) {
-            verified.emplace(files[i].path, std::pair(files[i].size, sums[i]));
+            result.files.emplace(files[i].path, std::pair(files[i].size, sums[i]));
             code += line;
-        }
+        } else if (files[i].is_in("mod.json"))
+            result.mod_json = sums[i];
+        else if (files[i].is_in("values.json"))
+            result.values_json = sums[i];
     }
-    return {std::move(verified), sha256(all), code.empty() ? std::string() : sha256(code)};
+    result.all = sha256(all);
+    if (!code.empty())
+        result.code = sha256(code);
+    return result;
 }
 
 } // namespace ae3::mods

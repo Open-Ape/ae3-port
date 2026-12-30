@@ -60,6 +60,23 @@ Ending ending;
 std::optional<Start> game; // the fault handler also needs the running game
 std::optional<Jumps> jumps; // of its map
 
+// The logo of the Japanese title. The American game still has the steps in which it swings from side to side, but goes past them, and it begins 20 fields
+// later. So before each step of the logo (Title_runLogo of the decompilation) the counter starts at 20, and the end of the bounce leads to the first swing.
+// The bounce is the only step that comes to rest with a time that has not run down, and that time is the one for the swing.
+Address logo_step = 0x002330FC;
+Address logo_elapsed = 0x0073B840, logo_phase = 0x0073B844, logo_remaining = 0x0073B85C;
+
+void move_logo(GameCall &call)
+{
+    constexpr std::uint8_t swing = 10, rest = 99;
+    crossings = crossings - 1; // nothing has left the game
+    if (auto &elapsed = *at<std::int32_t>(logo_elapsed); elapsed == 0)
+        elapsed = 20;
+    if (auto &phase = *at(logo_phase); phase == rest && *at<std::int32_t>(logo_remaining) > 0)
+        phase = swing;
+    call.next = jumps->go_on(call.address());
+}
+
 // Pictures of mods in place of the game's textures, and --textures-out. Null: neither, and nobody looks for any.
 std::shared_ptr<renderer::Replacements> pictures_of_mods()
 {
@@ -100,6 +117,8 @@ int play(std::shared_ptr<void> &again)
     ending.with_mods([&] { mods::write_values(list_of_mods, map); });
     clear_code(map);
     jumps.emplace(map, closed_for_mods());
+    if (options.program == american && options.settings.title == "jp" && map.find(logo_step))
+        jumps->watch(logo_step, move_logo);
     watching::install(*jumps, options, release.pal);
     if (code_of_mods)
         ending.with_mods([&] { code_of_mods->connect(*jumps); });

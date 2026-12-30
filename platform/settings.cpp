@@ -69,8 +69,8 @@ std::string part_in(std::string_view line) {
 constexpr std::size_t most_bytes = 1u << 20;
 constexpr std::string_view test_options[] = {"input", "draw", "pictures", "every", "sound", "memory", "watch", "fields", "seconds"};
 
-// What the American game can take from another disc: us is its own, jp comes from the Japanese disc and all others from the European one. On that disc tape 30
-// is another film, with 25 pictures a second, so uk is not offered there.
+// What the American game can take from another disc: us is its own, jp comes from the Japanese disc and all others from the European one. The films on that
+// disc have 25 pictures a second, so uk is not offered for tape 30 and the films.
 struct FromAnotherDisc {
     std::string_view name;
     std::string Settings::*to;
@@ -83,6 +83,8 @@ const FromAnotherDisc from_other_discs[] = {
     {"monkey_text", &Settings::monkey_text, {"us", "uk", "fr", "de", "es", "it"}, "us, uk, fr, de, es or it"},
     {"voices", &Settings::voices, {"us", "uk", "fr", "de", "es", "it", "jp"}, "us, uk, fr, de, es, it or jp"},
     {"dialogue", &Settings::dialogue, {"us", "uk", "fr", "de", "es", "it", "jp"}, "us, uk, fr, de, es, it or jp"},
+    {"films", &Settings::films, {"us", "jp"}, "us or jp"},
+    {"title", &Settings::title, {"us", "jp"}, "us or jp"},
 };
 
 class Reader {
@@ -322,9 +324,15 @@ std::string Settings::text() const {
                       "tape30 = " + tape30 + "\n"
                       "; Names and notes of the monkeys: us, or from the European disc uk (English), fr, de, es or it.\n"
                       "monkey_text = " + monkey_text + "\n"
-                      "; What is said in conversations and on the phone, and the voices of the characters: the same, or jp.\n"
+                      "; What is said in conversations, on the phone, after a stage and by the bosses, and the voices of the characters: the same, or jp.\n"
                       "dialogue = " + dialogue + "\n"
                       "voices = " + voices + "\n"
+                      "; The films and cutscenes of the story, the videos that come when the title waits, and the voices of the opening: us or jp.\n"
+                      "; The subtitles stay American.\n"
+                      "films = " + films + "\n"
+                      "; The logo of the title and of these videos, how it moves, the song, and the pictures of the opening: us or jp.\n"
+                      "; The menu stays American.\n"
+                      "title = " + title + "\n"
                       "; Folder with the memory cards. Each card is a folder in it, card1 and card2, with one file for each file of a save.\n"
                       "cards = " + cards + "\n"
                       "; What the clock of the console shows at the start, like 2026-12-22 19:30:00. Empty: now.\n"

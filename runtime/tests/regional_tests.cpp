@@ -2,6 +2,8 @@
 #include "check.h"
 #include "program/regional_disc.cpp"
 
+#include <tuple>
+
 using namespace ae3;
 
 namespace {
@@ -40,8 +42,19 @@ void choices()
                             ++tried;
                         }
     CHECK(tried == 3 * 2 * 2 * 7 * 6 * 7 && s.pal_disc == "E:/one.iso" && s.volume == 3); // nothing else changes
+    for (const std::string films : {"us", "jp"}) {
+        platform::Settings then;
+        then.films = films, then.title = "jp";
+        CHECK(choose_again(s, then.regional_selection()) && s.regional_selection() == then.regional_selection() && s.films == films && s.title == "jp");
+    }
+    for (const std::string voices : {"us", "jp"}) {
+        platform::Settings then;
+        then.films = "jp", then.voices = voices;
+        CHECK(choose_again(s, then.regional_selection()) && s.regional_selection() == then.regional_selection() && s.films == "jp" && s.voices == voices);
+    }
     const auto before = s.regional_selection();
-    for (const char *wrong : {"us", "us/us/us", "us/us/us/us/us/us", "xx/us/us/us", "fr/us/us/us", "us/uk/us/us", "us/us/us/jp", "us/us/us/us/", "/us/us/us", "us+jp+jp/us/us/us"})
+    for (const char *wrong : {"us", "us/us/us", "us/us/us/us/us/us/uk", "us/us/us/us/us/us/us/us", "xx/us/us/us", "fr/us/us/us", "us/uk/us/us",
+                              "us/us/us/jp", "us/us/us/us/", "/us/us/us", "us+jp+jp/us/us/us", "us/us/us/us/us/uk", "us/us/us/us/us/"})
         CHECK(!choose_again(s, wrong) && s.regional_selection() == before);
     CHECK(choose_again(s, "") && s.regional_selection().empty());
 }
@@ -105,6 +118,11 @@ int wmain(int argc, wchar_t **argv)
     CHECK(has(said(), "The image of the Japanese disc"));
     settings.voices = "us", settings.tape30 = "uk";
     CHECK(has(said(), "Tape 30 can come from the American or the Japanese disc"));
+    settings.tape30 = "us", settings.films = "uk";
+    CHECK(has(said(), "The films can come from the American or the Japanese disc"));
+    settings.films = "us", settings.title = "uk";
+    CHECK(has(said(), "The title can come from the American or the Japanese disc"));
+    settings.title = "us";
     settings.ratchet = "uk";
     settings.pal_disc = utf8(argv[2]);
     settings.jp_disc = utf8(argv[3]);
@@ -161,12 +179,44 @@ int wmain(int argc, wchar_t **argv)
         settings.ratchet = "us";
         RegionalDisc localized(us, settings, {});
         CHECK(localized.read(container.sector, blocks(static_cast<unsigned>(table.size())), table.data()));
+        const Index spoken(pal, uk.file(std::string("debug/") + lang + "/sound/stream.bin"), sound_indices.at(lang));
+        for (unsigned i = 1; i <= 8; ++i) {
+            const auto line = "result_0" + std::to_string(i) + ".x";
+            const auto file = mapped("sound/stream/" + line);
+            Bytes heard(blocks(file.size) * sector_size);
+            CHECK(localized.read(file.sector, blocks(file.size), heard.data()));
+            heard.resize(file.size);
+            CHECK(heard == load(pal, spoken.file("stream/" + line)));
+        }
         auto book = mapped("etc/monkeybook/monkeytext.bin.sz");
         Bytes names(blocks(book.size) * sector_size);
         CHECK(localized.read(book.sector, blocks(book.size), names.data()));
         names.resize(book.size);
         CHECK(text_of(unpack(names), "ape_name527") == "SAL-3000");
     }
+    const auto whole = [](auto &disc, File file) {
+        Bytes to(blocks(file.size) * sector_size);
+        for (unsigned at = 0, count = blocks(file.size); at < count; at += 1000)
+            CHECK(disc.read(file.sector + at, std::min(1000u, count - at), to.data() + std::size_t(at) * sector_size));
+        return to;
+    };
+    platform::Settings talk;
+    talk.dialogue = "jp", talk.jp_disc = utf8(argv[3]);
+    RegionalDisc spoken(us, talk, {});
+    CHECK(spoken.read(container.sector, blocks(static_cast<unsigned>(table.size())), table.data()));
+    unsigned lines = 0;
+    for (const auto &[path, at] : original.entries) {
+        const bool changed = number(table, at + 4) != number(original.table, at + 4);
+        if (!path.starts_with("debug/us/sound/stream/")) {
+            CHECK(!changed);
+            continue;
+        }
+        const auto line = path.substr(us_root.size());
+        // Only the song of the title is another one on the Japanese disc and stays.
+        CHECK((whole(spoken, mapped(line)) == whole(jp, japan.file("debug/jp/" + line))) == !line.ends_with("/thema30s.x"));
+        lines += changed;
+    }
+    CHECK(lines > 1000);
     // Voice-only selections must leave streams alone and never require the other disc.
     for (const std::string lang : {"uk", "fr", "de", "es", "it", "jp"}) {
         platform::Settings only;
@@ -178,8 +228,8 @@ int wmain(int argc, wchar_t **argv)
         unsigned changed = 0;
         for (const auto &[path, at] : original.entries) {
             if (number(table, at + 4) == number(original.table, at + 4)) continue;
-            CHECK(path.starts_with("debug/us/sound/se/") && (path.ends_with(".bd") || path.ends_with(".hd")));
             const auto leaf = path.substr(us_root.size());
+            CHECK(leaf == "etc/publogo/publogo.pck.sz" || (path.starts_with("debug/us/sound/se/") && (path.ends_with(".bd") || path.ends_with(".hd"))));
             auto file = mapped(leaf);
             Bytes actual(blocks(file.size) * sector_size);
             CHECK(voices.read(file.sector, blocks(file.size), actual.data()));
@@ -187,9 +237,98 @@ int wmain(int argc, wchar_t **argv)
             CHECK(actual == load(source.disc, source.file("debug/" + lang + "/" + leaf)));
             ++changed;
         }
-        CHECK(changed == 62);
+        CHECK(changed == 63);
     }
-    std::puts("US defaults, a missing or another disc, mixed content, slot boundaries and six voice selections passed.");
+    // The title: the song, and of the pictures only the logo
+    platform::Settings front;
+    front.title = "jp", front.jp_disc = utf8(argv[3]);
+    RegionalDisc title(us, front, {});
+    CHECK(title.read(container.sector, blocks(static_cast<unsigned>(table.size())), table.data()));
+    unsigned moved = 0;
+    for (const auto &[path, at] : original.entries)
+        moved += number(table, at + 4) != number(original.table, at + 4);
+    CHECK(moved == 4);
+    const auto of_title = [&](const std::string &leaf) {
+        const auto file = mapped(leaf);
+        Bytes data(blocks(file.size) * sector_size);
+        CHECK(title.read(file.sector, blocks(file.size), data.data()));
+        data.resize(file.size);
+        return data;
+    };
+    CHECK(of_title("sound/stream/thema30s.x") == load(jp, japan.file("debug/jp/sound/stream/thema30s.x")));
+    for (const auto &[pictures, from, to] : {std::tuple{"etc/title/ui_title.pck.sz", 0x12750u, 0x30B90u}, {"etc/advertise/ui.pck.sz", 0x10F0u, 0x4130u}}) {
+        const auto shown = unpack(of_title(pictures)), ours = unpack(load(us, original.file(std::string("debug/us/") + pictures))),
+                   theirs = unpack(load(jp, japan.file(std::string("debug/jp/") + pictures)));
+        CHECK(shown.size() == ours.size() && ours != theirs);
+        for (std::size_t i = 0; i < shown.size(); ++i)
+            if (shown[i] != (i >= from && i < to ? theirs : ours)[i])
+                CHECK(false);
+    }
+    // The opening: the pictures belong to the title and the sound to the films.
+    const std::string opening = "movie/new_advertise.str";
+    const auto of_us = original.file("debug/us/" + opening), of_jp = japan.file("debug/jp/" + opening);
+    for (const auto &[seen, heard] : {std::pair{"us", "jp"}, {"jp", "us"}, {"jp", "jp"}}) {
+        platform::Settings both;
+        both.title = seen, both.films = heard, both.jp_disc = utf8(argv[3]);
+        RegionalDisc start(us, both, {});
+        CHECK(start.read(container.sector, blocks(static_cast<unsigned>(table.size())), table.data()));
+        const bool japanese_pictures = both.title == "jp", japanese_voices = both.films == "jp";
+        auto &disc = japanese_pictures ? jp : us, &other = japanese_voices ? jp : us;
+        const auto file = japanese_pictures ? of_jp : of_us, voices = japanese_voices ? of_jp : of_us;
+        auto wanted = whole(disc, file);
+        const auto spoken_there = whole(other, voices);
+        std::vector<Piece> from;
+        for (const auto &piece : pieces_of(other, voices))
+            if (piece.sound) from.push_back(piece);
+        std::size_t n = 0;
+        for (const auto &piece : pieces_of(disc, file))
+            if (piece.sound)
+                std::copy_n(spoken_there.begin() + from.at(n++).at * sector_size, piece.count * sector_size, wanted.begin() + piece.at * sector_size);
+        put(wanted, 28, number(spoken_there, 28));
+        CHECK(n == 350 && from.size() == n && mapped(opening).size == file.size && whole(start, mapped(opening)) == wanted);
+    }
+    // The films and nothing else, without the European disc
+    platform::Settings only;
+    only.films = "jp", only.jp_disc = utf8(argv[3]);
+    RegionalDisc story(us, only, {});
+    CHECK(story.read(container.sector, blocks(static_cast<unsigned>(table.size())), table.data()));
+    unsigned films = 0;
+    for (const auto &[path, at] : original.entries) {
+        if (number(table, at + 4) == number(original.table, at + 4)) continue;
+        const auto leaf = path.substr(us_root.size());
+        if (leaf == "movie/new_advertise.str" || leaf == "movie/new_scene03.str" || leaf == "movie/new_scene06.str") continue; // below
+        const bool demo = leaf.starts_with("movie/new_play0"); // another recording of the same stage
+        CHECK(leaf.ends_with(".str") && (demo || leaf.starts_with("movie/new_scene") || leaf.starts_with("demo/s")));
+        const auto file = mapped(leaf), there = japan.file("debug/jp/" + leaf), before = original.file(path);
+        CHECK(file.size == there.size);
+        // The subtitles have times, so both films have to have the same number of pictures.
+        CHECK(demo || number(load(us, {before.sector, 64}), 8) == number(load(jp, {there.sector, 64}), 8));
+        for (const auto skip : {0u, blocks(file.size) / 2, blocks(file.size) - 1}) {
+            Bytes here(sector_size), expected(sector_size);
+            CHECK(story.read(file.sector + skip, 1, here.data()) && jp.read(there.sector + skip, 1, expected.data()) && here == expected);
+        }
+        ++films;
+    }
+    CHECK(films == 6 + 9 + 23);
+    // Films with Japanese writing: each piece of sound is the Japanese one, everything else but one number in the header is American.
+    for (const auto &[name, count] : {std::pair{"movie/new_scene03.str", 538u}, {"movie/new_scene06.str", 354u}}) {
+        const auto film = mapped(name), ours = original.file(std::string(us_root) + name), theirs = japan.file(std::string("debug/jp/") + name);
+        CHECK(film.size == ours.size && film.sector != ours.sector);
+        auto got = whole(story, film), seen = whole(us, ours);
+        const auto heard = whole(jp, theirs);
+        put(seen, 28, number(heard, 28));
+        CHECK(std::equal(got.begin(), got.begin() + sector_size, seen.begin()));
+        std::vector<Piece> sounds;
+        for (const auto &piece : pieces_of(jp, theirs))
+            if (piece.sound) sounds.push_back(piece);
+        unsigned n = 0;
+        for (const auto &piece : pieces_of(us, ours)) {
+            const auto from = piece.sound ? heard.begin() + sounds.at(n++).at * sector_size : seen.begin() + piece.at * sector_size;
+            CHECK(std::equal(from, from + piece.count * sector_size, got.begin() + piece.at * sector_size));
+        }
+        CHECK(n == sounds.size() && n == count);
+    }
+    std::puts("US defaults, a missing or another disc, mixed content, slot boundaries, six voice selections, the films and the title passed.");
     // A game from the European or the Japanese disc gets that disc as it is, whatever the settings say about second ones.
     for (DiscImage *const disc : {&pal, &jp}) {
         RegionalDisc single(*disc);

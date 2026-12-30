@@ -5,7 +5,7 @@
 
 static const struct { f32 eye[3], at[3]; } views[] = {
     {{20, 95, -360}, {165, 40, -600}},           /* the handle on the beach, and the parasol above it */
-    {{-440, 124, -405}, {-518, 108, -484}},      /* the dancer beside the stage */
+    {{-438, 130, -532}, {-557, 116, -445}},      /* the empty stage and the cave beyond it */
     {{650, 74, -62}, {769, 64, -118}},           /* the hut */
 };
 enum { SECONDS = 2 };                            /* each. The hero stands still during a look (scene.c) */

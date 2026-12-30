@@ -67,19 +67,14 @@ static int has_area(const char *s, const char *end, const char *key, int offset,
     return 0;
 }
 
-static void guests(struct Buffer *b, const struct Place *p)
-{
-    EACH_APE(m, p) {
-        put(b, "<m i=\""); number(b, m->number);
-        put(b, "\" c=\""); put(b, m->color); put(b, "\" a=\"s8\"/>");
-    }
-}
-
-static int map(struct Buffer *b, const char *s, const char *end)
+/* Leave the parser's input and allocations alone. Remember where each
+ * area ends, including empty areas that have no row in the native array. */
+static int plan_map(struct GuestMap *plan, const char *s, const char *end)
 {
     check_world();
-    const char *area = NULL, *stage = NULL, *copy = s;
-    u64 pending = 0;
+    const char *area = NULL, *stage = NULL;
+    unsigned rows = 0;
+    EACH_PLACE(p) plan->after[(*p)->id] = ~0u;
     /* What does not fit closes one place and not all of them. */
     for (const char *t = s, *in = end; (t = find(t, end, "<")) < end; ++t) {
         const struct Place *p;
@@ -94,10 +89,11 @@ static int map(struct Buffer *b, const char *s, const char *end)
             close_place(*p, "The monkey map has no such area.");
     EACH_PLACE(p)
         if (configured(*p) && (*p)->guests)
-            pending |= (u64)1 << (*p)->id;
+            plan->pending |= (u64)1 << (*p)->id;
     for (const char *t = s; (t = find(t, end, "<")) < end; ++t) {
         if (starts(t, end, "<s n=\""))
             stage = t + 6;
+        if (starts(t, end, "<m i=\"")) ++rows;
         if (starts(t, end, "<a n=\""))
             area = t + 6;
         /* Keep JP's test stage in its original form. guest_lists.c moves
@@ -106,10 +102,7 @@ static int map(struct Buffer *b, const char *s, const char *end)
             EACH_PLACE(p) {
                 if (!configured(*p) || !matches(stage, end, (*p)->stage) || !matches(area, end, (*p)->area))
                     continue;
-                span(b, copy, t);
-                guests(b, *p);
-                pending &= ~((u64)1 << (*p)->id);
-                copy = t;
+                plan->after[(*p)->id] = rows;
             }
             area = NULL;
         }
@@ -118,21 +111,28 @@ static int map(struct Buffer *b, const char *s, const char *end)
                 if (!configured(*p) || !(*p)->world || !matches(stage, end, (*p)->stage) ||
                     has_area(s, end, "<a n=\"", 6, (*p)->area) || !brings_area(*p))
                     continue;
-                span(b, copy, t);
-                put(b, "<a n=\""); put(b, (*p)->area); put(b, "\">");
-                EACH_PLACE(q) {
-                    if (!configured(*q) || !same((*p)->area, (*q)->area)) continue;
-                    guests(b, *q);
-                    pending &= ~((u64)1 << (*q)->id);
+                EACH_PLACE(q)
+                    if (configured(*q) && same((*p)->area, (*q)->area))
+                        plan->after[(*q)->id] = rows;
+            }
+            /* The native stage end callback skips empty vectors. */
+            if (!rows) {
+                EACH_PLACE(p) {
+                    u64 bit = (u64)1 << (*p)->id;
+                    if ((plan->pending & bit) && matches(stage, end, (*p)->stage)) {
+                        close_place(*p, "The stage has no monkey list.");
+                        plan->pending &= ~bit;
+                    }
                 }
-                put(b, "</a>");
-                copy = t;
             }
             stage = NULL;
+            rows = 0;
         }
     }
-    span(b, copy, end);
-    return !pending && !b->full;
+    EACH_PLACE(p)
+        if ((plan->pending & ((u64)1 << (*p)->id)) && plan->after[(*p)->id] == ~0u)
+            return 0;
+    return 1;
 }
 
 static int world(struct Buffer *b, const char *s, const char *end)
@@ -233,16 +233,27 @@ AE3_WRAP(s32, func_0036C3B4, (void *reader, const char *text, s32 size, s32 last
         EACH_PLACE(p)
             any |= configured(*p);
         if (any) {
-            if (!scratch) scratch = ae3_memory(capacity, 16);
-            if (scratch) {
-                struct Buffer b = {scratch, scratch + capacity, 0};
-                if (is_map ? map(&b, text, end) : is_world ? world(&b, text, end) : database(&b, text, end)) {
-                    s32 result = AE3_NEXT(func_0036C3B4)(reader, scratch, b.at - scratch, last);
-                    if (is_map) map_ready(result == 1);
+            if (is_map) {
+                /* MonkeyMapReader holds its current stage name at +0x10.
+                 * Its end tag constructs the list during this call. */
+                struct GuestMap plan;
+                plan.stage = (const char *)reader + 0x10;
+                plan.pending = 0;
+                if (plan_map(&plan, text, end)) {
+                    begin_guest_map(&plan);
+                    s32 result = AE3_NEXT(func_0036C3B4)(reader, text, size, last);
+                    map_ready(finish_guest_map(result == 1));
                     return result;
                 }
+                map_ready(0);
+            } else {
+                if (!scratch) scratch = ae3_memory(capacity, 16);
+                if (scratch) {
+                    struct Buffer b = {scratch, scratch + capacity, 0};
+                    if (is_world ? world(&b, text, end) : database(&b, text, end))
+                        return AE3_NEXT(func_0036C3B4)(reader, scratch, b.at - scratch, last);
+                }
             }
-            if (is_map) map_ready(0);
         }
     }
     return AE3_NEXT(func_0036C3B4)(reader, text, size, last);

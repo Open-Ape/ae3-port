@@ -1,4 +1,6 @@
 #include "harbor.h"
+#include "borrow.h"
+#include "guests_west.h"
 
 extern s32 func_0037AB94(const char *); /* isTriggerOn */
 static const _Alignas(16) char button[32]="sw_kabe_ara_d";
@@ -8,9 +10,24 @@ static int may_leave;
 static int present(void) { return ae3_has_file("stage/arabian_d/area.luc"); }
 
 static const struct Guest pirates[]={
-    {"ape_ara_13",NULL,102,183,175,"黄","ape_nrm_wlk_b","ape_nrm_jmp_b","5/6"},
-    {"ape_ara_14",NULL,509,184,178,"赤","ape_nrm_std_b","ape_nrm_lookf_b","9/19"},
+    {"ape_ara_13",NULL,102,183,175,"黄","ape_nrm_wlk_b","ape_nrm_jmp_b","5/6", .alert_look=.5f},
+    {"ape_ara_14",NULL,509,184,178,"赤","ape_nrm_std_b","ape_nrm_lookf_b","9/19", .alert_look=.5f},
     {0}
+};
+
+/* The harbour supplies both swords but no motions. The captain points
+ * like a director, and the swordsman next door uses this same blade. */
+static int signal_here(const char *area) { return is_here(&harbour,area) && (!CAUGHT(CAPTAIN) || !CAUGHT(GUNNER)); }
+static int blade_here(const char *area) { return is_here(&harbour,area) && (!CAUGHT(CAPTAIN) || !CAUGHT(GUNNER)); }
+const struct Source captain_signal = {
+    signal_here, NULL, NULL,
+    "/stage/space_d/character.pck.sz", "/stage/space_d/character.pck", "/stage/space_d", "character", 1, 1500000,
+    {{"ape_dir_atk_b", "i3m", 21748}}
+};
+const struct Source pirate_blade = {
+    blade_here, NULL, NULL,
+    "/stage/arabian_c/character.pck.sz", "/stage/arabian_c/character.pck", "/stage/arabian_c", "character", 1, 1500000,
+    {{"ape_arb_attacka_c", "i3m", 16728}}
 };
 
 static char filter[1024], after[16000];
@@ -35,6 +52,23 @@ static int ready(void)
         !placed("hug1_ara_d") || !placed("load_DtoB") || !placed(button) ||
         !model_exists("a_ara_d_kobune") || !model_exists("a_ara_d_kibako") ||
         !model_exists("a_ara_d_fukuro")) return 0;
+    int blade=motion_exists("ape_arb_attacka_c");
+    EACH_APE(m, &harbour) {
+        struct Profile *row=profile_of(m->name);
+        if (!row || row->number!=m->number) continue;
+        row->alert_delay=.5f; /* ape_ara_08 */
+        if (m->number == GUNNER) {
+            /* Watch the ladder across the deck, even on the leg back
+             * to the rail. The mast can still hide the approaching hero. */
+            row->near = 55;
+            row->angle = 165;
+            row->alert_delay = row->alert_look = .25f;
+            row->alert_dist = 140;
+            for (unsigned i=0; i<COUNT(row->sight); ++i) row->sight[i] = 155;
+        }
+        if (blade && same(row->escape[0],"melee_slow"))
+            name32(row->escape[0],"blow_arabian_fast");
+    }
     filter[0]=after[0]=0;
     if (!append(filter,sizeof filter,
         /* Three of the six crates still carry a test: a hundred points of
@@ -60,7 +94,7 @@ static int ready(void)
 static int unfinished(void) { return !solved(&harbour,0); }
 const struct Place harbour={
     .id=harbour_id,.tick="lost",.stage="arabian",.area="arabian_d",
-    .available=present,.points=harbor_points,.guests=pirates,
+    .available=present,.points=harbor_points,.guests=pirates,.step=harbor_gate_step,
     .filter=filter,.riddles={"sw_kabe_ara_d"},.open_riddle=unfinished,.after=after,.prepare=ready,.back = &(const struct Back){"arabian_b", "player_b1"},
     .flags={"enter_arabian_d","democam00_ara_d"},
     .world="<area bgm=\"s_23\" se=\"none\" frameskip=\"false\" note=\"\" name=\"arabian_d\"/>"
@@ -82,7 +116,7 @@ AE3_WRAP(void,func_003432A8,(u8 *body))
     harbor_clock(body);
     if (!solved(&harbour,0) && (u8)func_0037AB94(button)) solve(&harbour,0);
     if (!CAUGHT(GUNNER) || !CAUGHT(CAPTAIN)) return;
-    if (grant_mark(REWARD_HARBOUR,50)) ae3_log("The pirates paid the harbour reward.");
+    grant_mark(REWARD_HARBOUR);
     const u8 *player=func_00221644();
     if (!player) return;
     const f32 *pos=(const f32 *)(player+0x30);
@@ -97,21 +131,39 @@ AE3_WRAP(void,func_003432A8,(u8 *body))
     } else aboard=0;
 }
 
+/* The gunner walks the strip between the ladder and the mast. The
+ * original idle walk could take him up to the stern before the crossing.
+ * On alarm, leave him his sword events and the whole ship's escape mesh. */
+/* Point out the ladder to the captain before checking the rail. */
+static const _Alignas(16) char ladder[][32] = {"ape_nrm_lookf_b", "ape_dir_atk_b", "ape_nrm_lookr_b"};
+static const _Alignas(16) char rail[][32] = {"ape_nrm_lookl_b", "ape_nrm_std_b"};
+static struct Cue deck[2] = {
+    {.name="ape_ara_13_idle", .place={-546,57,-81}, .direction={.35f,0,.937f},
+     .verbs=ladder, .count=COUNT(ladder), .next=(const struct Cue *const[]){deck+1}, .links=1},
+    {.name="ngp_deck_rail", .place={-582,57,-81}, .direction={.91f,0,.414f},
+     .verbs=rail, .count=COUNT(rail), .next=(const struct Cue *const[]){deck}, .links=1}
+};
+const struct Cue *deck_action(void)
+{
+    if (!in_play(&harbour)) return NULL;
+    deck[0].count = is_borrowed(&captain_signal) ? COUNT(ladder) : 1;
+    deck[0].flags = IN_ORDER;
+    return deck;
+}
+
 /* The captain keeps his station. Borrow only his calm task. The gunner,
  * capture, the blow of all monkeys, the dance and all that follows his leap
  * remain native. */
-struct DeckPos { f32 x,y,z,w; };
-struct DeckModel { u8 pad[0x40]; struct DeckPos pos; };
+struct DeckModel { u8 pad[0x40]; struct Vec pos; };
 struct DeckEvents { void *first; s32 count; };
-struct DeckEyes { u8 pad[0x20]; struct DeckPos target; };
 struct DeckBody {
     void *parts,*entity;
-    u8 *profile;
+    struct Profile *profile;
     int options;
     void *motions;
     struct DeckModel *model;
     void *turn,*feet;
-    struct DeckEyes **eyes;
+    struct Memory **eyes;
     struct DeckEvents *events;
     void *mesh,*range,*triangle;
 };
@@ -124,29 +176,35 @@ struct DeckNormal {
     u8 flags[2],hit;
 };
 extern void *func_0030E188(void *,void *); /* createEvent */
-extern void func_003167E0(void *,s32); /* senses_reset: 1 startles him */
 extern s32 func_00316448(void); /* the hero wears the monkey costume */
 extern s32 func_0031765C(void); /* player_isAlive */
 
-enum Orders { WATCH, POINT, GUARD, STUN, HOP, FREE };
+/* The lip is outside the main deck mesh. Watch from it without walking
+ * to the player or tracking him through the hull below. */
+static const _Alignas(16) char lookout[][32] = {"ape_nrm_lookf_b", "ape_nrm_lookr_b", "ape_nrm_lookl_b"};
+static const struct Cue stairs = {
+    .name="ngp_watch_stairs", .verbs=lookout, .count=COUNT(lookout), .flags=IN_PLACE
+};
+static const struct Cue *post;
+enum Orders { WATCH, NOTICE, POINT, GUARD, STUN, HOP, FREE };
 static enum Orders order;
 static f32 rest;
-static struct DeckPos launch;
-static void reset_orders(void) { order=WATCH; rest=0; }
+static struct Vec launch;
+static void reset_orders(void) { order=WATCH; rest=0; post=NULL; }
 
 int captain_calm(struct DeckNormal *p,s32 stop) /* see hooks.c. Zero: not the captain */
 {
     struct DeckBody *b=p->body;
     if (stop || !enabled(&harbour) || !b || !b->profile ||
-        *(s32 *)(b->profile+0x3b8)!=CAPTAIN || !same(func_00207F78(),dock) ||
+        b->profile->number!=CAPTAIN || !same(func_00207F78(),dock) ||
         !playable() || order==FREE)
         return 0;
     const u8 *player=func_00221644();
     if (!player) return 1;
     if (order<STUN && !p->hit && func_00317714(b)) return 0;
     const int friend_of_his=(u8)func_00316448();
-    const struct DeckPos *target=(const struct DeckPos *)(player+0x30);
-    struct DeckPos pos=b->model->pos;
+    const struct Vec *target=(const struct Vec *)(player+0x30);
+    struct Vec pos=b->model->pos;
     f32 dx=target->x-pos.x,dz=target->z-pos.z, dist=dx*dx+dz*dz;
     static const _Alignas(16) char watch[32]="ape_nrm_lookf_b", point[32]="ape_dir_atk_b";
     if (rest>0) rest-=D_00635488;
@@ -158,21 +216,22 @@ int captain_calm(struct DeckNormal *p,s32 stop) /* see hooks.c. Zero: not the ca
         p->task=func_00310F34(b,hit);
         order=STUN;
     }
-    if (order==WATCH && dist<147*147 && target->y>45 && !friend_of_his) {
+    struct Memory *eyes=*b->eyes;
+    if (order==WATCH && eyes->alarm && !friend_of_his) {
         if (p->task && !func_003161B8(&p->task,0,0,1)) return 1;
+        p->task=func_0030D0DC(b);
+        order=NOTICE;
+    }
+    if (order==NOTICE && !p->task) {
         order=POINT;
-        func_003103A8(b,1);
-        func_00276598(b->model,func_0041D640(dx,dz));
-        p->task=func_0030C15C(b,point,1,0);
+        p->task=func_0030C15C(b,motion_exists(point) ? point : watch,1,0);
         rest=.73f;
     }
-    if (order==POINT && rest<=0) {
-        if (p->task && !func_003161B8(&p->task,0,0,1)) return 1;
-        order=GUARD;
-    }
+    /* He may defend himself now. Let him finish the signal if nobody
+     * comes close enough to interrupt it. */
+    if (order==POINT && rest<=0) order=GUARD;
     if (order==WATCH || order==GUARD) {
-        /* His blow carries him along. He strikes only at somebody who comes
-         * near his station, or he could be led down the stairs. */
+        /* Keep him at his station even if he must use the old lunge. */
         const f32 sx=target->x+627,sz=target->z+251;
         if (order==GUARD && dist<34*34 && target->y>pos.y-18 && rest<=0 && !friend_of_his &&
             sx*sx+sz*sz<45*45 && (u8)func_0031765C() && b->events && b->events->count) {
@@ -182,9 +241,27 @@ int captain_calm(struct DeckNormal *p,s32 stop) /* see hooks.c. Zero: not the ca
             p->task=func_0030E188(b,b->events->first);
             rest=2;
         } else if (!p->task) {
-            func_003103A8(b,order==WATCH || friend_of_his || dist>147*147 ? 0 : 1);
-            func_00276598(b->model,func_0041D640(dx,dz));
-            p->task=func_0030C15C(b,watch,1,0);
+            if (order==GUARD && (friend_of_his || (dist>147*147 && eyes->suspicious))) {
+                func_003167E0(b->eyes,0);
+                post=NULL;
+                order=WATCH;
+            }
+            if (order==WATCH) {
+                func_003103A8(b,0);
+                if (eyes->suspicious && !friend_of_his) {
+                    p->task=func_0030D124(b,0);
+                } else {
+                    if (!post) func_00276598(b->model,func_0041D640(-573-pos.x,-215-pos.z));
+                    post=&stairs;
+                    p->task=func_00316C64(b,&post,0);
+                }
+            } else {
+                func_003103A8(b,1);
+                /* LookAround exits immediately while the alarm is up.
+                 * Give the captain a fresh, interruptible look so his
+                 * last turn or sword swing cannot loop at the rail. */
+                p->task=func_0030C15C(b,watch,1,0);
+            }
         }
     } else if (!p->task && order==STUN) {
         /* Clear the raised lip before descending to the main deck. */
@@ -196,7 +273,7 @@ int captain_calm(struct DeckNormal *p,s32 stop) /* see hooks.c. Zero: not the ca
         order=HOP;
     } else if (order==HOP) {
         f32 t=rest>0 ? 1-rest : 1;
-        b->model->pos=(struct DeckPos){launch.x+(-610-launch.x)*t,
+        b->model->pos=(struct Vec){launch.x+(-610-launch.x)*t,
             launch.y+(56.85f-launch.y)*t+94*t*(1-t),launch.z+(-194-launch.z)*t,1};
         if (rest>0) {
             if (p->task) func_003161B8(&p->task,0,0,0);

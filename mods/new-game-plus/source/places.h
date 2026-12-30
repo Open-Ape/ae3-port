@@ -16,6 +16,8 @@ PLACE(tunnel, 13)
 PLACE(twins, 14)
 PLACE(tank, 15)
 PLACE(energy, 16)
+PLACE(audience, 17)
+PLACE(campfire, 18)
 PLACE(calls, 24)                 /* the call without a phone */
 /* Scenery: from 32 on, nothing of it is saved */
 PLACE(fountain, 32)
@@ -25,6 +27,7 @@ PLACE(lamps, 35)
 PLACE(kite, 36)
 PLACE(stars, 37)
 PLACE(fans, 38)
+PLACE(bay_jump, 39)
 PLACE(energy_hong, 40)           /* the other two machines of Aki: nothing of them is saved */
 PLACE(energy_toy, 41)
 PLACE(tel_halloween, 48)

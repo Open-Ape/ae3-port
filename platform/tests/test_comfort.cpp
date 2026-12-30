@@ -21,6 +21,7 @@ int main() {
     const auto bad_rate = Settings::read("[picture]\nfps = 50");
     CHECK(bad_rate.complaints.size() == 1 && bad_rate.fps == "60");
     CHECK(platform::settings_json().find(R"("choice_labels":["As on the PS2","60","90","120","144","165","180","240","As fast as the screen"])") != std::string::npos);
+    CHECK(platform::settings_json().find(R"json("choices":["no","yes"],"choice_labels":["Original (PS2)","Full detail"])json") != std::string::npos);
     CHECK(usual.find("key = F1") != usual.npos);
     CHECK(usual.find("key = Tab") != usual.npos);
     CHECK(Settings::read("[picture]\nscale = 03\n").scale == 3); // also accepted by earlier versions

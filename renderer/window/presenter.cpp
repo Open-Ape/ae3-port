@@ -1,3 +1,4 @@
+#include "../drawing_cost.h"
 #include "presenter.h"
 #include "oddities.h"
 
@@ -196,6 +197,7 @@ Presenter::~Presenter() {
 }
 
 bool Presenter::room_for_extra(double earliest, double deadline, bool* had_to_wait) {
+    DrawingStep timing(DrawingCost::wait);
     if (owed_ || now() >= deadline) return false;
     if (!has_room_) {
         context_->Flush();
@@ -219,6 +221,7 @@ bool Presenter::room_for_extra(double earliest, double deadline, bool* had_to_wa
 }
 
 Presenter::Surface Presenter::begin(Form form) {
+    DrawingStep timing(DrawingCost::wait);
     // Every present needs one wait. The limit is for screens that are switched off or being changed.
     bool paid = false;
     while (owed_ && WaitForSingleObject(room_, 0) == WAIT_OBJECT_0) --owed_, paid = true;
@@ -235,15 +238,22 @@ Presenter::Surface Presenter::begin(Form form) {
     }
     has_room_ = true;
     const auto width = pixels(window_.width()), height = pixels(window_.height());
-    if (width != width_ || height != height_ || wanted_ != latency_) {
+    // A temporary drop to one extra picture changes how many frames
+    // may be queued, not their size. Keep the third buffer once a fast
+    // screen has needed it. ResizeBuffers discards all outstanding views.
+    const bool grow = wanted_ == 2 && !third_buffer_;
+    if (width != width_ || height != height_ || grow) {
+        DrawingStep resize(DrawingCost::resize);
         view_.Reset(), texture_.Reset();
         context_->OMSetRenderTargets(0, nullptr, nullptr);
-        check(chain_->ResizeBuffers(wanted_ == latency_ ? 0 : wanted_ + 1, width, height, DXGI_FORMAT_UNKNOWN, chain_flags), "ResizeBuffers");
-        if (wanted_ != latency_) {
-            check(change_latency(*chain_.Get(), latency_, wanted_, room_, owed_), "SetMaximumFrameLatency");
-            latency_ = wanted_;
-        }
+        check(chain_->ResizeBuffers(grow ? 3 : 0, width, height, DXGI_FORMAT_UNKNOWN, chain_flags), "ResizeBuffers");
+        if (grow) third_buffer_ = true;
         width_ = width, height_ = height;
+    }
+    if (wanted_ != latency_) {
+        DrawingStep depth(DrawingCost::latency);
+        check(change_latency(*chain_.Get(), latency_, wanted_, room_, owed_), "SetMaximumFrameLatency");
+        latency_ = wanted_;
     }
     if (!view_) {
         check(chain_->GetBuffer(0, IID_PPV_ARGS(&texture_)), "GetBuffer");
@@ -255,6 +265,7 @@ Presenter::Surface Presenter::begin(Form form) {
 }
 
 void Presenter::present(bool at_once) {
+    DrawingStep timing(DrawingCost::present);
     has_room_ = false;
     check(chain_->Present(at_once ? 0 : 1, 0), "Present");
 }

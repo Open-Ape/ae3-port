@@ -87,11 +87,26 @@ void choice()
     twice.fineness.new_card(false);
     twice.play(60, 3);
     CHECK(twice.scale == 3);
-    twice.fineness.draws_twice(true);
+    twice.fineness.pictures(2);
     twice.play(10, 3);
     CHECK(twice.scale == 2 && twice.changes == 2);
     twice.play(600, 3);
     CHECK(twice.scale == 2 && twice.changes == 2);
+
+    // The 4K test run spent 4.45 ms at 6x. Four such pictures cannot fit in 16.68 ms.
+    Game fast_screen{.a_point = 0.00445 / 36};
+    fast_screen.fineness.new_card(false);
+    fast_screen.fineness.pictures(4);
+    fast_screen.play(10, 6);
+    CHECK(fast_screen.scale == 5);
+    fast_screen.play(60, 6);
+    CHECK(fast_screen.scale == 5);
+    fast_screen.rest = 0.003; // mostly fixed cost, which persists even at low detail
+    fast_screen.play(20, 6);
+    CHECK(fast_screen.scale == 4);
+    fast_screen.rest = 0.010; // even the two-picture budget is gone
+    fast_screen.play(10, 6);
+    CHECK(fast_screen.scale < 4);
 
     Game slow{.a_point = 0.003};
     slow.fineness.new_card(false);

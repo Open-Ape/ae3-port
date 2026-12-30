@@ -51,12 +51,21 @@ struct ListNotes {
     virtual void end() = 0;
 };
 
+// A drawing that borrows the current camera and material. Its commands are
+// never included in the original DMA byte count, VIF stream or LookAhead.
+struct Scenery {
+    virtual ~Scenery() = default;
+    std::size_t offset = 0;
+    virtual void draw(List&, Vu1&, Packets&) const = 0;
+};
+
 // What a list has read from the memory, in one piece: its commands and data without the tags. A copy, so the memory may change
 // as soon as List::collect has returned.
 struct ListData {
     Buffer<std::uint8_t> stream;
     std::uint64_t bytes = 0; // that DMA has read for it, tags included
     std::shared_ptr<ListNotes> notes{};
+    std::vector<std::shared_ptr<const Scenery>> scenery;
 };
 
 // What a list tells the processor, found without running it: the look at a list takes a few percent of the time that running it does.
@@ -113,6 +122,10 @@ public:
     // Only for the thread that collects. Called for payloads in main memory, after the bytes have been copied.
     using Note = void (*)(ListData&, std::uint32_t address, std::size_t size);
     static thread_local Note note;
+    using Returned = void (*)(ListData&, std::uint32_t next);
+    static thread_local Returned returned;
+    // Optional extra model packets are drawn normally but add no bus time.
+    static thread_local bool (*extra_packet)(std::uint32_t address);
     static void collect(const Kick& kick, std::span<const std::uint8_t> memory, std::span<const std::uint8_t> scratchpad, ListData& to,
                         Allowed allowed = nullptr);
     static void collect_packets(const Kick& kick, std::span<const std::uint8_t> memory, std::span<const std::uint8_t> scratchpad, ListData& to,
@@ -126,6 +139,7 @@ public:
 
     [[nodiscard]] std::span<std::uint8_t> vu1_data() { return data_; }
     VifRegisters vif;
+    float share = 1; // private poses use the same fraction as the camera
 
 private:
     std::size_t command(std::uint32_t code, std::size_t position, std::span<const std::uint8_t> stream, Vu1&, Packets&);

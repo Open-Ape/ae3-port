@@ -52,8 +52,8 @@ public:
     // late: all have to be in time before it gets finer, and if they are not afterwards, it gets coarser. Another program can be the reason, so it may try again after
     // some minutes.
     void new_card(bool is_weak);
-    // For pictures between two steps of the game the card draws each field twice at least, so both times have to go into one
-    void draws_twice(bool yes) { part_ = yes ? 0.62 : 1; }
+    // Reserve time for the extra pictures, which reuse work from the first.
+    void pictures(unsigned count) { part_ = count >= 4 ? 0.35 : count == 3 ? 0.45 : count == 2 ? 0.62 : 1; }
     void done(const DrawnField &field); // the card has finished it
     void ends(unsigned draws, unsigned wanted, bool seen = true); // the game has asked for so many draws in it. wanted: what the window needs
     unsigned most() const { return most_; }
@@ -62,6 +62,9 @@ private:
     // What the card has to do grows with the number of points at most. So this is too much for a finer picture, and too little for a coarser one.
     double with(unsigned other, double time) const { return time * other * other / (static_cast<double>(scale_) * scale_); }
     unsigned finest_with(double time) const;
+    // Below 4x, favour a clear picture at two refreshes per step over
+    // shrinking it again for a third or fourth it may never have time for.
+    double share(unsigned scale) const { return scale <= 4 && part_ < 0.62 ? 0.62 : part_; }
     double mean_of_scenes() const { return scenes_ ? scene_sum_ / scenes_ : 0; }
     void begin_second() { sum_ = scene_sum_ = 0, fields_ = late_ = scenes_ = scene_late_ = 0; }
     void prove_again() { proofs_ = 0, hardest_ = 0; }

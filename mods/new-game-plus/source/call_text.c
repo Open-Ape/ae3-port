@@ -81,6 +81,7 @@ static int fetch(const struct Call *c)
     }
     func_00252B8C(reader, path);
     if (!has_key(keys[0]) || !has_key(keys[1])) return 0;
+    wrap_game_hint((u8 *)finished, length);
     written = finished;
     return 1;
 }

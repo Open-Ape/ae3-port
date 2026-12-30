@@ -29,7 +29,12 @@ std::filesystem::path ask_for_file()
     question.nMaxFile = static_cast<DWORD>(name.size());
     question.lpstrTitle = L"Choose the image of your Ape Escape 3 disc";
     question.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT;
-    return GetOpenFileNameW(&question) ? std::filesystem::path(name.c_str()) : std::filesystem::path();
+    if (GetOpenFileNameW(&question))
+        return std::filesystem::path(name.c_str());
+    if (const DWORD error = CommDlgExtendedError())
+        throw std::runtime_error("Windows could not choose a disc image (error " + std::to_string(error) +
+                                 "). Try again or set disc under [game] in your settings file to the full path of your .iso file.");
+    return {};
 }
 
 } // namespace

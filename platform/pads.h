@@ -18,6 +18,15 @@ struct Device {
     unsigned player = 0;
     std::string same_as; // two connections can lead to one controller: then the one that is not used comes last and names the ID that both have
     Physical now;
+    bool steam = false, silent = false;
+    FaceHistory faces{};
+
+    // The driver shapes these before rounding its input to the bytes in now.
+    struct Travel {
+        Stick left, right;
+        bool operator==(const Travel&) const = default;
+    };
+    std::optional<Travel> travel{};
     bool operator==(const Device&) const = default;
 };
 
@@ -43,12 +52,20 @@ public:
     // The motors run on while the same order is repeated with each picture, and stop one second after the last.
     void rumble(unsigned port, bool small, std::uint8_t large);
 
-    // Any thread. Report live raw input and the assignments from the last game poll.
+    // Any thread. The launcher compares only raw reports, so it omits the driver's stick travel.
     [[nodiscard]] std::vector<std::string> names() const;
-    [[nodiscard]] std::vector<Device> devices() const;
+    [[nodiscard]] std::vector<Device> devices(bool with_travel = true) const;
 
     // Physical buttons for a Windows question, by the IDs of the controllers that have reported something. Empty while unfocused.
-    [[nodiscard]] std::map<std::string, std::uint32_t> buttons_for_box() const;
+    struct BoxButtons {
+        std::string model;
+        std::uint32_t held = 0;
+        bool steam = false;
+        FaceHistory faces{};
+    };
+    using BoxInput = std::map<std::string, BoxButtons>;
+    [[nodiscard]] BoxInput buttons_for_box() const;
+    [[nodiscard]] double now() const { return options_.clock(); }
 
     void add(std::shared_ptr<Controller> controller); // the search does this; a test can bring its own
 

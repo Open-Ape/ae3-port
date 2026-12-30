@@ -85,6 +85,21 @@ const struct Place arrows = {
              "end"
 };
 
+/* Mark the centre of the run-up. The ramp at jump1 still owns the launch. */
+static const struct Point run_up[] = {
+    {.name="ngp_bay_arrow", .x=1760, .y=84.8f, .z=-1170, .width=1, .height=1, .depth=1,
+     .rotation={0, 0.7071068f, 0, 0.7071068f}},
+    {0}
+};
+static int ramp_ready(void)
+{
+    return placed("jump1") && placed("ngp_bay_arrow") && fits("sw_dashboard", NULL);
+}
+const struct Place bay_jump = {
+    .id = bay_jump_id, .tick = "world", .stage = "bay", .area = "bay_b", .points = run_up, .prepare = ramp_ready,
+    .after = "new_ent('Enviroment',{name='plate_bay_b',tag_name='ngp_bay_arrow',model_name='sw_dashboard',class_name='none'})"
+};
+
 static int lamps_ready(void) { return fits("hikari", NULL); }
 const struct Place lamps = {
     .id = lamps_id, .tick = "world", .stage = "halloween", .area = "halloween_b", .prepare = lamps_ready,
@@ -124,6 +139,18 @@ const struct Place fans = {
  * independent of the forest visitors, including in Free Play. */
 void rest_area_lines(const char *area, struct AreaLines *lines)
 {
+    /* The cabinet stays fixed. Breakable loops the reels until the normal hit breaks it. */
+    if (same(area, "plane_c") && world_enabled() && playable() && fits("a_pla_c_slot", "a_pla_c_slot_anim"))
+        area_part(lines)->filter =
+            "return function(k,t)\n"
+            "  if k=='Breakable' and t.model_name=='a_pla_c_slot' and not t.anim then t.anim='a_pla_c_slot_anim' end\n"
+            "  return true\n"
+            "end";
+    if (same(area, "castle_b") && world_enabled())
+        costume_for_ball();
+    if (same(area, "studio_g") && world_enabled() && placed("globe") && fits("a_cty_e_globe_mini", NULL))
+        area_part(lines)->after =
+            "new_ent('Enviroment',{name='desk_globe',tag_name='globe',model_name='a_cty_e_globe_mini',class_name='none'})";
     if (same(area, "mgs2_a") && not_japan() && ae3_setting("world") && our_story() &&
         placed("ev_door") && fits("a_mgs_evdoor", "a_mgs_evdoor_open")) {
         area_part(lines)->after =

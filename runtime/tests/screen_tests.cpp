@@ -9,9 +9,18 @@
 #include "program/screen.cpp" // the inside of both is of interest here
 #include "program/card_load.cpp"
 
+#include <cmath>
+#include <cstring>
 #include <fstream>
 #include <random>
 #include <string_view>
+#include <utility>
+
+// The screen test target links distance.cpp separately.
+namespace ae3::scenery {
+std::pair<Address, bool> level(Address first, unsigned count, float distance);
+Address pose(Address animator, unsigned level, unsigned node);
+}
 
 namespace {
 
@@ -293,6 +302,91 @@ struct Numbers final : renderer::Backend {
     }
 };
 
+// The game's last draw and the first extra one must use the same mesh.
+// Use the actual 128-byte records, including a separate mesh for each level.
+void scenery_levels()
+{
+    constexpr Address first = ram.end - 4096, second = first + 128, third = second + 128;
+    const auto range = [](Address entry, float start, float finish) {
+        *at<Address>(entry + 4) = entry + 512;
+        *at<Address>(entry + 512) = 0x5f443349;
+        *at<float>(entry + 48) = start;
+        *at<float>(entry + 52) = finish;
+    };
+    range(first, 0, 200);
+    range(second, 200, 800);
+    range(third, 800, 1000);
+    const auto check = [](unsigned count, float distance, Address expected, bool extra) {
+        const auto [entry, added] = scenery::level(first, count, distance);
+        CHECK(entry == expected && added == extra);
+    };
+    const auto past = [](float d) { return std::nextafter(d, 20000.f); };
+    check(0, 500, 0, false);
+    check(4, 500, 0, false);
+    check(1, 0, 0, false); // the camera returns zero when the sphere is out of view
+    check(1, 200, first, false);
+    check(1, past(200), first, true);
+    check(2, 200, first, false);
+    check(2, past(200), second, false);
+    check(2, 800, second, false);
+    check(2, past(800), second, true);
+    check(3, 800, second, false);
+    check(3, past(800), third, false);
+    check(3, 1000, third, false);
+    check(3, past(1000), third, true);
+    check(3, 5000, third, true); // no second cutoff at four times the range
+    range(third, 600, 800);
+    check(3, 700, second, false); // overlap
+    check(3, 800, second, false);
+    check(3, past(800), second, true); // tied ends, the third mesh was never drawn
+    range(second, 300, 800);
+    check(2, past(200), 0, false);
+    check(2, 300, second, false);
+    range(first, 50, 100);
+    check(1, 49, 0, false);
+    check(1, past(100), first, true);
+    range(first, 0, 99);
+    check(1, 100, 0, false);
+    range(first, 0, 10000);
+    check(1, past(10000), 0, false);
+    range(first, 0, 900);
+    check(2, 901, 0, false); // descending ends
+    range(first, 0, 200);
+    *at<Address>(second + 4) = 0;
+    check(2, 801, 0, false); // no return to the finest mesh on a missing last mesh
+
+    constexpr Address animator = first + 1024, matrices = first + 1536, lods = first + 2048;
+    *at<Address>(animator + 0x70) = matrices;
+    *at<Address>(animator + 0x6c) = *at<Address>(animator + 0xc4) = 3;
+    *at<Address>(animator + 0x130) = lods;
+    for (const auto handle : {lods, lods + 16}) {
+        *at<Address>(handle) = *at<Address>(handle + 8) = 2;
+        *at<Address>(handle + 4) = handle + 32;
+        *at<std::uint16_t>(handle + 34) = 0xffff;
+    }
+    *at<std::uint16_t>(lods + 32) = 2;
+    *at<std::uint16_t>(lods + 48) = 1;
+    // Neither mapping is an identity. No guest scratch matrix may be filled.
+    protect({first, ram.end}, Access::read);
+    check(1, past(200), first, true);
+    CHECK(scenery::pose(animator, 0, 0) == matrices);
+    CHECK(scenery::pose(animator, 1, 0) == matrices + 128);
+    CHECK(scenery::pose(animator, 2, 0) == matrices + 64);
+    CHECK(!scenery::pose(animator, 1, 1)); // unmapped
+    CHECK(!scenery::pose(animator, 1, 2)); // outside this level
+    CHECK(!scenery::pose(animator, 0, 3)); // outside the finest level
+    CHECK(!scenery::pose(animator, 3, 0)); // only two coarser levels
+    protect({first, ram.end}, Access::read_write);
+    *at<Address>(lods + 8) = 0;
+    CHECK(!scenery::pose(animator, 1, 0));
+    *at<Address>(lods + 8) = 2;
+    *at<std::uint16_t>(lods + 32) = 3;
+    CHECK(!scenery::pose(animator, 1, 0));
+    *at<Address>(animator + 0x130) = 0;
+    CHECK(!scenery::pose(animator, 2, 0));
+    std::memset(at(first), 0, ram.end - first);
+}
+
 void monitor_changes()
 {
     GameMap map;
@@ -300,6 +394,9 @@ void monitor_changes()
     Screen screen(hidden(0)); // automatic detail
     auto &p = *screen.parts_;
     p.extra.between = std::make_unique<Between>(jumps, p.drawing, true);
+    renderer::ListData unobserved;
+    Between::include_figure(unobserved);
+    CHECK(!unobserved.notes);
     p.both.refresh = p.game.presenter_now()->refresh();
     p.game.presenter_now()->screens_changed();
     screen.on_drawing_thread([&] { field_ends(screen); });
@@ -324,6 +421,7 @@ void between()
         const unsigned shows = up_to(9) ? up_to(lists - 1) : nobody, reads = up_to(9) ? nobody : up_to(lists - 1), never_ends = up_to(9) ? nobody : up_to(lists - 1);
         const bool wanted = up_to(9) > 0, again = up_to(9) > 0;
         std::vector<unsigned> all, pass;
+        std::uint64_t drawn = 0;
         std::size_t before = 0;
         unsigned display = 0;
         bool marked = false, broken = false;
@@ -332,7 +430,12 @@ void between()
             if (marks) {
                 if (!marked) before = all.size();
                 marked = true;
-                thread.begin_list([list](renderer::Backend &to, float share) { Numbers::send(to, share == 0.5f ? names + list : 0); });
+                thread.begin_list([list, drawn](renderer::Backend &to, float share, renderer::FigureMask &figures) {
+                    const bool continues = figures.drawn == drawn;
+                    figures.drawn |= 1ull << list;
+                    Numbers::send(to, share == 0.5f && continues ? names + list : 0);
+                });
+                drawn |= 1ull << list;
                 pass.push_back(names + list);
             }
             const unsigned draws = up_to(3) ? up_to(40) : up_to(3000); // more than one piece of work now and then
@@ -669,6 +772,47 @@ void refused()
     }
     std::filesystem::remove(options.menu_file);
     std::puts("refused: the player hears of it, and it can be tried again");
+}
+
+// F9 saves the game's own view. Even with Smoother ground off, showing that
+// capture on the screen would hide distant scenery for one field.
+void scenery_only()
+{
+    Player player;
+    player.settings.see_farther = true;
+    player.settings.menu_hint = false;
+    auto options = player.with_menu(1);
+    options.see_farther = true;
+    options.menu_file = std::filesystem::temp_directory_path() / ("menu-scenery-" + std::to_string(GetCurrentProcessId()) + ".ini");
+    std::ofstream(options.menu_file) << "[picture]\nsee_farther = yes\n";
+    {
+        Screen screen(options);
+        Screen::Parts &p = *screen.parts_;
+        player.field();
+        screen.on_drawing_thread([&] {
+            CHECK(!p.card.slanted && p.card.look.usual() && !p.card.can_show_capture());
+            p.card.backend->slanted_problem_ = "no room for the display copy";
+        });
+        player.field({"F1", "F1"});
+        screen.on_drawing_thread([&] { CHECK(p.card.can_show_capture()); });
+        player.field();
+        CHECK(!player.settings.see_farther && !p.game.menu.values.see_farther);
+        // A delayed refusal can arrive just as the menu commits a
+        // newer choice. Both views must agree even after a resize.
+        p.both.refuses_slanted = true;
+        player.settings.see_farther = p.game.menu.values.see_farther = true;
+        screen.set_scenery(false, true);
+        player.field();
+        CHECK(!player.settings.see_farther && !p.game.menu.values.see_farther);
+        screen.on_drawing_thread([&] { CHECK(!p.card.farther && !p.card.slanted); });
+        screen.on_drawing_thread([&] {
+            p.card.requested = 2;
+            p.card.fit_scale();
+            CHECK(!p.card.backend->filtered_);
+        });
+    }
+    CHECK(!platform::Settings::load(options.menu_file).see_farther);
+    std::filesystem::remove(options.menu_file);
 }
 
 // No picture of the game names the menu. So the first start does, and only that one. In a folder where nothing can be written that is no trouble of the player.
@@ -1038,7 +1182,7 @@ int main(int count, char **words)
     const std::string_view part = count > 1 ? words[1] : "";
     claim_address_space();
     if (part == "menu")
-        menu(), live(), refused(), told_once(), pressed(), closed_in_the_menu(), close_from_menu(), written_later(), unsaved(), window_across_restart(), scripted_controller(), full_screen_during_replay(), close_during_replay();
+        menu(), live(), refused(), scenery_only(), told_once(), pressed(), closed_in_the_menu(), close_from_menu(), written_later(), unsaved(), window_across_restart(), scripted_controller(), full_screen_during_replay(), close_during_replay();
     else if (part == "menu_open")
         long_pause(), lost_in_the_menu(), not_painted();
     else if (part == "finer")
@@ -1053,7 +1197,7 @@ int main(int count, char **words)
         idle();
     else if (part == "between") {
         try {
-            between(), monitor_changes();
+            scenery_levels(), between(), monitor_changes();
         } catch (const std::exception &error) {
             return std::puts(error.what()), 1;
         }

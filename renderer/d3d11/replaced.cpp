@@ -1,3 +1,4 @@
+#include "../drawing_cost.h"
 #include "replaced.h"
 
 #include "bytes.h"
@@ -104,44 +105,51 @@ ID3D11ShaderResourceView* Replaced::compare_smaller(const Loaded& large, std::sp
     const std::array key{content, now.sum, std::uint64_t{now.expansion}};
     const auto* compared = known_.all.find(key);
     if (!compared) {
+        DrawingStep timing(DrawingCost::texture);
         Compared c;
         for (int i = 0; i < 4; ++i) std::ranges::fill(c.pale[i], 1.0f), std::ranges::fill(c.haze[i], 0.0f);
         FilePicture reduced; // the large one, made smaller by the port as it does it with the picture
-        reduced.width = large.width, reduced.height = large.height;
-        const auto count = std::size_t{large.width} * large.height;
-        reduced.data.resize(count * 4);
-        for (std::size_t i = 0; i < count; ++i) store(reduced.data.data() + i * 4, now.palette[large.texels[i]]);
-        make_smaller(reduced, static_cast<std::uint32_t>(smaller.size()) + 1);
+        {
+            DrawingStep comparing(DrawingCost::sharpening);
+            reduced.width = large.width, reduced.height = large.height;
+            const auto count = std::size_t{large.width} * large.height;
+            reduced.data.resize(count * 4);
+            for (std::size_t i = 0; i < count; ++i) store(reduced.data.data() + i * 4, now.palette[large.texels[i]]);
+            make_smaller(reduced, static_cast<std::uint32_t>(smaller.size()) + 1);
 
-        const auto* mine = reduced.data.data() + count * 4;
-        for (std::size_t level = 0; level < smaller.size(); ++level) {
-            // How bright and how strong each channel is in both. A texel that nobody can see says nothing about colours. A line through pairs of texels would be
-            // nearer to the game's picture, but some of these pictures have their stones at other places than the large one, and such a line makes one grey area of them.
-            const auto& own = *smaller[level];
-            const auto size = std::size_t{own.width} * own.height;
-            std::uint64_t weights[2]{}, sums[2][4]{}, squares[2][4]{}; // the weights of colours, and of alpha
-            for (std::size_t i = 0; i < size; ++i, mine += 4) {
-                const auto theirs = now.palette[own.texels[i]];
-                const std::uint32_t weight = 1 + std::min<std::uint32_t>(mine[3], theirs >> 24);
+            const auto* mine = reduced.data.data() + count * 4;
+            for (std::size_t level = 0; level < smaller.size(); ++level) {
+                // How bright and how strong each channel is in both. A texel that nobody can see says nothing about colours. A line through pairs of texels would be
+                // nearer to the game's picture, but some of these pictures have their stones at other places than the large one, and such a line makes one grey area of them.
+                const auto& own = *smaller[level];
+                const auto size = std::size_t{own.width} * own.height;
+                std::uint64_t weights[2]{}, sums[2][4]{}, squares[2][4]{}; // the weights of colours, and of alpha
+                for (std::size_t i = 0; i < size; ++i, mine += 4) {
+                    const auto theirs = now.palette[own.texels[i]];
+                    const std::uint32_t weight = 1 + std::min<std::uint32_t>(mine[3], theirs >> 24);
+                    for (int channel = 0; channel < 4; ++channel) {
+                        const std::uint32_t w = channel == 3 ? 1 : weight, values[2]{mine[channel], theirs >> channel * 8 & 0xFF};
+                        for (int k = 0; k < 2; ++k) sums[k][channel] += w * values[k], squares[k][channel] += w * values[k] * values[k];
+                    }
+                    weights[0] += weight, weights[1] += 1;
+                }
                 for (int channel = 0; channel < 4; ++channel) {
-                    const std::uint32_t w = channel == 3 ? 1 : weight, values[2]{mine[channel], theirs >> channel * 8 & 0xFF};
-                    for (int k = 0; k < 2; ++k) sums[k][channel] += w * values[k], squares[k][channel] += w * values[k] * values[k];
+                    constexpr double steady = 4; // a channel that is the same everywhere has no strength to compare, and then it stays as it is
+                    double mean[2], strength[2];
+                    for (int k = 0; k < 2; ++k) {
+                        const auto all = static_cast<double>(weights[channel == 3]);
+                        mean[k] = static_cast<double>(sums[k][channel]) / all;
+                        strength[k] = std::sqrt(std::max(static_cast<double>(squares[k][channel]) / all - mean[k] * mean[k], 0.0) + steady);
+                    }
+                    const double pale = std::min(strength[1] / strength[0], 2.0);
+                    c.pale[level + 1][channel] = static_cast<float>(pale), c.haze[level + 1][channel] = static_cast<float>(mean[1] - pale * mean[0]);
                 }
-                weights[0] += weight, weights[1] += 1;
-            }
-            for (int channel = 0; channel < 4; ++channel) {
-                constexpr double steady = 4; // a channel that is the same everywhere has no strength to compare, and then it stays as it is
-                double mean[2], strength[2];
-                for (int k = 0; k < 2; ++k) {
-                    const auto all = static_cast<double>(weights[channel == 3]);
-                    mean[k] = static_cast<double>(sums[k][channel]) / all;
-                    strength[k] = std::sqrt(std::max(static_cast<double>(squares[k][channel]) / all - mean[k] * mean[k], 0.0) + steady);
-                }
-                const double pale = std::min(strength[1] / strength[0], 2.0);
-                c.pale[level + 1][channel] = static_cast<float>(pale), c.haze[level + 1][channel] = static_cast<float>(mean[1] - pale * mean[0]);
             }
         }
-        c.reduced = on_card(pipeline_.device.Get(), reduced);
+        {
+            DrawingStep uploading(DrawingCost::upload);
+            c.reduced = on_card(pipeline_.device.Get(), reduced);
+        }
         c.bytes = reduced.data.size();
         constexpr std::size_t most_bytes = 32u << 20; // of a scene all fit into that several times
         while (known_.all.size() && known_.bytes + c.bytes > most_bytes) known_.bytes -= known_.all.oldest().bytes, known_.all.drop_oldest();
@@ -151,6 +159,67 @@ ID3D11ShaderResourceView* Replaced::compare_smaller(const Loaded& large, std::sp
     static_assert(sizeof to.pale == sizeof compared->pale && sizeof to.haze == sizeof compared->haze);
     std::memcpy(to.pale, compared->pale, sizeof to.pale), std::memcpy(to.haze, compared->haze, sizeof to.haze);
     return compared->reduced.Get();
+}
+
+namespace {
+
+void use_picture(Texels::Source& s, DrawConstants& c, const Texture& t, const CardWrap& across, const CardWrap& down, const PixelRect& read,
+                 int width, int height, const ReplacementPicture* picture, std::uint32_t strongest) {
+    // Where the card can keep a coordinate inside the picture as the game does it with the texture, the card's filter reads it, or else the shader does all of that by hand.
+    static constexpr float everything = 1.0e9f;
+    struct Axis {
+        bool by_hand = true, repeat = false;
+        float first = -everything, end = everything; // of the part that shows, in texels, if it is not all of the picture
+        [[nodiscard]] bool all() const { return first == -everything; }
+    };
+    const auto fit = [](const CardWrap& card, int from, int to, int sent) -> Axis { // `from`, `to`: what the draw reads
+        const int size = card.last + 1;
+        if (!card.possible || to > sent) return {};
+        if (card.repeat && size == sent) return {false, true};
+        int first = card.first, end = std::min(size, sent);
+        if (card.repeat) {
+            if (from <= 0 && to >= size) return {};
+            first = from, end = to; // it does not begin again in this draw
+        }
+        if (!first && end == sent) return {false, false}; // the card stops at the ends of the picture by itself
+        return {false, false, static_cast<float>(first), static_cast<float>(end)};
+    };
+    const auto u = fit(across, read.x0, read.x1, width), v = fit(down, read.y0, read.y1, height);
+    const bool by_hand = u.by_hand || v.by_hand;
+    s.view = Replaced::view_of(*picture), s.finished = s.of_a_mod = true;
+    s.repeat_u = u.repeat, s.repeat_v = v.repeat;
+    s.simple = !by_hand && !t.texel_coordinates && t.linear && u.all() && v.all();
+    c.inside[0] = u.first, c.inside[1] = v.first, c.inside[2] = u.end, c.inside[3] = v.end;
+    c.to_unit[0] = 1.0f / static_cast<float>(width), c.to_unit[1] = 1.0f / static_cast<float>(height);
+
+    auto& r = s.replacing;
+    r.sent[0] = static_cast<float>(width), r.sent[1] = static_cast<float>(height);
+    r.points = static_cast<float>(picture->factor), r.own_size = std::log2(r.points);
+    r.full_alpha = static_cast<float>(strongest) / static_cast<float>(picture->full);
+    r.by_hand = by_hand, r.whole_sizes = std::min<std::uint32_t>(std::countr_zero(picture->factor), picture->sizes - 1);
+    // Which alpha can come out of it. By that a draw chooses how it blends, so it can be a little too much, but never too little.
+    r.least_alpha = static_cast<float>(picture->lowest_alpha) * r.full_alpha, r.most_alpha = static_cast<float>(picture->highest_alpha) * r.full_alpha;
+}
+
+void alpha_range(Texels::Source& s) {
+    const auto& r = s.replacing;
+    constexpr float inexact = 1.0f / 64;
+    s.lowest_alpha = static_cast<std::uint32_t>(std::clamp(r.least_alpha + 0.5f - inexact, 0.0f, 255.0f));
+    s.highest_alpha = static_cast<std::uint32_t>(std::clamp(r.most_alpha + 0.5f + inexact, 0.0f, 255.0f));
+}
+
+} // namespace
+
+bool Texels::replace_figure(Source& s, DrawConstants& c, const Texture& t, const TextureName& name, std::uint32_t top_alpha,
+                            const CardWrap& across, const CardWrap& down, const PixelRect& read) {
+    // The near mesh uses the top level. Its texture block is a snapshot number, never a GS address.
+    const auto strongest = std::max(top_alpha, 128u);
+    const auto* picture = replaced->pictures->figure(name, strongest, may_request);
+    if (!picture) return false;
+    use_picture(s, c, t, across, down, read, name.width, name.height, picture, strongest);
+    take_smaller(c, t, 0);
+    alpha_range(s);
+    return true;
 }
 
 // A picture of a mod in the place of the texture, if there is one that has been read by now. It stands for what the game has sent at once. A draw can read less of that,
@@ -174,44 +243,11 @@ bool Texels::replace(Source& s, DrawConstants& c, const Texture& t, Loaded& load
     const auto* const picture = may_request ? pictures.find(*loaded.known, now) : pictures.shown(*loaded.known, now);
     if (!picture) return false;
 
-    // Where the card can keep a coordinate inside the picture as the game does it with the texture, the card's filter reads it, or else the shader does all of that by hand.
-    static constexpr float everything = 1.0e9f;
-    struct Axis {
-        bool by_hand = true, repeat = false;
-        float first = -everything, end = everything; // of the part that shows, in texels, if it is not all of the picture
-        [[nodiscard]] bool all() const { return first == -everything; }
-    };
-    const auto fit = [](const CardWrap& card, int from, int to, int sent) -> Axis { // `from`, `to`: what the draw reads
-        const int size = card.last + 1;
-        if (!card.possible || to > sent) return {};
-        if (card.repeat && size == sent) return {false, true};
-        int first = card.first, end = std::min(size, sent);
-        if (card.repeat) {
-            if (from <= 0 && to >= size) return {};
-            first = from, end = to; // it does not begin again in this draw
-        }
-        if (!first && end == sent) return {false, false}; // the card stops at the ends of the picture by itself
-        return {false, false, static_cast<float>(first), static_cast<float>(end)};
-    };
     const int width = static_cast<int>(loaded.sent_width), height = static_cast<int>(loaded.sent_height);
-    const auto u = fit(across, read.x0, read.x1, width), v = fit(down, read.y0, read.y1, height);
-    const bool by_hand = u.by_hand || v.by_hand;
-    s.view = Replaced::view_of(*picture), s.finished = s.of_a_mod = true;
-    s.repeat_u = u.repeat, s.repeat_v = v.repeat;
-    s.simple = !by_hand && !t.texel_coordinates && t.linear && u.all() && v.all();
-    c.inside[0] = u.first, c.inside[1] = v.first, c.inside[2] = u.end, c.inside[3] = v.end;
-    c.to_unit[0] = 1.0f / static_cast<float>(width), c.to_unit[1] = 1.0f / static_cast<float>(height);
-
+    use_picture(s, c, t, across, down, read, width, height, picture, pictures.strongest_alpha(*loaded.known, now));
     auto& r = s.replacing;
-    r.sent[0] = static_cast<float>(width), r.sent[1] = static_cast<float>(height);
-    r.points = static_cast<float>(picture->factor), r.own_size = std::log2(r.points);
-    r.full_alpha = static_cast<float>(pictures.strongest_alpha(*loaded.known, now)) / static_cast<float>(picture->full);
-    r.by_hand = by_hand, r.whole_sizes = std::min<std::uint32_t>(std::countr_zero(picture->factor), picture->sizes - 1);
-    const auto smaller = by_hand ? Smaller{} : smaller_of(t, loaded, whole);
+    const auto smaller = r.by_hand ? Smaller{} : smaller_of(t, loaded, whole);
     take_smaller(c, t, smaller.count);
-
-    // Which alpha can come out of it. By that a draw chooses how it blends, so it can be a little too much, but never too little.
-    r.least_alpha = static_cast<float>(picture->lowest_alpha) * r.full_alpha, r.most_alpha = static_cast<float>(picture->highest_alpha) * r.full_alpha;
     if (smaller.count || read.x1 > width || read.y1 > height) {
         std::uint32_t least = loaded.lowest_alpha, most = loaded.highest_alpha;
         s.own = loaded.view.Get();
@@ -220,9 +256,7 @@ bool Texels::replace(Source& s, DrawConstants& c, const Texture& t, Loaded& load
         r.least_alpha = std::min(r.least_alpha, static_cast<float>(least)), r.most_alpha = std::max(r.most_alpha, static_cast<float>(most));
     }
     if (smaller.count) s.reduced = replaced->compare_smaller(loaded, smaller.all(), now, r);
-    constexpr float inexact = 1.0f / 64;
-    s.lowest_alpha = static_cast<std::uint32_t>(std::clamp(r.least_alpha + 0.5f - inexact, 0.0f, 255.0f));
-    s.highest_alpha = static_cast<std::uint32_t>(std::clamp(r.most_alpha + 0.5f + inexact, 0.0f, 255.0f));
+    alpha_range(s);
     return true;
 }
 

@@ -485,6 +485,144 @@ void full_card() {
     CHECK(console.free_clusters() == 7990);
 }
 
+// The first eight clusters fit. The next transfer fails before close.
+void full_card_during_replacement() {
+    const Folder folder;
+    folder.write("BIG", std::string(7990 * 1024, 'b'));
+    folder.write("SAVE", "last complete save");
+    Console ps2(folder);
+    CHECK(ps2.free_clusters() == 8);
+    const auto file = ps2.open("SAVE", 0x202);
+    CHECK(file >= 0);
+    CHECK(ps2.write(file, std::string(20000, 'x')) == services::card_error::full);
+    CHECK(ps2.close(file) == services::card_error::no_entry);
+    CHECK(folder.read("SAVE") == "last complete save");
+    CHECK(Console(folder).load("SAVE") == "last complete save");
+    (void)ps2.info();
+    CHECK(ps2.by_name(15, "/BIG") == 0);
+    CHECK(ps2.load("SAVE") == "last complete save");
+    ps2.save("SAVE", "retry");
+    CHECK(Console(folder).load("SAVE") == "retry");
+}
+
+
+void full_keeps_the_other_handles_and_directory() {
+    const Folder f;
+    f.write("BIG", std::string(7985 * 1024, 'b'));
+    f.write("D/SAVE", "keep-slot");
+    f.write("SAVE", "keep-root");
+    f.write("OTHER", "keep-other");
+    Console c(f);
+    CHECK(c.by_name(12, "/D", 0, 0, 0x3000) == 0);
+    const int other = c.open("/OTHER", 0x202);
+    CHECK(other >= 0 && c.write(other, "new-other") == 9);
+    const int reader = c.open("/SAVE", 1);
+    const auto free = c.free_clusters();
+    const int file = c.open("SAVE", 0x202);
+    CHECK(reader >= 0 && file >= 0 && c.write(file, std::string(20000, 'x')) == -3);
+    CHECK(c.close(file) == -4 && c.free_clusters() == free);
+    CHECK(c.read(reader, 30) == "keep-root" && c.close(reader) == 0);
+    CHECK(c.load("SAVE") == "keep-slot" && f.read("D/SAVE") == "keep-slot");
+    CHECK(c.close(other) == 0 && f.read("OTHER") == "new-other");
+    CHECK(c.info() == 0 && c.by_name(15, "/BIG") == 0);
+    CHECK(f.read("D/SAVE") == "keep-slot" && Console(f).load("D/SAVE") == "keep-slot");
+    c.save("SAVE", "retry");
+    CHECK(f.read("SAVE") == "keep-root" && f.read("D/SAVE") == "retry");
+}
+
+void full_keeps_the_last_flush() {
+    const Folder f;
+    f.write("BIG", std::string(7989 * 1024, 'b'));
+    f.write("SAVE", "old");
+    Console c(f);
+    const int file = c.open("SAVE", 0x202);
+    const std::string complete = long_text(1350);
+    CHECK(file >= 0 && c.write(file, complete) == 1350);
+    CHECK(c.by_handle(10, {static_cast<std::uint32_t>(file)}) == 0);
+    const auto room = c.free_clusters();
+    CHECK(c.write(file, "first") == 5 && c.write(file, std::string(20000, 'x')) == -3);
+    CHECK(c.free_clusters() == room && c.load("SAVE") == complete);
+    const int patch = c.open("SAVE", 2);
+    CHECK(patch >= 0 && c.write(patch, std::string(8192, 'a')) == 8192);
+    const int reader = c.open("SAVE", 1);
+    CHECK(reader >= 0 && c.write(patch, std::string(8192, 'x')) == -3);
+    CHECK(c.read(reader, 9000) == complete && c.close(reader) == 0);
+    CHECK(c.free_clusters() == room && c.load("SAVE") == complete);
+    CHECK(c.by_name(15, "BIG") == 0 && Console(f).load("SAVE") == complete);
+}
+
+void full_keeps_the_entry() {
+    const Folder f;
+    f.write("A", "gap");
+    f.write("BIG", std::string(7987 * 1024, 'b'));
+    f.write("SAVE", "");
+    Console c(f);
+    CHECK(c.by_name(15, "A") == 0);
+    c.main[0x3018] = 0x77;
+    CHECK(c.by_name(14, "SAVE", 8, 0, 0x3000) == 0);
+    const auto order = c.list("*");
+    const auto room = c.free_clusters();
+    const int file = c.open("SAVE", 0x202);
+    CHECK(file >= 0 && c.write(file, std::string(20000, 'x')) == -3);
+    CHECK(c.free_clusters() == room && c.list("*") == order);
+    CHECK(c.list("SAVE").size() == 1 && services::word(c.main, 0x4018) == 0x77);
+    CHECK(c.load("SAVE").empty() && c.by_name(15, "BIG") == 0);
+    CHECK(Console(f).load("SAVE").empty());
+}
+
+void full_reserves_room_for_both_files() {
+    const Folder f;
+    f.write("A", std::string(4096, 'a'));
+    f.write("B", "b");
+    f.write("BIG", std::string(7993 * 1024, 'x'));
+    Console c(f);
+    CHECK(c.free_clusters() == 0);
+    const int a = c.open("A", 0x202), b = c.open("B", 0x202);
+    CHECK(a >= 0 && b >= 0);
+    CHECK(c.write(b, std::string(1025, 'b')) == -3);
+    CHECK(c.write(a, std::string(4097, 'a')) == -3);
+    CHECK(c.free_clusters() == 0 && c.load("B") == "b");
+    CHECK(c.by_name(15, "/BIG") == 0);
+    CHECK(Console(f).load("A") == std::string(4096, 'a') && f.read("B") == "b");
+}
+
+void aborted_writes_stay_off_disk() {
+    for (const int mode : {2, 0x202, 0}) {
+        const Folder f;
+        if (mode) f.write("A", "old complete");
+        f.write("B", "reader");
+        Console c(f);
+        const int file = c.open("A", mode ? mode : 0x202);
+        CHECK(file >= 0 && c.write(file, "part") == 4);
+        const int reader = c.open("B", 1);
+        CHECK(reader >= 0 && c.open("B", 0x202) == services::card_error::not_deleted);
+        CHECK(c.close(file) == -4 && c.close(reader) == -4);
+        c.save("C", "done");
+        CHECK(f.read("B") == "reader" && f.read("C") == "done");
+        if (mode) CHECK(c.load("A") == "old complete" && Console(f).load("A") == "old complete");
+        else CHECK(!fs::exists(f.path / "A") && c.open("A", 1) == -4);
+        c.save("A", "retry");
+        CHECK(Console(f).load("A") == "retry");
+    }
+}
+
+void full_new_file_stays_off_disk() {
+    const Folder folder;
+    folder.write("BIG", std::string(7990 * 1024, 'b'));
+    Console c(folder);
+    CHECK(c.free_clusters() == 9);
+    const int file = c.open("NEW", 0x202);
+    const std::string data = long_text(10240);
+    CHECK(file >= 0 && c.write(file, data) == -3 && c.close(file) == -4);
+    CHECK(c.free_clusters() == 0 && c.load("NEW") == data.substr(0, 8192));
+    CHECK(!fs::exists(folder.path / "NEW"));
+    CHECK(c.by_name(15, "/BIG") == 0 && c.free_clusters() == 7990);
+    c.save("OTHER", "whole");
+    CHECK(!fs::exists(folder.path / "NEW") && Console(folder).open("NEW", 1) == -4);
+    c.save("NEW", data);
+    CHECK(Console(folder).load("NEW") == data && folder.read("OTHER") == "whole");
+}
+
 void folder_that_cannot_be_written() {
     const Folder folder;
     Console console(folder);
@@ -764,6 +902,195 @@ void index_files_of_pcsx2_are_not_shown() {
 }
 
 // The program goes on with another folder that holds the same (the way back after a stop): nothing changes for the game.
+// The menu is still open. Both writers know the same slot and file length.
+void stale_writer_during_replacement() {
+    const Folder folder;
+    folder.write("SAVE", "original");
+    Console stale(folder), first(folder);
+    const auto file = stale.open("SAVE", 0x202);
+    CHECK(file >= 0 && stale.write(file, "outdated") == 8);
+    const auto time = fs::last_write_time(folder.path / "SAVE");
+    first.save("SAVE", "winner!!");
+    fs::last_write_time(folder.path / "SAVE", time);
+    CHECK(stale.close(file) == services::card_error::not_written);
+    CHECK(folder.read("SAVE") == "winner!!");
+    CHECK(stale.info() == services::card_error::changed && stale.load("SAVE") == "winner!!");
+    stale.save("SAVE", "retry");
+    CHECK(Console(folder).load("SAVE") == "retry");
+}
+
+void stale_deletion() {
+    const Folder folder;
+    folder.write("SAVE", "original");
+    Console stale(folder), first(folder);
+    first.save("SAVE", "winner!!");
+    CHECK(stale.by_name(15, "/SAVE") == services::card_error::not_written);
+    CHECK(folder.read("SAVE") == "winner!!");
+    CHECK(stale.info() == services::card_error::changed && stale.load("SAVE") == "winner!!");
+    CHECK(stale.by_name(15, "/SAVE") == 0);
+}
+void stale_format_checks_all_files() {
+    const Folder f;
+    f.write("A", "a");
+    f.write("Z", "z");
+    Console c(f);
+    f.write("A", "w");
+    CHECK(c.format() == services::card_error::not_written);
+    CHECK(f.read("A") == "w" && f.read("Z") == "z");
+    CHECK(!fs::exists(f.path / CardFolder::index_name));
+    CHECK(c.info() == -1 && c.load("A") == "w");
+}
+
+void stale_last_file_blocks_the_first_write() {
+    const Folder f;
+    f.write("A", "a");
+    f.write("Z", "z");
+    CardFolder card;
+    CHECK(card.load(f.path, {}));
+    for (int i = 2; i <= 3; ++i) {
+        auto& file = card.content(card.entry({0, i}).content);
+        file.bytes[0] = 'n';
+        ++file.version;
+    }
+    f.write("Z", "w");
+    CHECK(!card.save({}) && f.read("A") == "a" && f.read("Z") == "w");
+    CHECK(!fs::exists(f.path / CardFolder::index_name));
+}
+
+void stale_rename() {
+    for (int where = 0; where < 3; ++where) {
+        const Folder f;
+        f.write("TEMP", "temp");
+        Console c(f);
+        if (where == 0) f.write("SAVE", "winner");
+        if (where == 1) f.write("TEMP", "kept");
+        if (where == 2) Console(f).save("SAVE", "winner");
+        const auto index = f.read(CardFolder::index_name);
+        std::memcpy(&c.main[0x3020], "SAVE", 5);
+        CHECK(c.by_name(14, "TEMP", 0x10, 0, 0x3000) == -57);
+        CHECK(f.read("TEMP") == (where == 1 ? "kept" : "temp"));
+        CHECK(where == 1 ? !fs::exists(f.path / "SAVE") : f.read("SAVE") == "winner");
+        CHECK(f.read(CardFolder::index_name) == index);
+    }
+}
+
+void stale_create_keeps_the_index() {
+    const Folder f;
+    f.write("OTHER", "keep");
+    Console stale(f);
+    Console(f).save("SAVE", "winner");
+    const auto index = f.read(CardFolder::index_name);
+    CHECK(index.find("\nSAVE\n") != std::string::npos);
+    const int file = stale.open("SAVE", 0x202);
+    CHECK(file >= 0 && stale.write(file, "loser") == 5);
+    CHECK(f.read(CardFolder::index_name) == index);
+    CHECK(stale.close(file) == -57 && f.read("SAVE") == "winner");
+    CHECK(f.read(CardFolder::index_name) == index);
+}
+
+void stale_index_only() {
+    const Folder f;
+    Console c(f);
+    CHECK(c.format() == 0);
+    c.save("SAVE", "original");
+    const int file = c.open("SAVE", 0x202);
+    CHECK(file >= 0 && c.write(file, "outdated") == 8);
+    const auto time = fs::last_write_time(f.path / CardFolder::index_name);
+    auto index = f.read(CardFolder::index_name);
+    CHECK(!index.empty());
+    index[index.size() - 2] = '5';
+    f.write(CardFolder::index_name, index);
+    fs::last_write_time(f.path / CardFolder::index_name, time);
+    CHECK(c.close(file) == -57 && f.read("SAVE") == "original");
+    CHECK(f.read(CardFolder::index_name) == index);
+}
+
+void stale_directory_rename() {
+    for (const bool added : {false, true}) {
+        const Folder f;
+        f.write("D/A", "original");
+        Console c(f);
+        f.write(added ? "D/OTHER" : "D/A", "external");
+        std::memcpy(&c.main[0x3020], "MOVED", 6);
+        CHECK(c.by_name(14, "/D", 0x10, 0, 0x3000) == -57);
+        CHECK(f.read(added ? "D/OTHER" : "D/A") == "external");
+        CHECK(!fs::exists(f.path / "MOVED"));
+    }
+}
+
+void rename_while_writing() {
+    const Folder f;
+    f.write("D/A", "old");
+    Console c(f);
+    const int file = c.open("/D/A", 0x202);
+    CHECK(file >= 0 && c.write(file, "new") == 3);
+    std::memcpy(&c.main[0x3020], "MOVED", 6);
+    CHECK(c.by_name(14, "/D", 0x10, 0, 0x3000) == 0);
+    CHECK(f.read("MOVED/A") == "old");
+    CHECK(c.close(file) == 0 && Console(f).load("MOVED/A") == "new");
+}
+
+void queued_renames() {
+    const Folder f;
+    f.write("A", "old");
+    CardFolder card;
+    CHECK(card.load(f.path, {}));
+    card.rename({0, 2}, "B");
+    card.rename({0, 2}, "C");
+    CHECK(card.save({}));
+    CHECK(f.read("C") == "old" && !fs::exists(f.path / "A") && !fs::exists(f.path / "B"));
+    CHECK(Console(f).load("C") == "old");
+}
+
+void rename_only_case() {
+    const Folder f;
+    f.write("SAVE", "old");
+    Console c(f);
+    std::memcpy(&c.main[0x3020], "save", 5);
+    CHECK(c.by_name(14, "SAVE", 0x10, 0, 0x3000) == 0);
+    CHECK(Console(f).load("save") == "old");
+}
+
+void stale_change_stops_a_rename() {
+    const Folder f;
+    f.write("A", "a");
+    f.write("Z", "z");
+    CardFolder card;
+    CHECK(card.load(f.path, {}));
+    card.rename({0, 2}, "B");
+    auto& last = card.content(card.entry({0, 3}).content);
+    last.bytes[0] = 'n';
+    ++last.version;
+    f.write("Z", "w");
+    CHECK(!card.save({}));
+    CHECK(f.read("A") == "a" && !fs::exists(f.path / "B") && f.read("Z") == "w");
+    CHECK(!fs::exists(f.path / CardFolder::index_name));
+}
+
+void unindexed_file_changed_in_place() {
+    const Folder f;
+    f.write("SAVE", "original");
+    Console c(f);
+    const auto time = fs::last_write_time(f.path / "SAVE");
+    const int file = c.open("SAVE", 2);
+    CHECK(file >= 0 && c.write(file, "new") == 3);
+    f.write("SAVE", "external");
+    fs::last_write_time(f.path / "SAVE", time);
+    CHECK(c.close(file) == -57 && f.read("SAVE") == "external");
+    CHECK(!fs::exists(f.path / CardFolder::index_name));
+}
+
+void stale_delete_with_same_timestamp() {
+    const Folder f;
+    f.write("SAVE", "original");
+    Console c(f);
+    const auto time = fs::last_write_time(f.path / "SAVE");
+    f.write("SAVE", "external");
+    fs::last_write_time(f.path / "SAVE", time);
+    CHECK(c.by_name(15, "SAVE") == -57 && f.read("SAVE") == "external");
+    CHECK(!fs::exists(f.path / CardFolder::index_name));
+}
+
 void folder_that_has_moved() {
     const Folder copy, real;
     Console ps2(copy);
@@ -826,6 +1153,13 @@ int main() {
         {"one call after the other", one_after_the_other},
         {"what is not there stops with a message", stops_with_a_message},
         {"a full card", full_card},
+        {"full card during replacement", full_card_during_replacement},
+        {"full keeps the other handles and directory", full_keeps_the_other_handles_and_directory},
+        {"full keeps the last flush", full_keeps_the_last_flush},
+        {"full keeps the entry", full_keeps_the_entry},
+        {"full reserves room for both files", full_reserves_room_for_both_files},
+        {"aborted writes stay off disk", aborted_writes_stay_off_disk},
+        {"a full new file stays off disk", full_new_file_stays_off_disk},
         {"a folder that cannot be written", folder_that_cannot_be_written},
         {"a failed write does not cost the old save", failed_write_does_not_cost_the_old_save},
         {"a save that cannot be read", unreadable_save_is_no_card},
@@ -839,6 +1173,20 @@ int main() {
         {"a name from elsewhere", foreign_name_stays_until_close},
         {"a file replaced under an empty name", replaced_under_an_empty_name},
         {"index files of PCSX2", index_files_of_pcsx2_are_not_shown},
+        {"stale writer during replacement", stale_writer_during_replacement},
+        {"stale deletion", stale_deletion},
+        {"stale format checks all files", stale_format_checks_all_files},
+        {"stale last file blocks the first write", stale_last_file_blocks_the_first_write},
+        {"stale rename", stale_rename},
+        {"stale create keeps the index", stale_create_keeps_the_index},
+        {"stale index only", stale_index_only},
+        {"stale directory rename", stale_directory_rename},
+        {"rename while writing", rename_while_writing},
+        {"queued renames", queued_renames},
+        {"rename only case", rename_only_case},
+        {"stale change stops a rename", stale_change_stops_a_rename},
+        {"unindexed file changed in place", unindexed_file_changed_in_place},
+        {"stale delete with same timestamp", stale_delete_with_same_timestamp},
         {"a folder that has moved", folder_that_has_moved},
         {"a call that fails", call_that_fails},
     };

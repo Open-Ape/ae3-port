@@ -3,6 +3,7 @@
 #include "bytes.h"
 #include "drawing_thread.h"
 #include "jumps.h"
+#include "shape_watch.h"
 #include "kernel.h"
 #include "list.h"
 #include "log.h"
@@ -195,9 +196,10 @@ struct History {
         values.resize(values.size() + count);
         std::memcpy(values.data() + it->second.first, from, count * 4);
     }
-    const float *get(const Mark &m) const
+    const float *get(const Mark &m, const History *approach = nullptr) const
     {
         const auto it = blocks.find(m.key);
+        if (it == blocks.end() && approach) return approach->get(m);
         return it == blocks.end() || it->second.count != m.rows * 4 ? nullptr : values.data() + it->second.first;
     }
 };
@@ -255,6 +257,7 @@ struct Snapshot {
     std::vector<Flare> flares;
     std::vector<TailQuad> tails;
     std::shared_ptr<const History> previous, current;
+    std::unique_ptr<History> approach;
     Snapshot(renderer::List &from, const renderer::ListData &source, const renderer::VectorPrograms &vu, renderer::Packets &gs,
              DrawingThread &drawing, std::shared_ptr<const History> before, std::shared_ptr<const History> after)
         : packets(drawing, gs), programs(vu, list.vu1_data(), packets), previous(std::move(before)), current(std::move(after))
@@ -263,6 +266,7 @@ struct Snapshot {
         std::ranges::copy(from.vu1_data(), list.vu1_data().begin());
         std::memcpy(data.stream.room(source.stream.size()), source.stream.data(), source.stream.size());
         data.stream.take(source.stream.size());
+        data.scenery = source.scenery;
     }
     // Whether the camera has moved on since the step before, and not somewhere else
     bool goes_on(Address lens, std::map<Address, bool> &known) const
@@ -310,7 +314,37 @@ struct Snapshot {
             }
         }
     }
-    void draw(renderer::Backend &target, float share)
+    // The training floor has concentric rings. When the outer ring restarts
+    // inside two expanding siblings, blending its radius sends it back across
+    // the floor. Require a common center and identical axes apart from X/Z scale.
+    bool ring_restart(const Mark &m, const float *a, const float *b) const
+    {
+        if (m.rows != 15 || !(a[0] > b[0] && b[0] > 0) || b[0] != b[5] || b[0] != b[10]) return false;
+        const auto same_basis = [b](const float *p) {
+            return p[0] == p[10] && std::equal(p + 1, p + 10, b + 1) && std::equal(p + 11, p + 16, b + 11);
+        };
+        if (!same_basis(a) || previous->get(m) != a) return false;
+        const Key *first = nullptr;
+        float low = 0, high = 0;
+        for (const auto &other : marks) {
+            const auto &k = other.key;
+            if (k.stream || other.rows != 15 || k.view != m.key.view || k.model != m.key.model ||
+                k.mesh != m.key.mesh || k.shape == m.key.shape || !k.shape) continue;
+            const auto *x = previous->get(other), *y = current->get(other);
+            if (x && y && b[0] < x[0] && x[0] < y[0] && y[0] < a[0] && same_basis(x) && same_basis(y)) {
+                if (!first) {
+                    first = &k;
+                    low = x[0];
+                    high = y[0];
+                } else if (first->shape != k.shape && first->group != k.group && (y[0] < low || high < x[0])) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    void draw(renderer::Backend &target, float share, renderer::FigureMask &figures)
     {
         std::map<Address, bool> allowed;
         // Weather uses a separate view-projection upload. Identify its lens by
@@ -353,7 +387,7 @@ struct Snapshot {
         }
         for (const auto &m : marks) {
             if (!goes_on(m.key.view, allowed)) continue;
-            const auto *a = previous->get(m), *b = current->get(m);
+            const auto *a = previous->get(m, approach.get()), *b = current->get(m);
             if (!a || !b || !std::memcmp(a, b, m.key.stream ? m.rows * 16 : 64)) continue;
             auto *out = data.stream.data() + m.offset;
             if (m.key.mesh == effect_quad || m.key.mesh == draw_spot) {
@@ -382,12 +416,15 @@ struct Snapshot {
                     std::memcpy(out, share == 1 ? b : x.data(), 48);
                 }
             } else if (!m.key.stream) {
-                transform(a, b, share, out);
+                if (share > 0 && share < 1 && ring_restart(m, a, b))
+                    std::memcpy(out, b, 15 * 16);
+                else
+                    transform(a, b, share, out);
             } else {
                 Mark base = m;
                 base.key.stream = 0;
                 base.rows = 15;
-                const auto *x = previous->get(base), *y = current->get(base);
+                const auto *x = previous->get(base, approach.get()), *y = current->get(base);
                 Motion move;
                 if (x && y && move.pair(x, y, 30, 0.02f)) skin_at(a, b, share, out, m.rows, m.key.stream & 1);
             }
@@ -395,11 +432,14 @@ struct Snapshot {
         draw_tails(share, allowed);
         renderer::List next;
         next.vif = list.vif;
+        next.share = share;
         std::ranges::copy(list.vu1_data(), next.vu1_data().begin());
         renderer::Packets gs(target, packets);
+        gs.resume_figures(figures);
         renderer::VectorPrograms vu(programs, next.vu1_data(), gs);
         vu.moved(share != 1);
         (void)next.run(data, vu, gs);
+        figures = gs.figures();
     }
 };
 
@@ -432,6 +472,13 @@ template<class Map> auto find(const Map &map, Address address) -> typename Map::
 }
 
 } // namespace
+
+// The private near geometry uses the same fifteen-row VU transform as a
+// regular draw. Preserve local stretch and shear while the joints turn.
+bool interpolate_figure(const float *a, const float *b, float share, std::uint8_t *out)
+{
+    return transform(a, b, share, out);
+}
 
 struct Between::Parts {
     Jumps &jumps;
@@ -467,6 +514,32 @@ struct Between::Parts {
         std::vector<Weather> weather;
         std::vector<Flare> flares;
         std::vector<TailQuad> tails;
+        std::unique_ptr<History> approach;
+
+        void model_upload(const Mark &m)
+        {
+            marks.push_back(m);
+            const auto *old = ShapeWatch::previous;
+            if (!old) return;
+            // Copy into this list on the game thread. Never retain a view
+            // into the caller's pose map or mutate a replay's older history.
+            const auto save = [&](const Mark &mark) {
+                const auto &k = mark.key;
+                const auto it = old->find({k.model, k.mesh, k.shape, k.group, k.stream});
+                if (it == old->end() || it->second.size() != mark.rows * 4) return;
+                if (!approach) approach = std::make_unique<History>();
+                approach->add(mark, reinterpret_cast<const std::uint8_t *>(it->second.data()));
+            };
+            save(m);
+            if (m.key.stream) {
+                // Skinning also needs its base transform for the motion test.
+                Mark base = m;
+                base.key.stream = 0;
+                base.rows = 15;
+                save(base);
+            }
+        }
+
         void begin(renderer::List &list, const renderer::ListData &source, renderer::Vu1 &vu, renderer::Packets &gs) override
         {
             auto &p = parent;
@@ -490,7 +563,7 @@ struct Between::Parts {
             for (const auto &m : marks) {
                 const auto *from = source.stream.data() + m.offset;
                 p.history->add(m, from);
-                if (const auto *old = p.before->get(m); old && std::memcmp(old, from, m.key.stream ? m.rows * 16 : 64)) p.moving = true;
+                if (const auto *old = p.before->get(m, approach.get()); old && std::memcmp(old, from, m.key.stream ? m.rows * 16 : 64)) p.moving = true;
             }
             auto copy = std::make_shared<Snapshot>(list, source, *programs, gs, p.drawing, p.before, p.history);
             for (auto &f : flares) {
@@ -507,10 +580,22 @@ struct Between::Parts {
             copy->flares = std::move(flares);
             copy->views = std::move(views);
             copy->marks = std::move(marks);
-            p.drawing.begin_list([copy](renderer::Backend &to, float share) { copy->draw(to, share); });
+            copy->approach = std::move(approach);
+            p.drawing.begin_list([copy](renderer::Backend &to, float share, renderer::FigureMask &figures) {
+                copy->draw(to, share, figures);
+            });
         }
         void end() override { parent.drawing.end_list(); }
     };
+
+    Notes &notes_for(renderer::ListData &data)
+    {
+        if (!data.notes) {
+            data.notes = std::make_shared<Notes>(*this);
+            ++lists;
+        }
+        return static_cast<Notes &>(*data.notes);
+    }
 
     template<Address function> static void watch(GameCall &call)
     {
@@ -637,7 +722,7 @@ struct Between::Parts {
         const auto available = [&](Address function) {
             const auto here = map.places.here(function);
             const auto *entry = here ? map.find(here) : nullptr;
-            if (!entry || !jumps.is_free(here)) {
+            if (!entry || !(function == draw_model ? ShapeWatch::available(jumps, here) : jumps.is_free(here))) {
                 tell("No pictures between steps. Cannot watch %s (%08X)", entry ? entry->name.c_str() : "missing function", function);
                 return false;
             }
@@ -649,7 +734,12 @@ struct Between::Parts {
             return false;
         }
         std::size_t i = 0;
-        (jumps.watch(watched[i++], watch<functions>), ...);
+        const auto add = [&](Address function, Entry entry) {
+            auto here = watched[i++];
+            if (function == draw_model) ShapeWatch::set(jumps, here, ShapeWatch::between, entry);
+            else jumps.watch(here, entry);
+        };
+        (add(functions, watch<functions>), ...);
         return true;
     }
 
@@ -661,11 +751,7 @@ struct Between::Parts {
         const auto *bytes = data.stream.data() + start;
         const auto command = renderer::load<unsigned>(bytes - 4);
         const auto notes = [&]() -> Notes & {
-            if (!data.notes) {
-                data.notes = std::make_shared<Notes>(p);
-                ++p.lists;
-            }
-            return static_cast<Notes &>(*data.notes);
+            return p.notes_for(data);
         };
         const auto source = [&](auto member) {
             auto value = find(p.now.*member, address);
@@ -692,7 +778,7 @@ struct Between::Parts {
             renderer::load<unsigned>(bytes + 4) == 993 && renderer::load<unsigned>(bytes + 8) == 978) {
             const Key key = source(&Sources::objects);
             if (key.model && key.view) {
-                notes().marks.push_back({key, start + 16, 15});
+                notes().model_upload({key, start + 16, 15});
                 ++p.objects;
             }
         } else if (size == 11 * 16 && renderer::load<unsigned>(bytes + 12) == 0x6c098000 && renderer::load<unsigned>(bytes + 84) == 0x3d6) {
@@ -708,7 +794,7 @@ struct Between::Parts {
             if (size > 80 * 16 || ((command >> 16) & 255) != size / 16) return;
             const auto key = source(&Sources::vertices);
             if (key.view && key.stream && (key.stream & 1) == ((command & 1023) == 556)) {
-                notes().marks.push_back({key, start, static_cast<unsigned>(size / 16)});
+                notes().model_upload({key, start, static_cast<unsigned>(size / 16)});
                 ++p.skins;
             }
         } else {
@@ -772,7 +858,11 @@ void Between::observe(bool on)
         renderer::List::note = Parts::collect;
     } else {
         renderer::List::note = nullptr;
-        for (const auto address : p.watched) p.jumps.stop_watching(address);
+        const auto shapes = kernel.map().places.here(draw_model);
+        for (const auto address : p.watched) {
+            if (address == shapes) ShapeWatch::set(p.jumps, address, ShapeWatch::between, nullptr);
+            else p.jumps.stop_watching(address);
+        }
         p.watched.clear();
         p.now = {}, p.last = {};
         p.owner = p.mesh = p.state = p.view = p.influences = 0;
@@ -782,6 +872,11 @@ void Between::observe(bool on)
 }
 
 bool Between::observing() const { return Parts::current == parts_.get(); }
+
+void Between::include_figure(renderer::ListData &data)
+{
+    if (auto *p = Parts::current) p->notes_for(data);
+}
 
 void Between::next_field()
 {
@@ -795,6 +890,10 @@ void Between::finish(DrawingThread::Show show, bool stop)
 {
     auto &p = *parts_;
     if (p.interrupted || !p.history->follows(*p.before) || (!p.moving && !p.hidden)) show.draw = {};
+    // Saving every render target is expensive at high resolutions. A still
+    // menu or a field without a camera has nothing to interpolate. Keep the
+    // history so we notice motion again and resume on its next step.
+    if (!p.hidden && (!p.moving || !p.history->main || p.interrupted)) show.next = {};
     p.drawing.finish_picture(std::move(show));
     p.before = std::exchange(p.history, std::make_shared<History>());
     if (stop || p.interrupted) p.before = std::make_shared<History>();

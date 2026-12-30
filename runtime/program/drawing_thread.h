@@ -4,7 +4,9 @@
 //
 // All calls but wait_for() and time() come from one thread at a time: from the one that runs the lists, or from the game's while that one has
 // nothing to do, which is so after Graphics::wait().
-#include "state.h" // renderer/
+#include "drawing_cost.h"
+#include "packets.h" // renderer/
+#include "state.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -32,7 +34,7 @@ public:
     // Something else in its place in the order, for example showing the picture. run() waits until it is done. What it throws comes out here
     // as renderer::CannotDraw with the same text; for later() and all drawing, at one of the next calls.
     void run(std::function<void()> work);
-    std::size_t later(std::function<void()> work); // its number, for wait_for()
+    std::size_t later(std::function<void()> work, renderer::DrawingCost *cost = nullptr); // its number, for wait_for()
     void wait_for(std::size_t work); // until this one and all before it are finished. From any thread
     std::int64_t time() const { return time_; } // that the thread has worked so far, in ticks of QueryPerformanceCounter
 
@@ -51,12 +53,13 @@ public:
     // be kept before it is drawn. At that time nobody knows whether there will be time for more pictures, so the field before says whether to do it: `next`.
     // The game never waits for private readbacks.
     using Replay = std::function<void(renderer::Backend &, float)>;
+    using ReplayList = std::function<void(renderer::Backend &, float, renderer::FigureMask &)>;
     struct Show {
         std::function<void(const Replay &)> draw; // behind the true picture of this field
         std::function<void()> next;               // before the first marked list of the next one
         std::vector<float> shares;                 // private passes to prepare while the true picture is drawn
     };
-    void begin_list(Replay replay);
+    void begin_list(ReplayList replay);
     void end_list();
     void finish_picture(Show show);
 
@@ -67,6 +70,8 @@ private:
         enum class What : std::uint8_t { draw, upload, copy, start_download, load_palette, flush_textures, woven_film, work } what;
         renderer::Kind kind;
         renderer::Path path;
+        bool scenery_only;
+        std::uint32_t image; // zero or one-based index among the private images
         std::uint32_t index;          // of the state, or of the thing in its list
         std::uint32_t first, count;   // vertices, or bytes
         std::uint32_t first_index, index_count;
@@ -78,6 +83,7 @@ private:
     struct Batch { // vectors that keep their memory
         std::vector<Item> items;
         std::vector<renderer::State> states;
+        std::vector<std::shared_ptr<const renderer::SceneryImage>> images;
         std::vector<renderer::Vertex> vertices;
         std::vector<std::uint32_t> indices;
         std::vector<std::uint8_t> bytes;
@@ -88,12 +94,13 @@ private:
         std::vector<std::function<void()>> works;
         struct Range {
             std::size_t first, end;
-            Replay replay;
+            ReplayList replay;
         };
         std::vector<Range> ranges; // of marked lists. One that goes on from the batch before has no replay: that has drawn all of it
         std::vector<std::shared_ptr<Pass>> passes; // only in the last batch
         std::function<void()> before;                  // to be done before this batch
         std::function<void(const Replay &)> extra;     // and behind it
+        renderer::DrawingCost *cost = nullptr; // belongs to the picture ticket until wait_for returns
         std::size_t display = 0;                       // the draw that copies the finished picture to where it is shown, if it is in here
         bool keeps = false, shows = false, last = false; // keeps: until the last one of the field. shows: `display` counts
         void clear();
@@ -111,7 +118,7 @@ private:
     // The list thread's: this field has marked lists, one of them is being written down, the copy to the display has been seen, and the passes cannot be made
     bool keeps_ = false, in_list_ = false, found_ = false, interrupted_ = false;
     std::function<void()> before_;
-    std::vector<Replay> lists_;
+    std::vector<ReplayList> lists_;
     std::unique_ptr<Preparation> preparation_;
     std::vector<std::unique_ptr<Batch>> kept_; // the drawing thread's
 

@@ -1,4 +1,5 @@
 #include "card_load.h"
+#include "drawing_cost.h"
 
 #include "d3d11.h" // renderer/d3d11
 
@@ -129,6 +130,7 @@ DrawnField CardLoad::field_ends(ID3D11Device *device, const DrawnField &field)
     if (!std::exchange(oldest.asked, false))
         return {};
     D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clock{};
+    renderer::DrawingStep timing(renderer::DrawingCost::idle);
     p.answer(device, oldest.whole.Get(), clock);
     UINT64 sum = 0;
     for (std::size_t i = 0; i + 1 < oldest.used; i += 2) {
@@ -169,7 +171,7 @@ constexpr unsigned proof = 20; // seconds
 unsigned Fineness::finest_with(double time) const
 {
     unsigned finer = std::min(wanted_, ceiling_);
-    while (finer > scale_ && with(finer, time) >= good_ * part_)
+    while (finer > scale_ && with(finer, time) >= good_ * share(finer))
         finer--;
     return finer;
 }
@@ -218,14 +220,14 @@ void Fineness::done(const DrawnField &field)
     begin_second();
     trouble_ = std::min(trouble_ + std::min(late_now, most_late), too_often + 1);
     trouble_ -= trouble_ > 0;
-    const bool too_much = mean > too_long_ * part_, too_late = weak_ && trouble_ >= too_often;
+    const bool too_much = mean > too_long_ * share(scale_), too_late = weak_ && trouble_ >= too_often;
     slow_ = too_much ? slow_ + 1 : 0;
     if (too_much || too_late) {
         prove_again();
-        const bool too_fine = slow_ >= patience || mean > 2 * too_long_ * part_; // a card that saves energy needs a moment to wake up
+        const bool too_fine = slow_ >= patience || mean > 2 * too_long_ * share(scale_); // a card that saves energy needs a moment to wake up
         if (scale > 1 && (too_fine || too_late)) {
             most_ = scale - 1;
-            while (most_ > 1 && with(most_, mean) > good_ * part_)
+            while (most_ > 1 && with(most_, mean) > good_ * share(most_))
                 most_--;
             if (too_fine)
                 ceiling_ = most_;

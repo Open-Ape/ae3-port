@@ -540,6 +540,56 @@ void test_float_mode() {
     CHECK((seen & 0xFFC0) == (mode & 0xFFC0));
 }
 
+void test_scenery() {
+    struct Visit final : Scenery {
+        mutable unsigned visits = 0;
+        void draw(List& list, Vu1&, Packets&) const override {
+            CHECK(list.vif.mark == 7); // the return has run, the following tag has not
+            ++visits;
+        }
+    };
+    Bytes memory(64), scratchpad(16);
+    store(memory.data(), 0x50000000u);
+    store(memory.data() + 4, 32u);
+    store(memory.data() + 16, 0x70000000u);
+    store(memory.data() + 24, 0x07000009u);
+    store(memory.data() + 32, 0x60000000u);
+    store(memory.data() + 40, 0x07000007u);
+    ListData clean, annotated;
+    const Kick kick{0x45};
+    List::collect(kick, memory, scratchpad, clean, nullptr);
+    List::returned = [](ListData& data, std::uint32_t next) {
+        CHECK(next == 16);
+        auto visit = std::make_shared<Visit>();
+        visit->offset = data.stream.size();
+        data.scenery.push_back(visit);
+    };
+    List::collect(kick, memory, scratchpad, annotated, nullptr);
+    List::returned = nullptr;
+    CHECK(annotated.scenery.size() == 1);
+    const auto& visit = static_cast<const Visit&>(*annotated.scenery.front());
+    // The channel counts each tag read and the eight command bytes it copies.
+    CHECK(clean.bytes == 3 * (16 + 8) && annotated.bytes == clean.bytes);
+    // Keep the actual VIF stream while discounting the CALL and its
+    // sublist. Accounting must resume at the ordinary END after RET.
+    ListData extra;
+    List::extra_packet = [](std::uint32_t tag) { return tag == 0; };
+    List::collect(kick, memory, scratchpad, extra, nullptr);
+    List::extra_packet = nullptr;
+    CHECK(extra.bytes == 16 + 8);
+    CHECK(extra.stream.size() == clean.stream.size());
+    CHECK(!std::memcmp(clean.stream.data(), extra.stream.data(), clean.stream.size()));
+    CHECK(clean.stream.size() == 24 && annotated.stream.size() == clean.stream.size());
+    CHECK(!std::memcmp(clean.stream.data(), annotated.stream.data(), clean.stream.size()));
+    const auto expected = LookAhead{}.list(clean).noticed;
+    CHECK(expected.size() == 2 && LookAhead{}.list(annotated).noticed == expected && visit.visits == 0);
+    auto test = std::make_unique<Drawing>();
+    CHECK(test->list.run(annotated, test->programs, test->packets) == expected);
+    CHECK(test->list.vif.mark == 9 && visit.visits == 1);
+    List::collect(kick, memory, scratchpad, annotated, nullptr);
+    CHECK(annotated.scenery.empty());
+}
+
 void test_pool() {
     Pool<ListData> pool;
     const ListData* first;
@@ -558,6 +608,7 @@ int main(int count, char** arguments) try {
     const double seconds = count > 1 ? std::atof(arguments[1]) : 4;
     auto seed = count > 2 ? std::strtoull(arguments[2], nullptr, 10) : 1;
     test_order(), test_ticket(), test_bounds(), test_failure(), test_end(), test_no_thread(), test_float_mode(), test_pool();
+    test_scenery();
     Run run;
     const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
     unsigned games = 0;

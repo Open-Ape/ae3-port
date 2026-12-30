@@ -393,16 +393,35 @@ void Hardware::write(Address address, const void *from, std::uint32_t size)
     set(address & ~0xFu, v);
 }
 
+void Hardware::extra_model(bool on)
+{
+    extra_thread_ = on ? kernel.current_thread() : -1;
+    extra_budget_ = on ? 1024 : 0;
+}
+
+bool Hardware::extra_scratchpad() const
+{
+    return extra_budget_ && !kernel.in_interrupt() && kernel.current_thread() == extra_thread_;
+}
+
 // False: the game has stopped.
 bool Hardware::access(GameCall &call, Place &place, Address address, bool writes)
 {
     auto &registers = *at<Interrupted>(call.integers[0]);
-    hardware.accesses_++;
-    console_time.spend(access_time);
+    // D_STAT and D_PCR are the two halves of the COP0 ready check.
+    // Never stall a real wait indefinitely, even for a modified drawing routine.
+    const bool extra = hardware.extra_scratchpad() &&
+        (address == 0x1000e010 || address == 0x1000e020 || (address >= 0x1000d000 && address < 0x1000d500)) &&
+        --hardware.extra_budget_;
+    if (!extra) {
+        hardware.accesses_++;
+        console_time.spend(access_time);
+    }
     try {
         carry_out(place, registers, at<Vector>(call.integers[1]),
                   [address](void *to, std::uint32_t size) { hardware.read(address, to, size); },
                   [address](const void *from, std::uint32_t size) { hardware.write(address, from, size); });
+        if (extra) return true;
         if (writes)
             hardware.last_address_ = 0; // no waiting any more
         else

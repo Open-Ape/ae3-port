@@ -19,6 +19,7 @@ std::function<Menu::Input()> menu_script(const std::filesystem::path& file)
         std::uint32_t button = 0;
     };
     std::vector<Press> presses;
+    bool pad = false;
     std::ifstream input(file);
     if (!input) throw std::runtime_error("The menu test file cannot be read.");
     for (std::string line; std::getline(input, line);) {
@@ -29,6 +30,7 @@ std::function<Menu::Input()> menu_script(const std::filesystem::path& file)
         for (std::string key; in >> key;) {
             std::uint32_t button = 0;
             if (key.starts_with("pad:")) {
+                pad = true;
                 for (const auto& physical : platform::physical_buttons())
                     if (key.substr(4) == physical.name) button = physical.bit;
                 if (!button) throw std::runtime_error("The menu test names an unknown controller button.");
@@ -39,12 +41,12 @@ std::function<Menu::Input()> menu_script(const std::filesystem::path& file)
             if (button) presses.push_back({field, {}}); // let it go before the next press
         }
     }
-    return [presses = std::move(presses), next = std::size_t{}, last = std::uint64_t{}, fast = false, pad = false]() mutable {
+    return [presses = std::move(presses), next = std::size_t{}, last = std::uint64_t{}, fast = false, pad]() mutable {
         const auto field = hardware.fields();
         const auto input = [&](std::string_view key = {}, std::uint32_t button = 0) {
             Menu::Input result{.key = button ? std::string_view{} : key, .fast = fast};
-            if (button) pad = true;
-            if (pad) { // keep it connected after the last press, also while the keyboard is in use
+            // Connect at rest. A pad first seen with a button down has not pressed it in this menu.
+            if (pad) {
                 result.devices.push_back({"pad", "Controller", "dualsense", "usb", 1, "", {}});
                 result.devices.back().now.buttons = button;
             }

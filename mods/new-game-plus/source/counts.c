@@ -1,27 +1,25 @@
 #include "counts.h"
 
-extern s32 func_00236B44(void);         /* presentStage_isCleared */
-extern void func_00208470(s32);         /* stageCommand_clearStage */
+/* The extra rooms extend the stage. A guest here changes the count, never
+ * the destination of a door. Ordinary catches and the original ends stay native. */
+int passage_guest(const struct Place *p)
+{
+    return p->id == tunnel_id || p->id == harbour_id || p->id == palace_id || p->id == hall_id;
+}
 
-/* StageCatching asks once, at endGetyou. Only a real guest in its own
- * room may postpone a yes. A later ordinary catch always wins. */
-static const struct Place *last, *waiting;
+static const struct Place *last;
 static int caught;
-static f32 quiet;
 
 void counts_begin(void)
 {
-#ifdef NGP_TEST_BUILD
-    if (waiting) ae3_log("Counts drop %d",caught);
-#endif
-    last = waiting = NULL;
+    last = NULL;
 }
 
 void counts_named(int number)
 {
     const struct Place *p;
     last = NULL;
-    if (by_number(number, &p) && playable() && is_here(p, func_00207F78())) {
+    if (by_number(number, &p) && passage_guest(p) && playable() && story_mode() && is_here(p, func_00207F78())) {
         last = p;
         caught = number;
     }
@@ -31,51 +29,8 @@ int counts_cleared(int cleared)
 {
     const struct Place *p = last;
     last = NULL;
-    if (!cleared) return 0;
-    waiting = NULL;
-    if (!p || !D_00649910[0xcc + caught] || !is_here(p,func_00207F78()) ||
-        (u8)func_002374E8(p->stage) || !place_open(p)) return 1;
-    waiting = p;
-    quiet = 0;
-#ifdef NGP_TEST_BUILD
-    ae3_log("Counts hold %d in %s", caught, p->area);
-#endif
-    return 0;
-}
-
-/* Called just before StagePlaying obeys its command. Leave events, death,
- * pause and ordinary room teleports alone. Replacing the exit here lets
- * the native dance use the current room's player_clear before teardown. */
-void counts_playing(void)
-{
-    const struct Place *p = waiting;
-    if (!p) return;
-    if (!playable() || !enabled(p) || !D_00649910[0xcc + caught]) {
-        waiting = NULL;
-        return;
-    }
-    if ((u8)func_0037D360() || *(f32 *)(D_00649910+8) <= 0) {
-        quiet = 0;
-        return;
-    }
-    const char *cmd = func_004D60D0();
-    int exit = same(cmd,"changeArea") && (!same(cmd+0x20,p->area) ||
-               (p->id == harbour_id && same(cmd+0x40,"ngp_quay")));
-    if (!exit) {
-        if (*cmd) return;
-        exit = !is_here(p,func_00207F78());
-        if (!exit && place_open(p)) return;
-        /* A trigger can start a camera cut a few frames after it turns on. */
-        quiet += D_00635488;
-        if (quiet < .2f) return;
-    }
-    waiting = NULL;
-    if ((u8)func_00236B44()) {
-#ifdef NGP_TEST_BUILD
-        ae3_log("Counts release %d by %s", caught, exit ? "exit" : "solution");
-#endif
-        func_00208470(1);
-    }
+    if (p && D_00649910[0xcc + caught] && is_here(p, func_00207F78())) return 0;
+    return cleared;
 }
 
 /* A second line made from ss_saru. The layout, its texture coordinates and

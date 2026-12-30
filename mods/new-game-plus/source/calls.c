@@ -6,6 +6,8 @@ extern void *func_003813EC(const void *settings); /* PersonalPhoneEntity_create 
 extern void func_00255B34(void);                 /* stageFiles_endPreload: the neighbour area that is read ahead */
 extern void *func_002A1AE0(const void *names);   /* phone_create: the picture of a call */
 extern void func_0053AA40(void *talk);           /* Phone_update */
+extern void *func_0053AEDC(void);                /* phone_getTextWindows */
+extern f32 func_0038BB7C(void *, s32, f32);      /* WindowManager_setTextOpacity */
 extern void func_0053AD80(void *talk);           /* Phone_delete, which also closes it */
 extern void func_00207F90(void *event);          /* stageCommand_beginModelEvent */
 extern const u8 D_006B5D28[];                    /* PersonalPhoneEvent_vtable */
@@ -126,11 +128,27 @@ AE3_WRAP(void, func_004DD63C, (u8 *objects)) /* EntityTable_update: each step, a
     }
 }
 
+/* Phone_update drops the layout before the last letters are drawn.
+ * On our automatic calls only, let Phone_close release it on the next
+ * update. Interruptions and all other phones keep the normal cleanup. */
+static int updating_page;
+AE3_WRAP(void, func_0053B81C, (u8 *talk)) /* Phone_deleteWindows */
+{
+    if (updating_page && talk == alone.talk)
+        func_0038BB7C(func_0053AEDC(), *(s32 *)(talk + 0x0c), 0);
+    else
+        AE3_NEXT(func_0053B81C)(talk);
+}
+
 AE3_WRAP(s32, func_005EF9BC, (u8 *event)) /* PersonalPhoneEvent_isRunning */
 {
     int ours = event == (u8 *)&alone;
-    if (ours)
+    if (ours) {
+        enum { talking = 1 };
+        updating_page = *(s32 *)((u8 *)alone.talk + 0x10) == talking;
         func_0053AA40(alone.talk); /* a phone would do this */
+        updating_page = 0;
+    }
     s32 goes_on = AE3_NEXT(func_005EF9BC)(event);
     /* To its end, or the player has skipped it. A call that is broken off does not come here. */
     if (!goes_on && offer && (ours || (phone && event == phone + 0x400))) {

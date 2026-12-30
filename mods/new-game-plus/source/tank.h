@@ -7,6 +7,7 @@ int tank_story(void);
 int tank_loaded(void);
 int tank_files(void);
 void tank_begin(void);
+void tank_enter(void);
 void tank_step(void);
 void tank_death(int last, const void *death);
 void tank_leaves(const char *area, const char *start);

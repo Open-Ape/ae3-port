@@ -24,6 +24,22 @@ static int ninja(void) { return *(s32 *)(D_00649910 + 0x28) == 2; }
 static int hall_is_open(void) { return enabled(&hall) && prepare_door(&hall_door); }
 static int before_the_hall(const f32 *hero) { return near(hero, 0, 200, 394, 60); } /* door2 */
 
+/* The ring is safe for a call once the studio's own shutdown scene has
+ * finished. Only the return from the one dark studio qualifies. */
+static int first_studio(void)
+{
+    const char *rooms[] = {"space_d", "space_e", "space_f", "space_g"};
+    char key[] = "sw_kabe_clear_spc_d";
+    int done = 0;
+    for (unsigned i = 0; i < COUNT(rooms); ++i, ++key[sizeof key - 2])
+        if (number_of(key)) {
+            if (!same(area_before(), rooms[i])) return 0;
+            done = 1;
+        }
+    return done;
+}
+static int back_in_ring(const f32 *hero) { (void)hero; return 1; }
+
 /* A handle that cannot be reached: aim at it from afar. */
 static int parasol_is_shut(void) { return !solved(&palace, 0); }
 
@@ -45,6 +61,7 @@ const struct Call call_sites[] = {
     /* The game explains the tank in the field behind the gate, which only the tank can break. So its call comes here too. */
     {&tank, "ngp_tank_tel", .borrow = 1, .now = tank_story, .text = "tel_text_022", .from = "snowfesta_f", .told = &tank_told},
     {&palace, "ngp_tel", .borrow = 1, .now = parasol_is_shut, .pages = {{170}}},
+    {&calls, .once = 1 + HEARD_STUDIO, .now = first_studio, .begins = back_in_ring, .pages = {{517}, {518}}},
     {&calls, .once = ONCE_567, .now = hall_is_open, .begins = before_the_hall, .pages = {{567}}},
     {0}
 };

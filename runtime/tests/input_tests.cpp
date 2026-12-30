@@ -28,6 +28,8 @@ void record_and_play(RegionalDisc &disc, const std::filesystem::path &file)
         World live(disc, {}, {});
         live.use(pads);
         live.record(file, "a mod", "144");
+        live.drew_farther(0, false);
+        CHECK(!live.farther(0, false));
         CHECK(bytes_of(live.pad(1)) == "f7ff80808080");
         one->send({});
         two->leave();
@@ -35,6 +37,10 @@ void record_and_play(RegionalDisc &disc, const std::filesystem::path &file)
         console_time.go_to(PictureClock::field_start(1));
         CHECK(bytes_of(live.pad(0)) == "ffff80808080");
         CHECK(!live.pad(1).connected);
+        live.drew_farther(5, true);
+        CHECK(live.farther(5, true) && live.farther(6, true));
+        live.drew_farther(9, false);
+        CHECK(!live.farther(9, false));
     }
     settings = {};
     one->send({platform::button::square, {}, {}, 0, 0});
@@ -42,6 +48,8 @@ void record_and_play(RegionalDisc &disc, const std::filesystem::path &file)
     World replay(disc, {}, {});
     replay.use(pads);
     replay.play(file);
+    CHECK(!replay.farther(4, true) && replay.farther(5, false) && replay.farther(8, false));
+    CHECK(!replay.farther(9, true));
     CHECK(replay.recorded_fps() == "144" && replay.recorded_mods() == "a mod");
     CHECK(bytes_of(replay.pad(0)) == "ffbfae808080");
     CHECK(bytes_of(replay.pad(1)) == "f7ff80808080");
@@ -66,10 +74,30 @@ int main()
         DiscImage base(image);
         RegionalDisc disc(base);
         record_and_play(disc, recording);
+        for (const bool on : {false, true}) {
+            {
+                World live(disc, {}, {});
+                live.record(recording, "", "60");
+                live.drew_farther(0, on);
+                live.drew_farther(1, on);
+            }
+            World replay(disc, {}, {});
+            replay.play(recording);
+            CHECK(replay.farther(0, !on) == on && replay.farther(10, !on) == on);
+            replay.hand_over_at(11);
+            CHECK(replay.farther(11, !on) == !on); // even if no button is read this field
+        }
         std::ofstream(recording) << "# reape3 input 1\n1 ffff80808080\n";
         World old(disc, {}, {});
         old.play(recording);
-        CHECK(old.recorded_fps() == "original");
+        CHECK(old.recorded_fps() == "original" && old.farther(0, true));
+        World resumed(disc, {}, {});
+        resumed.play(recording, true);
+        CHECK(!resumed.farther(0, true));
+        resumed.hand_over_at(1);
+        console_time.go_to(PictureClock::field_start(2));
+        resumed.pad(0);
+        CHECK(resumed.farther(2, true));
         // The PC has died while the last line was written. On going on after a stop only the whole lines count, and a recording that somebody names has to be whole.
         const std::string whole = "# reape3 input 1\n0 fps 60\n0 ffff80808080\n", last_line = "0 f7ff80808080\n";
         for (std::size_t size = 1; size < last_line.size(); size++)

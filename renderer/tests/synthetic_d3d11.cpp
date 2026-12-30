@@ -874,6 +874,64 @@ void long_lives(ID3D11Device* device, bool passes) {
     }
 }
 void long_life(ID3D11Device* device) { long_lives(device, false); }
+// A mark one depth unit behind its board, and a second one behind an
+// obstruction. The player and the pictures in between should see only the
+// first. The game's downloads and unfiltered pictures should see neither.
+void hand_marks(ID3D11Device* device) {
+    for (const unsigned scale : {1u, 4u}) for (unsigned mode = 0; mode < 3; ++mode) {
+        Pair p(device, 23, scale);
+        if (mode) p.card->set_slanted(mode == 1 ? 16 : 0, mode == 2);
+        auto& s = p.state;
+        s.frame.width64 = 8;
+        s.depth.write = true;
+        auto top = Pair::vertex(0, 0), bottom = Pair::vertex(128, 64);
+        top.r = bottom.r = 16;
+        top.z = bottom.z = 1000;
+        p.draw(Kind::sprites, {top, bottom});
+        const Area texture{texture_page * 32, 2, Format::P4, 0, 0, 128, 128};
+        p.upload(texture, std::vector<std::uint8_t>(128 * 128 / 2));
+        constexpr PaletteLoad palette{texture_page * 32 + 256, Format::C32, true};
+        std::vector<std::uint8_t> colours(8 * 2 * 4);
+        for (std::size_t i = 0; i < colours.size(); i += 4) colours[i] = 224, colours[i+3] = 128;
+        p.upload({palette.block, 1, Format::C32, 0, 0, 8, 2}, colours);
+        p.palette(palette);
+        s.texture.on = s.texture.use_alpha = s.blend.on = true;
+        s.texture.block = texture.block, s.texture.width64 = 2, s.texture.format = Format::P4;
+        s.texture.log2_width = s.texture.log2_height = 7;
+        s.depth.test = DepthTest::greater_equal;
+        s.alpha_test = {Compare::never, 0, AlphaFail::colour_only};
+        std::array<Vertex, 54> v;
+        std::vector<std::uint32_t> indices;
+        for (unsigned face = 0; face < 4; ++face) {
+            constexpr int x[]{16, 16, 12, 8, 8, 4, 0, 0}, y[]{16, 0, 8, 0, 16, 8, 16, 0};
+            for (int i = 0; i < 8; ++i) {
+                auto& corner = v[8 * face + i];
+                corner = Pair::vertex(24 + face * 24 + x[i], 16 + y[i]);
+                corner.z = face ? 995 : 999;
+            }
+            for (unsigned i = 0; i < 6; ++i)
+                for (unsigned j = 0; j < 3; ++j) indices.push_back(8 * face + i + j);
+            for (unsigned i : {7u, 5u, 3u, 4u, 0u, 2u}) indices.push_back(8 * face + i);
+        }
+        const Draw d{Kind::triangles, Path::program, s, v, indices};
+        const Area mark{0, 8, Format::C32, 31, 21, 1, 1}, hidden{0, 8, Format::C32, 55, 21, 1, 1};
+        auto& extra = p.card->for_replay();
+        indices.back() = 24; // a different panel with the same draw state
+        extra.draw(d);
+        CHECK(CheckFollower::read(extra, mark)[0] == 16);
+        indices.back() = 26;
+        s.texture.log2_width = 6, s.texture.log2_height = 5;
+        extra.draw(d);
+        CHECK(CheckFollower::read(extra, mark)[0] == (mode ? 224 : 16));
+        CHECK(CheckFollower::read(extra, hidden)[0] == 16);
+        s.texture.log2_width = s.texture.log2_height = 7;
+        p.card->draw(d);
+        CHECK(p.card->download(mark)[0] == 16);
+        CHECK(CheckFollower::read(p.card->for_replay(), mark)[0] == (mode ? 224 : 16));
+        CHECK(v[0].z == 999);
+    }
+}
+
 void private_passes(ID3D11Device* device) { long_lives(device, true); }
 
 void self_reading(ID3D11Device* device) { // triangles of one draw that cover each other
@@ -2203,7 +2261,7 @@ int main(int count, char** arguments) try {
         {"blending", blending}, {"tests", tests}, {"texture formats and palettes", textures}, {"wrapping", wrapping}, {"combining and fog", combining},
         {"kinds of primitives", kinds}, {"scenes", scenes}, {"palettes that change", changing_palettes}, {"clearing", clearing},
         {"overlapping", self_reading}, {"small triangles", small_triangles}, {"alpha as the factor", alpha_as_factor}, {"alpha of a picture", most_alpha}, {"lettering", lettering}, {"thin triangles", slivers},
-        {"copies and targets as textures", reuse}, {"lifetimes", long_life}, {"private passes", private_passes}, {"limits", limits}, {"a film", film}, {"textures of mixed sizes", mixed_sizes}, {"other widths", other_widths}, {"edges of sprites", sprite_edges}, {"turned sprites", turned_sprites}, {"smaller pictures", smaller_pictures}, {"refused", refused}, {"fetched already", fetched_already}, {"showing", showing}, {"places and fields", places_and_fields}, {"reading back", reading_back}, {"palettes", palettes},
+        {"copies and targets as textures", reuse}, {"lifetimes", long_life}, {"hand marks", hand_marks}, {"private passes", private_passes}, {"limits", limits}, {"a film", film}, {"textures of mixed sizes", mixed_sizes}, {"other widths", other_widths}, {"edges of sprites", sprite_edges}, {"turned sprites", turned_sprites}, {"smaller pictures", smaller_pictures}, {"refused", refused}, {"fetched already", fetched_already}, {"showing", showing}, {"places and fields", places_and_fields}, {"reading back", reading_back}, {"palettes", palettes},
         {"showing exactly", showing_exactly}, {"rows that nobody reads", unread_rows}, {"copies with a shift", shifted_copies}, {"shown edges", shown_edges},
         {"small uploads into a picture", small_uploads}, {"two widths", two_widths}, {"beside a picture", beside_a_picture}, {"colours as alpha", colours_as_alpha},
         {"alpha of a palette", alpha_of_a_palette}, {"behind a texture", behind_a_texture}, {"sent over a picture", sent_over_a_picture},

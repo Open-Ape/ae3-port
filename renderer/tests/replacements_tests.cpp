@@ -409,6 +409,7 @@ void test_folders() {
     // A folder that is not there has no pictures, and nothing goes wrong because of it.
     {
         Replacements none({.folders = {"there is no such folder"}, .out = {}, .area = {}});
+        CHECK(!none.has_picture(a_sign));
         CHECK(!none.texture(a_sign, indices) && !none.stock().busy && none.written().empty());
         CHECK(none.report() == std::vector<std::vector<std::string>>{{"0 of 0 pictures were used"}});
     }
@@ -426,6 +427,7 @@ void test_folders() {
     second.put(sum_b + "-16x8-c32.png", plain(16, 8, 0xFF000006));
     second.put(sum_b + "-16x8-t4.png", plain(17, 8, 0xFF000006));
     Replacements r({.folders = {first.path, second.path}, .out = {}, .area = {}});
+    CHECK(r.has_picture(a_sign) && !r.stock().busy);
     CHECK(shown(r, a_sign, with(blue)) == 0x80000001 && shown(r, a_sign, with(red)) == 0x80000002); // 255 is solid, and that is 128 on the console
     CHECK(shown(r, another, {}, Bytes(16 * 8 * 4, 255)) == 0xFF000006);                              // there the game has 255 itself
     auto broken = another;
@@ -433,6 +435,7 @@ void test_folders() {
     CHECK(!shown(r, broken, with(red), Bytes(16 * 8 / 2)));
     auto unknown = a_sign;
     ++unknown.sum[1];
+    CHECK(!r.has_picture(unknown));
     CHECK(!r.texture(unknown, indices));
     const auto report = r.report();
     CHECK(report.size() == 2 && report[0].size() == 4 && report[1].size() == 3);

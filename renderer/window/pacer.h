@@ -58,6 +58,12 @@ private:
 // two seconds. The screen's own short fields (e.g. 239 Hz) are not misses.
 class ExtraRate {
 public:
+    // Leave enough time for all the pictures the player and screen ask for.
+    static unsigned budget(double refresh, unsigned limit) {
+        if (!(refresh > 0)) return 1;
+        const double rate = std::min(1.0 / refresh, limit ? double(limit) : 240.0);
+        return rate >= 210 ? 4 : rate >= 170 ? 3 : rate >= 110 ? 2 : 1;
+    }
     [[nodiscard]] bool limited(std::uint64_t field) const { return field < retry_; }
     // Game thread, before any vector work is scheduled.
     void limit(Pacer::Pictures& plan, std::uint64_t field) const {
@@ -79,6 +85,27 @@ private:
     std::atomic<std::uint64_t> retry_ = 0;
     std::uint64_t last_ = 0;
     unsigned trouble_ = 0;
+};
+
+// Leave one late picture out immediately. Stop collecting lists only after a
+// second miss nearby or a failed trial. A busy loading screen must not turn
+// off the smoother pictures for minutes after play resumes.
+class ExtraPause {
+public:
+    bool ready(std::uint64_t field) const { return field >= retry_; }
+    bool miss(std::uint64_t field, bool failed) {
+        const bool pair = missed_ && field - last_ <= 12;
+        last_ = field;
+        missed_ = !failed && !pair;
+        if (missed_) return false;
+        wait_ = field < retry_ + 300 ? std::min(480u, wait_ * 2) : 60u;
+        retry_ = field + wait_;
+        return true;
+    }
+private:
+    bool missed_ = false;
+    unsigned wait_ = 30;
+    std::uint64_t last_ = 0, retry_ = 0;
 };
 
 // The queue in front of the screen. After a late picture the ones behind it wait for each other, each until the screen has taken the one before, and from then on

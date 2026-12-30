@@ -107,6 +107,12 @@ public:
     // usual way, and nothing here has to hear of it again.
     [[nodiscard]] Texture* texture(const TextureName& name, std::span<const std::uint8_t> upload);
 
+    // A file for any palette. No request, file read or change to usage statistics.
+    [[nodiscard]] bool has_picture(const TextureName& name) const;
+
+    // A figure brings its own palette identity and strongest alpha. It has no upload in GS memory.
+    [[nodiscard]] const ReplacementPicture* figure(const TextureName& name, std::uint32_t strongest, bool may_request);
+
     // The colours of a texture at this moment
     struct Colours {
         std::span<const std::uint32_t> palette; // 16 or 256 of them, with the alpha that the console gives them. None for a texture of 32-bit colours
@@ -140,6 +146,7 @@ public:
     [[nodiscard]] Stock stock() const;
 
 private:
+    [[nodiscard]] const ReplacementPicture* find(Texture& texture, const Colours& colours, std::uint32_t known_alpha);
     struct Entry;
     struct Parts;
     std::unique_ptr<Parts> parts_;

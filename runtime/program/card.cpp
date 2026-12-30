@@ -117,7 +117,7 @@ void Screen::Card::fit_scale()
     }
     backend = std::make_unique<renderer::Direct3D11>(presenter->device(), memory, wanted, false, p.options.replacements);
     backend->set_palettes(palettes);
-    backend->set_slanted(slanted ? finest_ground : 0);
+    backend->set_slanted(slanted ? finest_ground : 0, farther);
     if (!download.empty())
         backend->set_download(std::exchange(download, {}));
     p.drawing.to = backend.get();

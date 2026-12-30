@@ -317,16 +317,26 @@ that is not in the table.
 
 ## Kei's jacket
 
-In his normal outfit the front of Kei's jacket hangs through his thigh when he raises a knee. With `kei_jacket = yes` in the settings `vu1_model` moves it out of the way, in the
-outgoing picture only: the data memory stays as it is, and so does everything that the game computes. Without the option `Output::jacket` is empty, and nothing here is changed.
+In his normal outfit Kei's raised knee can poke through the front of his jacket, and his dark undershirt through its sides and back. With `kei_jacket = yes` in the settings
+`vu1_model` corrects both when drawing the picture. The game keeps its original joints and animation. With the option off or the Japanese disc in use, `Output::jacket` is empty.
 
-The outfit is found by the order of its 48 triangle strips. The two cuffs, the waistband on both sides and the collar (strips 0, 8, 17, 19 and 31) say where the knees, the hips and the back
-are, and each of these five has to have the expected corners. The last 16 are the panels in front and their piping: they are moved, each one only if its first corner is the expected one. The
-strips between them are only counted. One too many or too few there is noticed at the next strip that is looked at; another one in the place of one is not. As soon as something does not fit,
-no more is moved until the next outfit begins.
+**The knees.** The jeans and jacket have 48 triangle strips. The first vertex of each must match the expected order. The two cuffs, both sides of the waistband
+and the collar (strips 0, 8, 17, 19 and 31) give the knee and hip positions and the direction of the torso. Each has extra checks on its corners.
+The last 16 strips are the jacket panels and their piping. A mismatch stops the correction until the next outfit.
 
-From hip to knee goes a plane above the raised thigh. What lies in it or behind it comes forward, most at the lower edge in front and nothing at the seams; the texture coordinates say
-where on the jacket a corner is. The test is `renderer/tests/jacket.cpp`, with made-up poses and strips.
+The front hem aims to clear the line from hip to knee by 1.5 model units. An upward fold clears less of a sloping thigh than a horizontal one.
+Only the part of that fold along the surface normal counts towards clearance. The remaining push follows the normal. In a deep tuck the fold
+shrinks so the combined shift stays within 2.5 model units. The texture coordinates fade the correction to zero towards the waist and sides.
+
+**The back and sides.** The panels meet at seams where the same point has different texture coordinates. Moving the panels separately can open a gap.
+Instead the renderer gives the undershirt, belt loop and waist of the jeans the depth of a point up to 1.2 model units farther from the camera.
+The 15 consecutive strips of the shirt are identified by length and starting corners before the jeans are drawn. The last seven include the upper back,
+which can show through the number when Kei turns. The offset fades towards the collar and stops lower in front to preserve the neck opening.
+The offset on the jeans fades to zero above the cuffs and the loose middle of the belt loop gets half the offset.
+The screen positions stay the same. A deeper fold can still show the shirt.
+
+The test in `renderer/tests/jacket.cpp` checks both legs in synthetic poses, including a sloping thigh and a deep tuck. It compares the output words
+for the shirt and jeans with the option on and off, through both drawing paths and at two projection scales.
 
 ## Arithmetic
 

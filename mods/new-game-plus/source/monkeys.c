@@ -24,8 +24,10 @@ static void prepare_profile(const struct Guest *m, const char *name)
     static struct Profile *copies[570][2];
     struct Profile *row = profile_of(name);
     if (row) {
-        if (row->number == m->original)
+        if (row->number == m->original) {
             row->number = m->number;
+            if (m->alert_look > 0) row->alert_look = m->alert_look;
+        }
         return;
     }
     const struct Profile *pattern = m->copy ? profile_of(m->copy) : NULL;
@@ -39,7 +41,20 @@ static void prepare_profile(const struct Guest *m, const char *name)
     if (m->body) name32((*own)->parts[0], m->body);
     name32((*own)->alternate, "EmptyStrings32");
     (*own)->number = m->number;
+    if (m->alert_look > 0) (*own)->alert_look = m->alert_look;
     func_0036D610(profiles(), (*own)->name, *own);
+}
+
+/* Use the ordinary idle task between encounters. The two motions and timing
+ * follow the camera operator in the meadow, including the walk between takes. */
+void waiting_motions(const char *name, int number, const char *first, const char *second)
+{
+    struct Profile *row = profile_of(name);
+    if (!row || row->number != number || !motion_exists(first) || !motion_exists(second)) return;
+    name32(row->idle[0], first);
+    name32(row->idle[1], second);
+    row->interval_min = 1;
+    row->interval_max = 4;
 }
 
 static int valid(const char *name, int number)
@@ -72,7 +87,10 @@ void area_lines_for(const char *area, struct AreaLines *lines)
     for (unsigned i = 0; i < COUNT(made); ++i)
         made[i] = 0;
     rest_area_lines(area, lines);
-    if (!playable()) return;
+    if (!playable()) {
+        log_inactive_doors(area);
+        return;
+    }
     EACH_PLACE(i) {
         const struct Place *p = *i;
         if (!is_here(p, area)) continue;

@@ -120,7 +120,7 @@ void PolledControllers::run() {
                 if (places[i] && !places[i]->gone()) steam[i] = made_by_steam(i), unknown += !steam[i];
             const auto plugged_in = std::ranges::count_if(paths, [](const auto& path) { return path.find(L"ig_") != path.npos && !made_up(path); });
             for (DWORD i = 0; i < places.size(); ++i)
-                if (places[i]) places[i]->set_made_up(steam[i] || unknown > plugged_in);
+                if (places[i]) places[i]->set_made_up(steam[i] || unknown > plugged_in, steam[i]);
             for (auto& c : fresh) active.push_back(c), found_(c);
             serve();
             for (auto& other : others.look([&](unsigned v, unsigned p) { return served_already(paths, v, p); })) active.push_back(other), found_(other);

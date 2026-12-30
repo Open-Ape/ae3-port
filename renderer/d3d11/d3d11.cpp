@@ -22,7 +22,10 @@ Direct3D11::Follower::Follower(Work& base, Purpose purpose)
 }
 Direct3D11::Follower::~Follower() = default;
 
-void Direct3D11::Follower::draw(const Draw& d) { view_->steady([&] { view_->draw(d); }); }
+void Direct3D11::Follower::draw(const Draw& d) {
+    if (d.state.original_only && view_->farther) return;
+    if (!d.scenery_only || view_->farther) view_->steady([&] { view_->draw(d); });
+}
 void Direct3D11::Follower::upload(const Upload& u) { view_->steady([&] { (void)view_->mirror.upload(u); }); }
 void Direct3D11::Follower::copy(const Copy& c) { view_->steady([&] { view_->copy(c); }); }
 void Direct3D11::Follower::load_palette(const PaletteLoad& p) { view_->steady([&] { view_->palettes.load(p); }); }
@@ -55,6 +58,7 @@ Direct3D11::Follower& Direct3D11::Follower::save(std::unique_ptr<Follower>& to, 
     if (!to) to.reset(new Follower(source, Purpose::replay));
     auto& copy = *to->view_;
     copy.slanted = source.slanted;
+    copy.farther = source.farther;
     copy.woven = woven;
     copy.textures.field_ends();
     copy.textures.invalidate_places();
@@ -66,9 +70,9 @@ Direct3D11::Follower& Direct3D11::Follower::save(std::unique_ptr<Follower>& to, 
 
 void Direct3D11::drop_replay() { replay_.reset(); }
 
-void Direct3D11::set_slanted(unsigned limit) {
+void Direct3D11::set_slanted(unsigned limit, bool farther) {
     slanted_problem_.clear();
-    if (limit < 2) return filtered_.reset();
+    if (limit < 2 && !farther) return filtered_.reset();
     if (!filtered_) {
         work_->steady([&] {
             work_->mirror.write_back(); // once when switched on in the middle of a game
@@ -77,7 +81,10 @@ void Direct3D11::set_slanted(unsigned limit) {
         if (work_->lost()) return;
         for_the_player([&] { filtered_.reset(new Follower(*work_, Follower::Purpose::slanted)); });
     }
-    if (filtered_) filtered_->view_->slanted = std::min(limit, 16u);
+    if (filtered_) {
+        filtered_->view_->slanted = limit >= 2 ? std::min(limit, 16u) : 0;
+        filtered_->view_->farther = farther;
+    }
 }
 std::string Direct3D11::slanted_problem() { return std::exchange(slanted_problem_, {}); }
 
@@ -101,7 +108,12 @@ template <class Call> void Direct3D11::both(Call call) {
     if (filtered_) for_the_player([&] { call(*filtered_->view_); });
 }
 
-void Direct3D11::draw(const Draw& d) { both([&](Work& w) { w.draw(d); }); }
+void Direct3D11::draw(const Draw& d) {
+    if (d.state.original_only && filtered_ && filtered_->view_->farther)
+        return work_->steady([&] { work_->draw(d); });
+    if (!d.scenery_only) return both([&](Work& w) { w.draw(d); });
+    if (filtered_ && filtered_->view_->farther) for_the_player([&] { filtered_->view_->draw(d); });
+}
 void Direct3D11::upload(const Upload& u) { both([&](Work& w) { (void)w.mirror.upload(u); }); }
 void Direct3D11::copy(const Copy& c) { both([&](Work& w) { w.copy(c); }); }
 void Direct3D11::load_palette(const PaletteLoad& p) { both([&](Work& w) { w.palettes.load(p); }); }

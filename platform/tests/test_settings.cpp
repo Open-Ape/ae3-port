@@ -181,6 +181,8 @@ int main() {
     CHECK(!s.jp_costumes && s.pal_disc.empty() && s.jp_disc.empty() && s.monkey_text == "us" &&
           s.ratchet == "us" && s.voices == "us" && s.dialogue == "us" && s.tape30 == "us");
     CHECK(s.regional_selection().empty() && !s.quick_station && !s.kei_jacket);
+    CHECK(!s.see_farther);
+    CHECK(Settings::read("[picture]\nsee_farther = yes\n").see_farther);
     // Not everything is on every disc. Tape 30 of the European one is another film.
     s = Settings::read("[game]\nratchet = fr\nmonkey_text = jp\ndialogue = x\nvoices =\ntape30 = de\ntape30 = uk\n");
     CHECK(s.complaints.size() == 7 && s.regional_selection().empty()); // the seventh: tape30 is there twice
@@ -217,6 +219,7 @@ int main() {
     other.steady_intro = true;
     other.quick_transitions = true;
     other.kei_jacket = true;
+    other.see_farther = true;
     other.mods = false, other.mods_folder = "E:/my mods; #7";
     other.volume = 5, other.mute = true, other.width = 1280, other.height = 960, other.full_screen = true, other.controllers_in_background = true;
     other.disc = "D:\\My games; old #1\\ape 3.iso", other.image = "x y", other.patches = "p", other.cards = "", other.date = "2026-12-22 19:30:00";
@@ -227,6 +230,7 @@ int main() {
     CHECK(s.pal_disc == other.pal_disc && s.jp_disc == other.jp_disc && s.jp_costumes &&
           s.ratchet == "uk" && s.monkey_text == "fr" && s.tape30 == "jp" && s.dialogue == "jp" && s.voices == "uk");
     CHECK(s.complaints.empty() && s.quick_station && s.kei_jacket && s.volume == 5 && s.mute && s.width == 1280 && s.height == 960 && s.full_screen && s.controllers_in_background && s.keys == other.keys);
+    CHECK(s.see_farther);
 
     CHECK(s.disc == other.disc && s.image == "x y" && s.patches == "p" && s.cards.empty() && s.date == other.date && s.logs == "somewhere");
     CHECK(s.keep == 3 && s.scale == 4 && s.show_speed && s.card == "Intel(R) UHD" && s.tests["input"] == "buttons.txt" && s.tests["draw"].empty());

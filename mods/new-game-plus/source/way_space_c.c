@@ -1,5 +1,4 @@
-/* The same door takes a winner onward and shows a returning player the old route.
- * Never rewire the two tubes. They also have the destination space_c. */
+/* The solved exit goes onward. Never rewire the two tubes. */
 #include "way_space_c.h"
 
 static const _Alignas(16) char back[32] = "warp_CtoB", robot[32] = "enemy_monkeyrobot";
@@ -29,8 +28,7 @@ void hall_death(int last, const void *death)
     (void)death;
     if (!inside()) return;
     ++deaths;
-    if (deaths == 2 || last) refuse(&hall);
-    ae3_log("Hall death %d, opponent %d, refused %d", deaths, (s32)remaining, refused(&hall));
+    ae3_log("Hall death %d, opponent %d, last life %d", deaths, (s32)remaining, last);
 }
 
 const struct OldDoor ring_door = {

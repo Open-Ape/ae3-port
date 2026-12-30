@@ -44,6 +44,11 @@ public:
         std::uint64_t count;
     };
     std::vector<Use> uses() const; // the most frequent first
+    // The scratchpad calls of one extra model run on the game thread.
+    // Other devices, interrupts and waits retain their ordinary timing.
+    void extra_model(bool on);
+    bool extra_scratchpad() const;
+    bool scratchpad_idle() const { return dma_.scratchpad_idle(); }
     std::uint64_t accesses() const { return accesses_; }
     std::uint64_t fields() const { return field_; }
     std::uint64_t mask_of_graphics() const { return graphics_mask_; }
@@ -81,6 +86,8 @@ private:
     PictureMode mode_{};
     std::function<void()> field_starts_;
     Dma dma_;
+    std::int32_t extra_thread_ = -1;
+    unsigned extra_budget_ = 0;
     ipu::Chip movies_; // its registers, and those of DMA channels 3 and 4
     void take_movie_interrupts();
     void write_fifo(Address address, const void *from, std::uint32_t size);

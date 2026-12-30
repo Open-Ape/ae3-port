@@ -1236,10 +1236,16 @@ void extra_places(ComPtr<ID3D11Device> device, ComPtr<ID3D11Device>, bool hidden
         return count;
     };
     const unsigned before = waits();
+    // Keeping a reference is legal across queue depth changes. A second
+    // ResizeBuffers at a fixed window size would fail while it is held.
+    ComPtr<ID3D11Texture2D> retained;
     for (bool two : {true, false, true, false, true, false, true, false, true, false}) {
         (void)window.pump();
         presenter.queue_extras(two);
-        CHECK(presenter.begin().texture);
+        const auto surface = presenter.begin();
+        CHECK(surface.texture);
+        if (!retained) retained = surface.texture;
+        CHECK(retained.Get() == surface.texture);
         CHECK(presenter.two_places() == two);
         presenter.present();
         if (two && presenter.room_for_extra(0, Presenter::now() + 0.02)) {

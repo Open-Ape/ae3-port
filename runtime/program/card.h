@@ -10,7 +10,7 @@ namespace ae3 {
 // Created and released on the drawing thread, including after a driver restart.
 struct Screen::Card {
     static constexpr unsigned finest_ground = 16; // texels for a pixel, the most that the renderer can. With only two of them everything is drawn twice as well
-    explicit Card(Parts &parts, const Options &o) : p(parts), requested(o.scale), slanted(o.slanted), look(o.look) {}
+    explicit Card(Parts &parts, const Options &o) : p(parts), requested(o.scale), slanted(o.slanted), farther(o.see_farther), look(o.look) {}
     void make_device(bool again);
     void leave_card();
     void fit_scale();
@@ -20,8 +20,9 @@ struct Screen::Card {
 
     Parts &p;
     unsigned requested;
-    bool slanted;
+    bool slanted, farther;
     renderer::Look look;
+    bool can_show_capture() const { return look.usual() && !slanted && !farther; }
     renderer::Memory memory;
     renderer::PaletteMemory palettes{}; // from one backend to the next, and so is this:
     std::vector<std::uint8_t> download; // a picture that a list has asked for and not fetched yet

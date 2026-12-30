@@ -49,7 +49,7 @@ void on_fault(void (*handler)(const Fault &));
 
 // A mistake of this program itself, outside of the game's code, ends it. This gets the sentence about it before that, on a thread of its own. The sentence also
 // says whose call was being answered: the game, or a mod, can have passed a wrong address.
-void on_own_fault(void (*handler)(const std::string &sentence));
+void on_own_fault(void (*handler)(const std::string &sentence, unsigned long thread)); // `thread`: the one with the mistake
 
 // For functions behind an entry point: ends the call into the game with this sentence, as a fault of the function that called.
 void stop_game(GameCall &call, Fault::Kind kind, const std::string &sentence);

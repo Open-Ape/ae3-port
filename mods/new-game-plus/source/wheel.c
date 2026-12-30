@@ -156,7 +156,7 @@ void wheel_switched(const char *name)
     if (!same(name,key)) return;
     static const _Alignas(16) char box[32] = "ngp_prize", message[32] = "earned", empty[32] = "";
     static const _Alignas(16) char order[32] = "ngp_coins";
-    if (func_0020B130(box) && func_0020B130(order) && grant_mark(REWARD_WHEEL,0)) {
+    if (func_0020B130(box) && func_0020B130(order) && grant_mark(REWARD_WHEEL)) {
         func_0037AC30(box,message,empty);
         ae3_log("Hero wheel: released ten singles");
     }

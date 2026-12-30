@@ -58,6 +58,7 @@ public:
     std::optional<std::vector<std::uint8_t>> download_from_before; // see set_download()
     unsigned woven = 0; // so many pictures more show one field of a film
     unsigned slanted = 0;
+    bool farther = false;
     void field_ends() { woven -= woven != 0, textures.field_ends(); }
     Direct3D11::Counts counts;
     const std::shared_ptr<OfDevice> of_device;

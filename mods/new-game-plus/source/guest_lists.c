@@ -19,30 +19,82 @@ void choose_guest_lists(void)
     }
 }
 
-/* lists.c admits guest numbers only when otherwise unused or in JP's
- * debug stage. The reader puts the new entries in kind s8 (10). */
+static struct GuestMap *reading_map;
+
+void begin_guest_map(struct GuestMap *map)
+{
+    map->previous_count = count;
+    map->previous_used = used;
+    map->failed = 0;
+    reading_map = map;
+}
+
+/* A partially read map must never become selectable when loading a save. */
+int finish_guest_map(int parsed)
+{
+    struct GuestMap *map = reading_map;
+    reading_map = NULL;
+    if (!parsed || map->pending || map->failed) {
+        count = map->previous_count;
+        used = map->previous_used;
+        return 0;
+    }
+    choose_guest_lists();
+    return 1;
+}
+
+/* Same color and radar class decoders as MonkeyMapReader::startElement. */
+extern s32 func_0050E110(void *, const char *);
+extern s32 func_0050E1F8(void *, const char *);
+
 AE3_WRAP(void, func_0050E070, (struct List *list, struct Row *rows, s32 n)) /* MonkeyMapEntries_construct */
 {
-    int changed = 0;
-    for (s32 i = 0; i < n; ++i)
-        if (by_number(rows[i].number,NULL)) changed = 1;
-    if (!changed || count >= COUNT(changes) || (unsigned)n > COUNT(extra) - used) {
-        AE3_NEXT(func_0050E070)(list,rows,n);
+    AE3_NEXT(func_0050E070)(list, rows, n);
+    struct GuestMap *map = reading_map;
+    if (!map || map->failed) return;
+    u64 insert = 0;
+    unsigned needed = n;
+    EACH_PLACE(p) {
+        u64 bit = (u64)1 << (*p)->id;
+        if ((map->pending & bit) && same(map->stage, (*p)->stage)) {
+            if (map->after[(*p)->id] > (unsigned)n) return;
+            insert |= bit;
+            EACH_APE(m, *p) ++needed;
+        }
+    }
+    /* On JP the forest numbers still belong to the test stage in the
+     * original map. Omit them only from that stage's Plus copy. */
+    int test = same(map->stage, "test");
+    unsigned omitted = 0;
+    if (test)
+        for (s32 i = 0; i < n; ++i)
+            if (by_number(rows[i].number, NULL)) ++omitted;
+    if (!insert && !omitted) return;
+    if (count >= COUNT(changes) || needed - omitted > COUNT(extra) - used) {
+        map->failed = 1;
         return;
     }
+    struct Row *start = extra + used;
+    for (s32 i = 0; i <= n; ++i) {
+        EACH_PLACE(p) {
+            if (!(insert & ((u64)1 << (*p)->id)) || map->after[(*p)->id] != (unsigned)i) continue;
+            EACH_APE(m, *p) {
+                struct Row *row = &extra[used++];
+                name32(row->area, (*p)->area);
+                row->number = m->number;
+                row->color = func_0050E110(NULL, m->color);
+                row->kind = func_0050E1F8(NULL, "s8");
+                row->padding = 0;
+            }
+        }
+        if (i < n && !(test && by_number(rows[i].number, NULL))) extra[used++] = rows[i];
+    }
+    map->pending &= ~insert;
     struct Pair *pair = &changes[count++];
     pair->live = list;
-    pair->plus.rows = extra + used;
-    s32 original = 0;
-    for (s32 i = 0; i < n; ++i) {
-        const int guest = by_number(rows[i].number,NULL) != NULL;
-        if (!guest || rows[i].kind == 10) extra[used++] = rows[i];
-        if (!guest || rows[i].kind != 10) rows[original++] = rows[i];
-    }
-    pair->plus.count = (extra + used) - pair->plus.rows;
-    AE3_NEXT(func_0050E070)(list,rows,original);
     pair->ordinary = *list;
-    if (our_story()) *list = pair->plus;
+    pair->plus.rows = start;
+    pair->plus.count = extra + used - start;
 }
 
 /* Only the game owns storage that its destructor may free. */

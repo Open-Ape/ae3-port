@@ -102,6 +102,26 @@ void strips() {
     // Now all of it is behind the camera: nothing is left
     auto gone = strip({behind, behind, behind, behind}, false);
     for (const auto& packet : run(gone, true)) CHECK(drawn(packet) == 0);
+
+    // Behind the eye, a corner can still pass the console's test against |w| on all three axes.
+    // This includes parts for which the game already asked for clipping.
+    const v4 back_left{-0.25f, 0, 0.1f, -0.5f}, back_right{0.25f, 0, 0.1f, -0.5f}, back_up{0, 0.25f, 0.1f, -0.5f};
+    for (bool clip : {false, true}) {
+        auto original = strip({back_left, back_up, back_right}, clip), moved = original;
+        const auto unchanged = run(original, false);
+        CHECK(unchanged.size() == 1 && drawn(unchanged[0]) == 1);
+        for (const auto& packet : run(moved, true)) CHECK(drawn(packet) == 0);
+
+        auto crossing = strip({left, right, back_up}, clip);
+        const auto cut = run(crossing, true);
+        CHECK(cut.size() == 2 && cut[0].size() == 4 && inside(cut[0]));
+        CHECK(drawn(cut[1]) == 0);
+
+        // A corner exactly at the eye has no place on the screen. The next triangle in the strip still draws.
+        auto at_eye = strip({zero(), left, up, right}, clip);
+        const auto other = run(at_eye, true);
+        CHECK(other.size() == 1 && drawn(other[0]) == 1 && other[0][2].hidden && !other[0][3].hidden);
+    }
 }
 
 void quads() {

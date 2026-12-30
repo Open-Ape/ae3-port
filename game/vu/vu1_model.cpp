@@ -67,11 +67,24 @@ struct Model {
     v4 position(int vertex) const { return data[first() + POSITIONS + vertex]; }
     v4 normal(int vertex) const { return data[first() + NORMALS + vertex]; }
 
-    Jacket *panel = nullptr;
-    v4 dressed(v4 p, v4 uv, int index) const {
-        if (!panel) return p;
+    Jacket::Part part = Jacket::Part::other; // of Kei's outfit, only with the option of the port
+    v4 dressed(v4 p, v4 uv, int index) const
+    {
+        if (part == Jacket::Part::other) return p;
+        if (part != Jacket::Part::jacket) return further(p, Jacket::behind(part, uv));
         const v4 world = transform(matrix(OBJECT_TO_WORLD), data[POSITIONS + (index & 0x7fff)]);
-        return add(p, turn(matrix(WORLD_TO_CLIP), panel->shift(uv, world)));
+        return add(p, turn(matrix(WORLD_TO_CLIP), output.jacket->shift(uv, world)));
+    }
+    // The same place in the picture, with the depth of a point that lies `distance` further from the eye.
+    v4 further(v4 p, float distance) const
+    {
+        if (!(distance > 0) || !(p[W] > 0)) return p;
+        const Matrix camera = matrix(WORLD_TO_CLIP); // for all points: z = a * w + b, and w grows with the distance
+        const v4 depth = {camera.x[Z], camera.y[Z], camera.z[Z], 0}, away = {camera.x[W], camera.y[W], camera.z[W], 0};
+        const float square = Jacket::dot(away, away), step = distance * std::sqrt(square);
+        if (!(step > 0)) return p;
+        const float b = camera.w[Z] - Jacket::dot(depth, away) / square * camera.w[W];
+        return blend(EE_Z, p, all(p[Z] - b * step / (p[W] + step)));
     }
 
     void transform_vertices();
@@ -443,9 +456,8 @@ enum { FOG_WORD, TEXTURE_WORD, COLOR_WORD, PLACE_WORD, VERTEX_WORDS };
 
 void Model::draw(bool generated)
 {
-    auto *jacket = output.jacket;
-    panel = jacket && !generated && jacket->panel(data, data.integer(PART, W), data.integer(BATCH, W),
-        base + data.integer(BATCH, Z), POSITIONS, matrix(OBJECT_TO_WORLD)) ? jacket : nullptr;
+    part = output.jacket && !generated ? output.jacket->next(data, data.integer(PART, W), data.integer(BATCH, W),
+        base + data.integer(BATCH, Z), POSITIONS, matrix(OBJECT_TO_WORLD)) : Jacket::Part::other;
     const int tag_y = (int)bits_of(data[at++], Y);
     if (data.integer(PART, Y) < 0 || (output.moved && reaches_out())) draw_clipped(generated, tag_y);
     else draw_whole(generated, tag_y);
@@ -508,12 +520,25 @@ int outside(v4 p)
     return apart[larger & ~negative & 7] | apart[larger & negative & 7] << 1;
 }
 
+// The console compares against |w|. Between steps a corner can pass behind the eye, where a point
+// can be outside both sides of an axis at once. Use the signed planes for those corners only.
+int clip_flags(v4 p, bool moved)
+{
+    if (!moved || p[W] > 0) return outside(p);
+    int flags = 0;
+    for (int lane = X; lane <= Z; ++lane) {
+        if (p[lane] > p[W]) flags |= 1 << (2 * lane);
+        if (p[lane] < -p[W]) flags |= 2 << (2 * lane);
+    }
+    return flags ? flags : 64; // The eye itself lies on all six planes. Send it to the clipper too.
+}
+
 // Only for Output::moved. A strip that is partly behind the camera and is not clipped lies across the whole picture.
 bool Model::reaches_out() const
 {
     const int n = batch_count(data, "draw", 3), indices = base + data.integer(BATCH, Z);
     for (int i = 0; i < n; i++)
-        if (outside(data[CLIP + (data.integer(indices + i, X) & 0x7FFF)])) return true;
+        if (clip_flags(data[CLIP + (data.integer(indices + i, X) & 0x7FFF)], true)) return true;
     return false;
 }
 
@@ -533,7 +558,7 @@ void Model::draw_clipped(bool generated, int tag_y)
         const int raw = data.integer(indices + i, X), index = raw & 0x7FFF, out = packet + 1 + VERTEX_WORDS * i;
         const v4 st = generated ? data[GENERATED + index] : data[coordinates + i];
         const v4 p = dressed(data[CLIP + index], st, index), sum = data[LIGHT + index], own = data[colors + i];
-        flags[2] = outside(p);
+        flags[2] = clip_flags(p, output.moved);
         const auto write = [&](auto with, v4 s) {
             using With = decltype(with);
             const v4 q = With::one_by_w(s), scaled = With::mul(own, color_scale);
@@ -616,7 +641,7 @@ void Model::clip_triangle(const Corner corners[3], const int saved[10], v4 fog)
             const Corner b = get(from + 3 * i + 3);
             if (i) { a.place = add(a.place, zero()); a.color = add(a.color, zero()); }
             a.texture = add(a.texture, zero());
-            const bool a_out = outside(a.place) & side.bit, b_out = outside(b.place) & side.bit;
+            const bool a_out = clip_flags(a.place, output.moved) & side.bit, b_out = clip_flags(b.place, output.moved) & side.bit;
             if (!a_out) put(to + 3 * n++, a);
             if (a_out == b_out) continue;
             put(to + 3 * n++, meet(a, b, side));
@@ -635,6 +660,7 @@ void Model::clip_triangle(const Corner corners[3], const int saved[10], v4 fog)
     const Screen screen = {data[CLIP_TO_SCREEN], data[CLIP_TO_SCREEN + 1]};
     for (int i = 0; i < count; i++) {
         const Corner c = get(from + 3 * i);
+        if (output.moved && c.place[W] <= 0) return; // A corner at the eye, including a new intersection, cannot be projected.
         const int out = CLIPPED_PACKET + 1 + VERTEX_WORDS * i;
         const v4 p = screen.place(c.place), q = divide(all(1.0f), 0, p, 3);
         data.set_w(out + FOG_WORD, to_int4(fog_of(fog, q)));

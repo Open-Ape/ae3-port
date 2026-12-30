@@ -27,20 +27,20 @@ struct Canvas {
         image.text.push_back({std::string(words), pixels(x), pixels(y), std::max(1u, pixels(font)), colour, pixels(w), pixels(h), align, wrap});
     }
     // Where the stick is (light), what the game gets from it (green), and where nothing happens yet (yellow)
-    void stick(double x, double y, double r, platform::Stick raw, const platform::Settings& values)
+    void stick(double x, double y, double r, platform::Stick raw, platform::Stick mapped, unsigned rest)
     {
         const auto dot = [&](double cx, double cy, double radius, unsigned colour, double stroke = 0) {
             fill(cx - radius, cy - radius, 2 * radius, 2 * radius, colour, radius, stroke);
         };
         dot(x, y, r, 0x091628ff);
         dot(x, y, r, muted, std::max(1., r * 0.045));
-        dot(x, y, r * platform::dead_zone(values) / 128, gold, std::max(1., r * 0.05));
+        dot(x, y, r * rest / 128, gold, std::max(1., r * 0.05));
         const auto point = [&](platform::Stick s, double size, unsigned colour) {
             const double dx = s.x - 128, dy = s.y - 128;
             const double scale = r / std::max(128., std::hypot(dx, dy));
             dot(x + dx * scale, y + dy * scale, size * r, colour);
         };
-        point(platform::stick_response(raw, values), 0.19, mint);
+        point(mapped, 0.19, mint);
         point(raw, 0.10, paper);
     }
 };
@@ -104,8 +104,17 @@ renderer::Overlay Menu::draw(unsigned width, unsigned height)
         for (int i = 0; i != 2; ++i) c.fill(left + i*.017*h, top + .036*h, .010*h, .035*h, mint, .004*h);
         c.say(title(), left + .052*h, top, inner - .31*h, title_height, .053*h*std::min(1.35, scale), paper);
         if (sticks) {
-            c.stick(left + inner - .153*h, top + .052*h, .035*h, pad_.left, values);
-            c.stick(left + inner - .045*h, top + .052*h, .035*h, pad_.right, values);
+            auto input = pad_;
+            if (travel_) input.left = travel_->left, input.right = travel_->right;
+            auto mapped = platform::shape(input, layout_of(live_model_), values);
+            if (travel_) mapped = platform::respond(mapped, values);
+            else { // Scripted reports have only raw bytes.
+                mapped.left = platform::stick_response(mapped.left, values);
+                mapped.right = platform::stick_response(mapped.right, values);
+            }
+            const auto rest = platform::dead_zone(values, live_model_);
+            c.stick(left + inner - .153*h, top + .052*h, .035*h, pad_.left, mapped.left, rest);
+            c.stick(left + inner - .045*h, top + .052*h, .035*h, pad_.right, mapped.right, rest);
         } else if (list.size() > 1) {
             const auto headings = std::ranges::count(list, Task::heading, &Row::task);
             const auto before = std::ranges::count(list.begin(), list.begin() + selected_, Task::heading, &Row::task);
@@ -158,8 +167,10 @@ renderer::Overlay Menu::draw(unsigned width, unsigned height)
         if (!value.empty()) {
             const double room = end - (middle - half) - 2*margin;
             const bool wrap = mod && !fits(value, room, font * .74);
+            // The screen rate and card name can need two lines. Keep the arrows still as the value changes.
+            const bool wrap_picture = page_ == Page::picture && !fits(value, room, font);
             c.say(value, middle - half + margin, low, room, line_height, font * (wrap ? .65 : below ? .74 : .88), on ? night : mint,
-                  adjustable ? Align::middle : Align::right, wrap);
+                  adjustable ? Align::middle : Align::right, wrap || wrap_picture);
         }
         hits_.push_back({box(left, y, inner, pitch), i, 0});
     }
@@ -180,7 +191,9 @@ renderer::Overlay Menu::draw(unsigned width, unsigned height)
         if (row.word && row.word->name == "button") hint += "      " + key(button::cross, "Enter") + "   Press one";
     } else if (row.task != Task::none) hint = key(button::cross, "Enter") + "   Select";
     const double y = start + body + .012*h, room = row.disc_note.empty() ? help : help / 2;
-    const double letters = h*.031*(long_help ? std::min(scale, 2.) : scale);
+    double letters = h*.031*(long_help ? std::min(scale, 2.) : scale);
+    // In a narrow window, leave room for the restart or resume note on the last line.
+    if (page_ == Page::picture) letters = std::min(letters, .076*inner);
     c.say(sentence, left + .012*h, y, inner - .024*h, room - .012*h, letters, answer_.empty() || listening_ ? paper : gold, Align::left, true);
     if (!row.disc_note.empty()) c.say(row.disc_note, left + .012*h, y + room, inner - .024*h, room - .012*h, letters, muted, Align::left, true);
     const double base = bottom - foot, small = h * .028 * std::min(scale, 1.8);

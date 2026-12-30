@@ -47,8 +47,8 @@ bool only_answers();    // the program has answered a question and there is noth
 void print(const std::string &text); // for a person at a prompt, for a script that reads it, or in a window for somebody who has neither
 bool somebody_plays();  // the same question before the options can be read, from the command line alone: nobody only if it asks for a test
 
-// Makes the folder of this start, with a name made from the date of Windows, and removes the oldest ones, but never `kept`.
-void make_session(Options &options, const std::filesystem::path &kept);
+// Makes the folder of this start, with a name made from the date of Windows, and removes the oldest ones, but never the replay source or a live save.
+void make_session(Options &options, const std::filesystem::path &kept, const std::filesystem::path &normal_cards = {});
 
 std::filesystem::path path_from(const std::string &utf8);
 std::string text_of(const std::filesystem::path &path); // UTF-8

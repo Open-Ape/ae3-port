@@ -14,12 +14,54 @@ namespace renderer {
 // The GS's registers by number. Index 0x00 to 0x62 is used.
 using Registers = std::array<std::uint64_t, 0x63>;
 
+// Only successful figure substitutions carry across lists of one picture.
+// Each independent replay starts empty, even when it borrows GS registers.
+struct FigureMask {
+    std::uint64_t frame = 0, drawn = 0;
+};
+
 class Packets {
 public:
     explicit Packets(Backend& backend) : backend_(backend) {}
-    // Between complete lists. A partial tag or transfer cannot start a private replay.
-    [[nodiscard]] bool complete() const {
-        return !tags_[0].left && !tags_[1].left && picture_data_.empty() && !points_.count && vertices_.empty();
+    // A partial tag or transfer cannot start a private replay. A scenery
+    // draw can borrow the state before the pending batch has been sent.
+    [[nodiscard]] bool can_fork() const {
+        return !tags_[0].left && !tags_[1].left && picture_data_.empty() && !points_.count;
+    }
+    [[nodiscard]] bool complete() const { return can_fork() && vertices_.empty(); }
+    [[nodiscard]] bool same_frame(const Frame& frame) const { return state_.frame == frame; }
+    void draw_scenery(Draw d) {
+        if (state_.frame != d.state.frame) return;
+        // Private colours need no GS transfer. Only flush a waiting
+        // palette when borrowing the live draw's indexed texture.
+        if (!d.scenery && d.state.texture.on) {
+            if (indices_.empty() || state_.texture != d.state.texture) return;
+            send_waiting();
+        }
+        d.scenery_only = true;
+        backend_.draw(d);
+    }
+    // Per-run state, never shared by two interpolated pictures. Only a
+    // successfully decoded figure can exclude its own coarse strips.
+    void begin_figure() { end_draw(); }
+    // An actor's layers may be sorted into separate lists. Keep the result
+    // through finish(), but never reuse the same slot in another frame.
+    void resume_figures(FigureMask mask) { figures_ = mask; }
+    [[nodiscard]] FigureMask figures() const { return figures_; }
+    void figure_ready(std::uint64_t frame, std::uint64_t bit, bool drawn) {
+        if (frame != figures_.frame) figures_ = {frame, 0};
+        if (drawn) figures_.drawn |= bit;
+        else figures_.drawn &= ~bit;
+    }
+    [[nodiscard]] bool figure_drawn(std::uint64_t frame, std::uint64_t bit) const {
+        return frame == figures_.frame && (figures_.drawn & bit) != 0;
+    }
+    void original_strip(std::uint64_t frame, std::uint64_t bit) {
+        const bool original = figure_drawn(frame, bit);
+        if (original != original_only_) {
+            end_draw();
+            original_only_ = original;
+        }
     }
     Packets(Backend& backend, const Packets& source);
 
@@ -123,6 +165,8 @@ private:
     static constexpr std::uint32_t no_block = ~0u;
     std::uint32_t palette_blocks_[2]{}; // CBP0 and CBP1: what a conditional palette load compares with
     Counts counts_;
+    FigureMask figures_;
+    bool original_only_ = false;
 };
 
 } // namespace renderer

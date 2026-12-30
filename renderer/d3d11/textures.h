@@ -39,6 +39,7 @@ struct Loaded {
 // colours. The card can filter it by itself.
 struct Finished {
     ComPtr<ID3D11ShaderResourceView> view;
+    bool reductions = false; // every smaller picture is a box reduction, with constant alpha throughout
     std::uint32_t lowest_alpha = 255, highest_alpha = 0;
     std::size_t bytes = 0;
     std::uint64_t last_use = 0;
@@ -73,6 +74,7 @@ public:
     [[nodiscard]] const Finished* finished(Loaded& t, std::span<Loaded* const> smaller, const std::array<std::uint32_t, 256>* colours, std::uint64_t palette,
                                            const AlphaExpansion& alpha, bool needed = false);
     // If there is still too much, and nothing new comes that would take its place, a few go that no field has used for a second.
+    const Finished& scenery(const SceneryImage& image);
     void field_ends();
     void invalidate_places() { placed_.each([](Loaded& t) { t.time = 0; }); }
     [[nodiscard]] Direct3D11::Kept::Group kept() const { // those on the card

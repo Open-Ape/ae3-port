@@ -58,13 +58,60 @@ void Speed::field_ends()
 {
     ended_ = now();
     cycles_at_end_ = cycles_of_thread();
+    since_ = ended_;
+    longest_ = 0;
+    slowest_ = "none";
+    cost_ = {};
+    picture_ = 0;
     show_ = 0;
     paused_ = 0;
 }
 
+void Speed::step(const char *name)
+{
+    if (!into_log_ || menu_began_) return;
+    const auto current = now() - paused_;
+    if (current - since_ > longest_) {
+        longest_ = current - since_;
+        slowest_ = name;
+    }
+    since_ = current;
+}
+
 void Speed::menu(bool opened)
 {
-    paused_ = opened ? now() : now() - paused_;
+    if (opened) menu_began_ = now();
+    else if (menu_began_) {
+        paused_ += now() - menu_began_;
+        menu_began_ = 0;
+    }
+}
+
+void Speed::drawing(std::uint64_t field, const renderer::DrawingCost &cost, bool standalone)
+{
+    if (!into_log_) return;
+    // The pause menu and the last drain have no matching call to shown().
+    if (standalone || menu_began_) return display_times(field, cost, true);
+    picture_ = field;
+    cost_ = cost;
+}
+
+void Speed::display_times(std::uint64_t picture, const renderer::DrawingCost &cost, bool standalone) const
+{
+    using Cost = renderer::DrawingCost;
+    Cost::Clock::duration total{};
+    for (auto span : cost.times) total += span;
+    if ((standalone || show_ < 50) && total < std::chrono::milliseconds(50)) return;
+    // These intervals are exclusive. GPU execution of the texture filters
+    // is part of the card's overall time, not the CPU mip checks here.
+    tell("Display timings field %llu, picture %llu (ms): handoff %.2f, longest %s %.2f, frame wait %.2f, "
+         "resize %.2f, queue depth %.2f, GPU wait %.2f, prepare lists %.2f, submit %.2f, Present %.2f, "
+         "pipeline %.2f, texture %.2f, sharpen mip checks %.2f, upload %.2f, extra pictures %.2f",
+         hardware.fields(), static_cast<unsigned long long>(picture), standalone ? 0.0 : show_,
+         standalone ? "separate picture" : slowest_, standalone ? 0.0 : milliseconds(longest_),
+         cost.ms(Cost::wait), cost.ms(Cost::resize), cost.ms(Cost::latency), cost.ms(Cost::idle),
+         cost.ms(Cost::prepare), cost.ms(Cost::submit), cost.ms(Cost::present), cost.ms(Cost::pipeline),
+         cost.ms(Cost::texture), cost.ms(Cost::sharpening), cost.ms(Cost::upload), cost.ms(Cost::extra));
 }
 
 void Speed::other_threads(std::int64_t lists, std::int64_t drawing, std::uint64_t read_backs)
@@ -79,6 +126,7 @@ void Speed::shown(bool has_picture, std::optional<bool> late)
     show_ = milliseconds(now() - ended_ - paused_);
     has_picture_ = has_picture;
     late_ = late;
+    if (into_log_) display_times(picture_, cost_, false);
 }
 
 void Speed::field_starts()
@@ -91,9 +139,14 @@ void Speed::field_starts()
         const double work = milliseconds(ended_ - last), whole = work + show_, field_time = 1000 * PictureClock::seconds_of_a_field();
         // Keep individual overruns beside the archive opens in the play log.
         // Exclude pacing sleeps and keep wall time out of deterministic test logs.
-        if (into_log_ && whole >= field_time && part_.overruns++ < 12) {
-            tell("Slow field %llu: %.2f ms work, %.2f ms submitting lists, %.2f ms presenting, %llu GPU readbacks",
-                 hardware.fields(), work, milliseconds(lists - lists_), show_, read_backs_now_ - read_backs_);
+        if (into_log_ && whole >= field_time) {
+            const auto most = cost_.longest();
+            tell("Slow field %llu: %.2f ms work, %.2f ms submitting lists, %.2f ms presenting, %llu GPU readbacks"
+                 ", longest handoff %s %.2f ms, picture %llu longest %s %.2f ms (wait %.2f, resize %.2f, depth %.2f, present %.2f ms)",
+                 hardware.fields(), work, milliseconds(lists - lists_), show_, read_backs_now_ - read_backs_,
+                 slowest_, milliseconds(longest_), static_cast<unsigned long long>(picture_),
+                 renderer::DrawingCost::names[most], cost_.ms(most), cost_.ms(renderer::DrawingCost::wait),
+                 cost_.ms(renderer::DrawingCost::resize), cost_.ms(renderer::DrawingCost::latency), cost_.ms(renderer::DrawingCost::present));
         }
         recent_ = recent_ == 0 ? whole : recent_ + (whole - recent_) / 40;
         for (Part *p : {&part_, &all_}) {

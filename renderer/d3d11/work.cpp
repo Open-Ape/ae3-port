@@ -1,3 +1,4 @@
+#include "../drawing_cost.h"
 #include "work.h"
 
 #include "bytes.h"
@@ -26,6 +27,32 @@ namespace {
     DXGI_ADAPTER_DESC description{};
     return SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) && SUCCEEDED(dxgi->GetAdapter(&adapter)) &&
            SUCCEEDED(adapter->GetDesc(&description)) && description.VendorId == 0x8086;
+}
+
+// The three transparent passes on a pushable crate use the same four hand
+// panels. Each panel has a strip of six triangles and two closing triangles
+// at its ends. The strips repeat positions with fresh vertex indices.
+[[nodiscard]] bool hand_marks(const Draw& d) {
+    const auto& s = d.state;
+    const auto& t = s.texture;
+    if (d.indices.size() != 96 || d.vertices.size() != 54 || d.path != Path::program || d.scenery_only ||
+        s.frame.page != 0 || s.frame.width64 != 8 || s.depth.test != DepthTest::greater_equal ||
+        !s.blend.on || s.alpha_test.compare != Compare::never ||
+        (s.alpha_test.fail != AlphaFail::colour_only && s.alpha_test.fail != AlphaFail::rgb_only) ||
+        !t.on || !t.use_alpha || t.format != Format::P4 || t.levels ||
+        !((t.log2_width == 7 && t.log2_height == 7) || (t.log2_width == 6 && t.log2_height == 5))) return false;
+    for (std::size_t face = 0; face < 96; face += 24) {
+        const auto same = [&](unsigned a, unsigned b) {
+            const auto& x = d.vertices[d.indices[face + a]];
+            const auto& y = d.vertices[d.indices[face + b]];
+            return x.x == y.x && x.y == y.y && x.z == y.z;
+        };
+        if (!same(18, 17) || !same(19, 15) || !same(20, 9)) return false;
+        // The last panel starts its closing triangle at a different corner.
+        if (!(same(21, 8) && same(22, 0) && same(23, 2)) &&
+            !(same(21, 0) && same(22, 2) && same(23, 8))) return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -81,7 +108,8 @@ void Direct3D11::Work::draw(const Draw& d) {
     const auto& t = s.texture;
     const bool textured = t.on && (triangles || d.kind == Kind::sprites); // the console model draws lines without
     if (textured) {
-        texture = texels_.find(t, vertices, indices, d.kind == Kind::sprites, c);
+        texture = texels_.find(t, vertices, indices, d.kind == Kind::sprites, c, d.scenery.get());
+        if (d.scenery && !texture.view) return;
         const auto from = texture.highest_alpha;
         if (t.use_alpha)
             lowest_alpha = std::min(255u, t.combine == Combine::modulate    ? texture.lowest_alpha * lowest_alpha >> 7
@@ -211,9 +239,17 @@ void Direct3D11::Work::draw(const Draw& d) {
     // with what is below them, and beside a region of a texture, or a picture that the card has drawn, lies something else.
     const bool solid_pixels = plan.target == TargetFactor::zero && steps.size() == 1 && steps.front().pixels == Pixels::all &&
                               (texture.lowest_alpha >= 0x80 || !t.use_alpha);
-    const bool filter = slanted && plain && solid_pixels && triangles && d.path == Path::program && !texture.target &&
-                        t.u.mode <= Wrap::clamp && t.v.mode <= Wrap::clamp;
+    const bool surface = plain && solid_pixels && triangles && d.path == Path::program && !texture.target &&
+                         t.u.mode <= Wrap::clamp && t.v.mode <= Wrap::clamp;
+    const bool filter = slanted && surface;
     c.ordinary = filter ? slanted : ordinary;
+
+    // The game copies its 512-wide draw buffer at page zero to the display
+    // (DrawingThread::draw). Leave other destinations and small views alone.
+    if (farther && surface && tests_depth && texture.reductions && !texture.of_a_mod &&
+        s.frame.page == 0 && s.frame.width64 == 8 && s.frame.format == Format::C32 &&
+        (s.scissor == Scissor{0, 0, 511, 447} || s.scissor == Scissor{0, 0, 511, 511}))
+        c.last_level = 0;
 
     // One run of triangles, or several if they cover each other and need to see what the ones before have done
     std::vector<std::pair<UINT, UINT>> runs{{0, static_cast<UINT>(indices.size())}};
@@ -232,7 +268,17 @@ void Direct3D11::Work::draw(const Draw& d) {
     }
 
     UINT first_index;
-    const auto first_vertex = pipeline.add_vertices(vertices.data(), static_cast<UINT>(vertices.size()), sizeof(Vertex));
+    const auto* send = vertices.data();
+    if ((slanted || farther) && triangles && hand_marks(d)) {
+        // The board and the mark round their depths separately. Allow two
+        // depth units in the player's upload only. This pass tests depth
+        // without writing it, so the board still hides the far-side marks.
+        auto& raised = shapes_.vertices;
+        raised.assign(vertices.begin(), vertices.end());
+        for (auto& v : raised) v.z = std::min(v.z, UINT32_MAX - 2) + 2;
+        send = raised.data();
+    }
+    const auto first_vertex = pipeline.add_vertices(send, static_cast<UINT>(vertices.size()), sizeof(Vertex));
     auto* to = pipeline.begin_indices(static_cast<UINT>(indices.size()), first_index);
     // Direct3D takes the colour of a flat triangle from its first corner, the GS from its last.
     for (std::size_t i = 0; i + 3 <= indices.size(); i += 3) to[i] = indices[i + 2], to[i + 1] = indices[i], to[i + 2] = indices[i + 1];
@@ -366,6 +412,7 @@ std::vector<std::uint8_t> Direct3D11::Work::finish_download() {
     auto result = pipeline.context->Map(download_.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
     if (result == DXGI_ERROR_WAS_STILL_DRAWING) {
         ++counts.read_backs;
+        DrawingStep timing(DrawingCost::idle);
         result = pipeline.context->Map(download_.Get(), 0, D3D11_MAP_READ, 0, &mapped);
     }
     check(result, pipeline.device.Get(), "Map");

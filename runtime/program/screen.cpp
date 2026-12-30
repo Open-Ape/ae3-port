@@ -42,8 +42,11 @@ renderer::Image read_back(ID3D11Device *device, ID3D11Texture2D *texture)
     if (FAILED(device->CreateTexture2D(&form, nullptr, &copy)))
         fails("the graphics card has no memory for a copy of the picture");
     context->CopyResource(copy.Get(), texture);
-    if (FAILED(context->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &bytes)))
-        fails("the picture cannot be read back from the graphics card");
+    {
+        renderer::DrawingStep waiting(renderer::DrawingCost::idle);
+        if (FAILED(context->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &bytes)))
+            fails("the picture cannot be read back from the graphics card");
+    }
     renderer::Image image{form.Width, form.Height, std::vector<std::uint8_t>(std::size_t{form.Width} * form.Height * 4)};
     for (std::uint32_t y = 0; y < form.Height; y++)
         std::memcpy(&image.rgba[std::size_t{y} * form.Width * 4], static_cast<const std::uint8_t *>(bytes.pData) + std::size_t{y} * bytes.RowPitch, form.Width * 4);
@@ -126,18 +129,27 @@ Screen::Screen(const Options &options) : parts_(std::make_unique<Parts>(options)
 {
     if (!options.pictures.empty())
         std::filesystem::create_directories(options.pictures);
-    parts_->drawing.run([this] {
+    double setup = 0;
+    parts_->drawing.run([this, &setup] {
+        const double start = renderer::Presenter::now();
         parts_->card.make_device(false);
+        setup = renderer::Presenter::now() - start;
+        renderer::DrawingStep::finish(); // device setup precedes the first picture
         parts_->drawing.around = [&p = *parts_](bool begins) {
             if (p.card.backend)
                 begins ? p.card.load.work_begins(p.card.presenter->device()) : p.card.load.work_ends();
         };
         parts_->drawing.rests = [&p = *parts_] { p.card.load.no_more_work(); };
     });
+    if (!options.hidden && setup >= 0.050)
+        tell("The graphics device took %.2f ms to start", setup * 1000);
     graphics.use(parts_->drawing, [jacket = options.kei_jacket](std::span<std::uint8_t> data, renderer::Packets &packets) {
         return std::make_unique<renderer::VectorPrograms>(std::span<const std::uint8_t>(), data, packets, jacket);
     }, false); // with a thread: field() calls reach()
     parts_->extra.start(options);
+    if (options.see_farther && options.jumps) parts_->distance.start(*options.jumps);
+    if (parts_->distance.active()) tell("See farther on at field 0");
+    if (options.drew_farther) options.drew_farther(0, parts_->distance.active());
     hardware.on_field([this] { field(); });
 }
 Screen::~Screen()
@@ -155,7 +167,10 @@ Screen::~Screen()
         if (const auto problem = graphics.settle()) // no list draws from here on
             std::rethrow_exception(problem);
     });
-    said([this] { parts_->drawing.run([] {}); }); // and the last picture is on its way, with the times that are told below
+    said([this] {
+        parts_->drawing.run([] {}); // all the last picture's commands have finished
+        collect_times(parts_->game.asked_count, true);
+    });
     parts_->extra.report();
     if (const Parts &p = *parts_; p.card.card_fields)
         tell("The graphics card has worked %.2f ms for a field, the longest %.1f, at the end with %u times the game's resolution", p.card.card_time / static_cast<double>(p.card.card_fields) * 1000,
@@ -164,6 +179,7 @@ Screen::~Screen()
 
 void Screen::stop_observing()
 {
+    parts_->distance.stop();
     if (parts_->extra.between) parts_->extra.between->observe(false);
 }
 bool Screen::closed() const { return parts_->window.closed() || parts_->both.closing || start_again(); }
@@ -174,13 +190,23 @@ void Screen::set_look(const renderer::Look &look)
 {
     graphics.post([&p = *parts_, look] { p.drawing.later([&p, look] { p.card.look = look; }); });
 }
-void Screen::set_slanted(bool on)
+void Screen::set_scenery(bool slanted, bool farther)
 {
-    graphics.post([&p = *parts_, on] {
-        p.drawing.later([&p, on] {
-            p.card.slanted = on;
+    // Change the scene observer on the game thread. Queue the matching
+    // display change between the same two lists as a change of detail.
+    auto &p = *parts_;
+    const bool was_active = p.distance.active();
+    p.game.asked_farther = farther;
+    if (!farther) p.distance.stop();
+    else if (p.options.jumps && !p.distance.active()) p.distance.start(*p.options.jumps);
+    if (was_active != p.distance.active())
+        tell("See farther %s at field %llu", p.distance.active() ? "on" : "off", hardware.fields());
+    graphics.post([&p, slanted, farther] {
+        p.drawing.later([&p, slanted, farther] {
+            p.card.slanted = slanted;
+            p.card.farther = farther;
             if (p.card.backend)
-                p.card.backend->set_slanted(on ? Card::finest_ground : 0);
+                p.card.backend->set_slanted(slanted ? Card::finest_ground : 0, farther);
         });
     });
 }
@@ -218,7 +244,7 @@ void Screen::draw(bool shows, bool late, const std::array<std::uint64_t, 15> &r,
             }
             if (p.card.requested)
                 return;
-            p.card.fineness.draws_twice(p.extra.between && p.both.refresh < 1.0 / 110); // where more pictures are to come
+            p.card.fineness.pictures(p.extra.between ? renderer::ExtraRate::budget(p.both.refresh, p.extra.limit) : 1);
             p.card.fineness.done(earlier);
             if (again)
                 return;
@@ -246,16 +272,16 @@ void Screen::draw(bool shows, bool late, const std::array<std::uint64_t, 15> &r,
                 p.card.backend->capture(display, surface.view, surface.picture);
                 p.keep(p.card.presenter->device(), surface.texture, file, file.parent_path() == p.options.marks);
             }
-            if (saves && p.card.look.usual() && !p.card.slanted)
+            if (saves && p.card.can_show_capture())
                 p.card.backend->not_shown(); // the clean picture is already on the surface
             else if (again)
                 p.card.backend->show_again(display, surface.view, surface.picture, p.card.look);
             else
                 p.card.backend->show(display, surface.view, surface.picture, p.card.look);
             if (const std::string problem = p.card.backend->slanted_problem(); !problem.empty()) {
-                p.card.slanted = false; // until the player asks for it again
+                p.card.slanted = p.card.farther = false; // keep the fallback through changes of resolution
                 p.both.refuses_slanted = true;
-                tell("The card cannot draw smoother ground as well, so it is off now: %s", problem.c_str());
+                tell("The card could not keep the extra picture for display: %s", problem.c_str());
             }
         }
         else if (saves) // the black screen before the first picture
@@ -278,11 +304,12 @@ void Screen::show_later(std::function<void()> work)
 {
     Parts &p = *parts_;
     Parts::Game::Asked &place = p.game.asked[p.game.asked_count++ % p.game.asked.size()];
+    place.field = hardware.fields();
     place.ticket = graphics.post([&p, &place, work = std::move(work)] {
         place.work = p.drawing.later([&p, work] {
             work();
             p.both.done_count++;
-        });
+        }, &place.cost);
     });
 }
 
@@ -294,7 +321,21 @@ void Screen::wait_for_all_but(std::size_t pictures)
         return;
     const Parts::Game::Asked &place = p.game.asked[(p.game.asked_count - pictures - 1) % p.game.asked.size()];
     graphics.reach(place.ticket);
+    speed.step("picture lists");
     p.drawing.wait_for(place.work);
+    speed.step("previous picture");
+    collect_times(p.game.asked_count - pictures);
+}
+
+// Each completed picture is read only after the wait for that work or a
+// later one. A change of queue depth can collect zero or two at once.
+void Screen::collect_times(std::uint64_t through, bool final)
+{
+    auto &game = parts_->game;
+    while (game.collected < through) {
+        const auto &place = game.asked[game.collected++ % game.asked.size()];
+        speed.drawing(place.field, place.cost, final || game.collected != through);
+    }
 }
 
 void Screen::set_title(const wchar_t *more) { parts_->window.set_title(std::wstring(Parts::title) + L" - " + more); }
@@ -332,6 +373,7 @@ void Screen::field()
     // The lists of the field before have to be done now. In every field, also where none is shown, because here the game hears of messages from
     // vector programs: that must not depend on how fast this PC is.
     graphics.reach(p.game.field_end);
+    speed.step("previous lists");
     hardware.take_messages();
     p.game.field_end = graphics.posted();
     if (p.extra.between && p.extra.between->observing()) p.extra.between->next_field();
@@ -356,6 +398,13 @@ void Screen::field()
     }
     if (p.options.menu_input)
         wait_for_menu();
+    speed.step("menu and controllers");
+    if (p.options.recorded_distance && p.options.player) {
+        const auto &player = *p.options.player;
+        const bool farther = p.options.recorded_distance(field, player.see_farther);
+        if (farther != p.game.asked_farther) set_scenery(player.slanted, farther);
+        if (p.options.drew_farther) p.options.drew_farther(field, p.distance.active());
+    }
     if (closed())
         throw std::runtime_error("the window has been closed");
     if (p.options.lose_card_at && field == p.options.lose_card_at)
@@ -393,7 +442,9 @@ void Screen::field()
         p.game.menu.say("Press a button to go on.");
         end(true);
         wait_for_all_but(0);
+        speed.menu(true);
         wait_for_player();
+        speed.menu(false);
         p.window.menu(false, p.game.menu.values); // no key from the automatic replay counts here
     }
     // A pointer to the presenter is kept only for a moment: while there is one, a new device gets no swap chain for the window.
@@ -403,6 +454,7 @@ void Screen::field()
             presenter->screens_changed();
         p.both.refresh = refresh = presenter->refresh();
     }
+    speed.step("display lookup");
     if (p.both.new_device.exchange(false))
         p.game.pacer.restart();
     if (p.game.due)
@@ -417,14 +469,20 @@ void Screen::field()
     const bool shows = saves || (wanted && (!p.both.reserve.takes_one() || (p.extra.between && p.extra.between->observing())));
     if (shows) p.game.next_show = done + (p.game.pace ? std::max(refresh, 1. / 30) : refresh);
     end(shows);
-    wait_for_all_but(1); // the picture before has to be on its way: never more than one behind
+    speed.step("plan and queue");
+    wait_for_all_but(1);
     speed.shown(shows, late);
     while (p.game.pace && !p.game.due) {
         if (p.window.closed())
             throw std::runtime_error("the window has been closed");
         try {
             if (const auto presenter = p.game.presenter_now()) {
-                p.game.due = p.game.pacer.due(p.game.due_since = presenter->wait_for_refresh(false), refresh);
+                const double start = renderer::Presenter::now();
+                p.game.due_since = presenter->wait_for_refresh(false);
+                const double elapsed = renderer::Presenter::now() - start;
+                if (elapsed >= 0.050)
+                    tell("Field %llu waited %.2f ms for refresh", static_cast<unsigned long long>(field), elapsed * 1000);
+                p.game.due = p.game.pacer.due(p.game.due_since, refresh);
                 continue;
             }
         } catch (const renderer::DeviceLost &) { // the drawing thread notices as well, at its next picture

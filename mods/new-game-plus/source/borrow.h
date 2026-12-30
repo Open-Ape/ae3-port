@@ -17,11 +17,13 @@ struct Source {
     const char *path, *unpacked, *directory, *file;
     u32 count;
     s32 space;                       /* free bytes without which nothing is tried */
-    struct Part parts[40];
+    struct Part parts[43];
     int keep;                        /* for an area that is entered all the time: read once, and kept outside the memory of the game */
 };
 extern const struct Source charger_crank;
-extern const struct Source dance, plates, blue_phone, tank_vehicle, tank_gate, hero_wheel, hero_crank,
+extern const struct Source captain_signal, pirate_blade, shovel;
+extern const struct Source director;
+extern const struct Source dress, dance, film_crew, audience_clothes, plates, blue_phone, tank_vehicle, tank_gate, hero_wheel, hero_crank,
                            twins_light, twins_goods, bath_machine, factory_machine;
 int can_borrow(const struct Source *source);  /* there is such a file */
 void give_back(const struct Source *source);

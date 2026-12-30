@@ -188,6 +188,7 @@ void every_state() // of a mod, and of the player's list
     write_code(folder, "mods/code-and-more/code", "around.o", map);
     folder.write("mods/not-with-fits/mod.json", json_for("not-with-fits", ", \"not_with\": [\"fits\"]"));
     folder.write("port/mods/ours/mod.json", json_for("ours"));
+    folder.write("port/manifest.json", R"({"files":[{"path":"mods/ours/mod.json"}]})");
     folder.write("port/mods/ours/files/a", "a");
     folder.write(
         "mods/list.json",
@@ -465,10 +466,10 @@ void in_common()
 {
     GameMap map = game_for_code();
     const Folder folder;
-    const Wish wish{.on = true, .players = folder.path / "mods", .ours = folder.path / "ours", .single = {}, .without = {},
-                    .release = "SCUS_975.01", .port_version = "0.1.4"};
+    Wish wish{.on = true, .players = folder.path / "mods", .ours = folder.path / "ours", .single = {}, .without = {},
+              .release = "SCUS_975.01", .port_version = "0.1.4"};
     const std::string texture = std::string(32, 'a') + "-64x64-t8";
-    for (const std::string id : {"high", "low", "lowest"}) { // the port's own, so nobody has to allow their code
+    for (const std::string id : {"high", "low", "lowest"}) {
         const std::string its = "ours/" + id + "/";
         folder.write(its + "mod.json", json_for(id));
         std::vector<std::string> addresses{"00200100", "00200104", "00200108", "0020010C", "00200110", "00200114"};
@@ -484,6 +485,9 @@ void in_common()
         if (id != "lowest")
             write_code(folder, its + "code", "small_results.o", map); // takes the place of four functions
     }
+    for (const JsonText &line : lines_of(check_mods(wish, "json", "cards", &map)))
+        if (line.find("id"))
+            wish.allowed_code[text_in(line, "id")] = text_in(line, "code_sum");
     folder.write("mods/list.json", R"({ "format": 1, "mods": [{ "id": "high", "on": true }, { "id": "low", "on": true }, { "id": "lowest", "on": true }] })");
 
     const auto lines = lines_of(check_mods(wish, "json", "cards", &map));
@@ -535,6 +539,7 @@ void the_program()
     const fs::path name = L"\u00e4 \u30b5\u30eb", play = folder.path / name, mods = play / "mods"; // letters that no language of Windows has together
     const fs::path program = folder.path / "port/the program.exe"; // a copy, because the mods that come with it lie beside it
     folder.write("port/mods/golden/mod.json", json_for("golden"));
+    folder.write("port/manifest.json", R"({"files":[{"path":"mods/golden/mod.json"}]})");
     fs::copy_file(argument("program"), program);
     folder.write(name / "mods/one/mod.json", json_for("one", ", \"changes\": \"progress\""));
     folder.write(name / "mods/two/mod.json", json_for("two"));

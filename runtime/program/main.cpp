@@ -4,6 +4,7 @@
 #include "clock.h"
 #include "coverage.h"
 #include "ending.h"
+#include "distance.h"
 #include "faults.h"
 #include "first_start.h"
 #include "frame_rate.h"
@@ -153,10 +154,14 @@ int play(std::shared_ptr<void> &again)
     ending.with_mods([&] { replacements = pictures_of_mods(); });
     std::optional<Pictures> pictures;
     std::optional<Screen> screen;
+    Distance without_window;
+    const auto distance = [&](std::uint64_t field, bool wanted) { return world.farther(field, wanted); };
     if (options.draw == "slow")
         pictures.emplace(options.pictures.empty() ? "pictures" : options.pictures, options.every);
     else if (options.draw != "none")
-        screen.emplace(Screen::Options{.hidden = options.draw == "hidden", .kei_jacket = options.settings.kei_jacket, .pal = release.pal,
+        screen.emplace(Screen::Options{.hidden = options.draw == "hidden", .kei_jacket = options.settings.kei_jacket && release.program != japanese,
+                                       .see_farther = distance(0, player.see_farther), .recorded_distance = distance,
+                                       .drew_farther = [&](std::uint64_t f, bool on) { world.drew_farther(f, on); }, .pal = release.pal,
                                        .screen_size = map.places.here(0x00649DC8),
                                        .pictures = options.pictures, .every = options.every, .from = options.pictures_from,
                                        .scale = options.draw == "hidden" && !options.settings.scale ? 3 : options.settings.scale,
@@ -188,6 +193,22 @@ int play(std::shared_ptr<void> &again)
                                        .pressed = [&pads] { return pads && (pads->read(0).buttons || pads->read(1).buttons); },
                                        .replacements = replacements, .jumps = &*jumps,
                                        .second_half_of_film = frame_rate::second_half_of_film});
+    if (!screen) {
+        // The software renderer and a run without a display follow the
+        // recording too. Neither turns the option on for an ordinary test.
+        const auto follow = [&] {
+            const auto field = hardware.fields();
+            const bool on = distance(field, false);
+            if (!on) without_window.stop();
+            else if (!without_window.active()) without_window.start(*jumps);
+            world.drew_farther(field, without_window.active());
+        };
+        follow();
+        hardware.on_field([&, follow] {
+            if (pictures) pictures->field();
+            follow();
+        });
+    }
     ending.window = screen ? &*screen : nullptr;
     speed.into_log(options.plays());
     watch_loops();
@@ -215,6 +236,10 @@ int play(std::shared_ptr<void> &again)
     stop_watching_loops();
     if (screen)
         screen->stop_observing();
+    if (!screen) {
+        hardware.on_field({});
+        without_window.stop();
+    }
     ending.report(map, speaker ? &*speaker : nullptr, pads ? &*pads : nullptr);
     ending.window = nullptr;
     if (screen && screen->start_again()) again = screen->keep_window();

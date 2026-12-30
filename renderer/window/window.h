@@ -78,6 +78,7 @@ private:
     };
     struct Frame { // how much the frame adds, and how much room the screen has for both
         int width, height, most_width, most_height;
+        [[nodiscard]] std::pair<int, int> fit(double inside_width, double inside_height) const;
     };
     [[nodiscard]] Place ordinary() const;
     [[nodiscard]] Frame frame() const;

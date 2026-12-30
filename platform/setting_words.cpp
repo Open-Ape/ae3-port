@@ -47,6 +47,10 @@ std::string SettingWord::value(const Settings& settings) const {
 }
 
 std::string_view SettingWord::choice_label(std::string_view choice) const {
+    if (name == "see_farther") {
+        if (choice == "no") return "Original (PS2)";
+        if (choice == "yes") return "Full detail";
+    }
     if (name == "fps") {
         if (choice == "original") return "As on the PS2";
         if (choice == "screen") return "As fast as the screen";
@@ -63,46 +67,48 @@ std::span<const SettingWord> setting_words() {
             {"picture", "width", "Window width", "How wide the window is, without its frame.", "number", &Settings::width, 160, 16384},
             {"picture", "height", "Window height", "How high the window is, without its frame.", "number", &Settings::height, 120, 16384},
             {"picture", "full_screen", "Full screen", "The game fills the whole screen. Alt+Enter does the same.", "tick", &Settings::full_screen},
-            {"picture", "scale", "Detail", "How fine the picture is. 1x is as on the console, Auto suits your PC.",
+            {"picture", "scale", "Detail", "1x matches the PS2. Auto picks a detail level for your PC.",
              "choice", &Settings::scale, 0, 0, {"auto", "1", "2", "3", "4", "5", "6", "7", "8"}, "next picture"},
-            {"picture", "slanted", "Smoother ground", "Thin lines far away flicker less, above all with Detail 1x or 2x. It draws everything twice.",
+            {"picture", "slanted", "Smoother ground", "Reduces flicker on distant lines, especially at 1x or 2x. Draws each frame twice.",
              "tick", &Settings::slanted, 0, 0, {}, "next picture"},
-            {"picture", "brightness", "Brightness", "Makes the picture lighter or darker. 100 is as usual.", "number", &Settings::brightness, 0, 200},
-            {"picture", "contrast", "Contrast", "The difference between light and dark. 100 is as usual.", "number", &Settings::contrast, 0, 200},
-            {"picture", "colour", "Color strength", "From black and white at 0 to strong colors at 200. 100 is as usual.", "number", &Settings::colour, 0, 200},
+            {"picture", "brightness", "Brightness", "Makes the picture lighter or darker. The default is 100.", "number", &Settings::brightness, 0, 200},
+            {"picture", "contrast", "Contrast", "The difference between light and dark. The default is 100.", "number", &Settings::contrast, 0, 200},
+            {"picture", "colour", "Color strength", "From black and white at 0 to strong colors at 200. The default is 100.", "number", &Settings::colour, 0, 200},
             {"picture", "television", "Television look",
-             "Soft, with lines, or curved as well. Lines need a picture 1344 pixels high, 1536 in the European version.",
+             "Soften the picture, add scanlines or curve the screen. Scanlines need 1344 pixels of height, 1536 in Europe.",
              "choice", &Settings::television, 0, 0, {"none", "soft", "lines", "curved"}},
             {"picture", "fps", "Frames per second", "60 for all discs. Higher rates add pictures between steps. European game slow? Try As on the PS2.",
              "choice", &Settings::fps, 0, 0, {std::begin(frame_rates), std::end(frame_rates)}, "next start"},
-            {"picture", "kei_jacket", "Lift Kei's jacket (trial)", "His knees no longer come through it. The Japanese version stays as it is.",
+            {"picture", "see_farther", "See farther", "Original (PS2) keeps the original drawing distance. Full detail shows distant models more clearly and uses more video memory.",
+             "choice", &Settings::see_farther, 0, 0, {"no", "yes"}, "next picture"},
+            {"picture", "kei_jacket", "Kei's jacket fix", "Keeps his knees and undershirt from poking through in most poses. No change on the Japanese disc.",
              "tick", &Settings::kei_jacket, 0, 0, {}, "next start"},
-            {"picture", "card", "Graphics card", "Give part of a name or processor (slow). Automatic takes the fastest.",
+            {"picture", "card", "Graphics card", "Choose a card or the processor (slow). In the settings file, part of a card name works too.",
              "text", &Settings::card, 0, 0, {}, "next start"},
-            {"picture", "show_speed", "Show speed", "Shows the speed of the game in the title of the window. Not to be seen in full screen.",
+            {"picture", "show_speed", "Show speed", "Shows the game speed in the title bar. Not visible in full screen.",
              "tick", &Settings::show_speed},
 
-            {"controllers", "player1", "Player 1", "Automatic takes the controller that is used first.",
+            {"controllers", "player1", "Player 1", "Automatic picks the first controller you use.",
              "device", &Settings::player1, 0, 0, {"automatic", "none"}},
-            {"controllers", "player2", "Player 2", "Automatic takes the next controller that is used.",
+            {"controllers", "player2", "Player 2", "Automatic picks the next controller you use.",
              "device", &Settings::player2, 0, 0, {"automatic", "none"}},
-            {"controllers", "stick", "Stick response", "Direct: the game feels the smallest tilt. Original: as on the console.",
+            {"controllers", "stick", "Stick response", "Direct has a smaller dead zone. Original matches the PS2.",
              "choice", &Settings::stick, 0, 0, {"original", "direct"}},
             {"controllers", "trigger", "Trigger point", "How far you have to pull a trigger before it counts.", "number", &Settings::trigger, 1, 255},
-            {"controllers", "rumble", "Vibration", "How strongly the controller shakes. At 0 it does not.", "number", &Settings::rumble, 0, 100},
+            {"controllers", "rumble", "Vibration", "Sets vibration strength. Use 0 to turn it off.", "number", &Settings::rumble, 0, 100},
             {"controllers", "swap_sticks", "Swap sticks", "The left and the right stick change places.", "tick", &Settings::swap_sticks},
-            {"controllers", "dpad_stick", "Directional buttons", "They change places with one of the sticks.",
+            {"controllers", "dpad_stick", "Directional buttons", "Swap the directional buttons with the left or right stick.",
              "choice", &Settings::dpad_stick, 0, 0, {"none", "left", "right"}},
             {"controllers", "in_background", "Play in the background", "Controllers also work while another program is in front.",
              "tick", &Settings::controllers_in_background},
 
             {"speed", "key", "Fast forward", "Hold this key and the game runs faster.", "key", &Settings::speed_key},
-            {"speed", "fast", "Fast speed", "How fast it runs then. Unlimited is as fast as your PC can.",
+            {"speed", "fast", "Fast speed", "Choose the fast-forward speed. Unlimited runs as fast as your PC allows.",
              "choice", &Settings::fast, 0, 0, {"2", "4", "unlimited"}},
-            {"speed", "sound", "Sound at other speeds", "Off: no sound while the game runs faster or slower.", "tick", &Settings::speed_sound},
+            {"speed", "sound", "Sound at other speeds", "Turn this off to mute the game when it runs faster or slower.", "tick", &Settings::speed_sound},
 
             {"menu", "key", "Menu key", "This key opens and closes the port's menu.", "key", &Settings::menu_key, 0, 0, {}, "at once", true},
-            {"menu", "text_size", "Text size", "How large the words in the port's menu are.", "number", &Settings::text_size, 100, 300},
+            {"menu", "text_size", "Text size", "Changes the text size in the port's menu.", "number", &Settings::text_size, 100, 300},
             {"menu", "button", "Menu button", "Automatic: click the touchpad. If there is none or the game uses it, press both sticks for a second.",
              "choice", &Settings::menu_button, 0, 0, {"automatic", "sticks", "none"}},
         };
@@ -112,16 +118,16 @@ std::span<const SettingWord> setting_words() {
         struct Word { std::string_view label, sentence; };
         constexpr std::string_view turn = "Turns the camera. The game's menus need it as well.", gadget = "Picks a gadget.",
                                    both = "Picks a gadget. The game's menus need it as well.", walk = "Walks this way.",
-                                   swing = "Uses your gadget. It goes this way.";
+                                   swing = "Aims and uses your gadget.";
         constexpr Word actions[] = {
             {"Cross", both}, {"Circle", both}, {"Square", gadget}, {"Triangle", gadget}, {"Up", turn}, {"Down", turn}, {"Left", turn}, {"Right", turn},
             {"L1", "Puts the camera behind you."}, {"R1", "Jumps."},
-            {"L2", "Starts a transformation. Before you have one, you look through your own eyes."}, {"R2", "Jumps, like R1."},
-            {"L3", "Lies down and crawls. It counts as long as you hold it."}, {"R3", "Some gadgets need it. With the slingshot it changes the shots."},
-            {"Start", "Pauses the game."}, {"Select", "Opens your gadgets. There you choose which button has which one."},
+            {"L2", "Starts a transformation. Until you unlock one, switches to first-person view."}, {"R2", "Jumps, like R1."},
+            {"L3", "Hold to lie down and crawl."}, {"R3", "Changes slingshot ammo. Some other gadgets use it too."},
+            {"Start", "Pauses the game."}, {"Select", "Opens the gadget menu. Assign a gadget to each button."},
             {"Left stick up", walk}, {"Left stick down", walk}, {"Left stick left", walk}, {"Left stick right", walk},
             {"Right stick up", swing}, {"Right stick down", swing}, {"Right stick left", swing}, {"Right stick right", swing},
-            {"Walk slowly", "The sticks go only half way. It counts as long as you hold it."}
+            {"Walk slowly", "Moves the sticks halfway. Hold to walk slowly."}
         };
         static_assert(std::size(actions) == action_count);
         const auto needed_in_menus = [](Action action) {
@@ -168,7 +174,7 @@ std::string settings_json() {
             out << R"(,"choices":[)";
             for (std::size_t i = 0; i < s.choices.size(); ++i) out << (i ? "," : "") << std::quoted(s.choices[i]);
             out << ']';
-            if (s.name == "fps") {
+            if (s.name == "fps" || s.name == "see_farther") {
                 out << R"(,"choice_labels":[)";
                 for (std::size_t i = 0; i < s.choices.size(); ++i) out << (i ? "," : "") << std::quoted(s.choice_label(s.choices[i]));
                 out << ']';

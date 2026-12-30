@@ -444,14 +444,14 @@ std::vector<fs::path> folders_in(const fs::path &folder)
     return result;
 }
 
-// The folders of the mods that came with the port, in small letters, from the list of files of the release. Empty: there is no such list, as in a build of
-// one's own.
-std::optional<std::map<std::string, CodeFiles>> mods_of_the_release(const fs::path &manifest, std::vector<std::string> &remarks)
+// A missing manifest can also mean an incomplete installation. Only listed mods can run code without the player's permission.
+using ShippedMods = std::map<std::string, CodeFiles>;
+ShippedMods mods_of_the_release(const fs::path &manifest, std::vector<std::string> &remarks)
 {
     std::error_code problem;
     if (!fs::exists(manifest, problem) && !problem)
         return {};
-    std::map<std::string, CodeFiles> result;
+    ShippedMods result;
     try {
         const JsonText all = JsonText::read_file(manifest, std::size_t{16} << 20);
         if (const JsonText *files = all.find("files"))
@@ -498,14 +498,13 @@ Candidates find_candidates(const Wish &wish, const std::function<bool(const Cand
     std::error_code ignored;
     const bool is_one_folder = fs::equivalent(wish.players, wish.ours, ignored);
     const std::vector<fs::path> ours = folders_in(wish.ours);
-    const auto listed = ours.empty() ? std::nullopt : mods_of_the_release(wish.ours.parent_path() / "manifest.json", result.remarks);
+    const auto listed = ours.empty() ? ShippedMods{} : mods_of_the_release(wish.ours.parent_path() / "manifest.json", result.remarks);
     std::vector<fs::path> players = is_one_folder ? std::vector<fs::path>() : folders_in(wish.players);
     for (const fs::path &folder : ours) {
-        if (listed ? listed->contains(small_letters(utf8(folder.filename()))) : !is_one_folder) {
+        if (const auto entry = listed.find(small_letters(utf8(folder.filename()))); entry != listed.end()) {
             found.push_back(found_in(folder));
             found.back().mod.is_ours = true;
-            if (listed)
-                found.back().shipped = &listed->at(small_letters(utf8(folder.filename())));
+            found.back().shipped = &entry->second;
         } else {
             players.push_back(folder); // somebody has put it there
         }
@@ -513,7 +512,7 @@ Candidates find_candidates(const Wish &wish, const std::function<bool(const Cand
     for (const fs::path &folder : players) {
         Found one = found_in(folder);
         // A release unpacked over another leaves old mods beside the program. The author can never give permission to run one.
-        if (listed && !listed->empty() && folder.parent_path() == wish.ours && one.by_open_ape) {
+        if (!listed.empty() && folder.parent_path() == wish.ours && one.by_open_ape) {
             if (folder != wish.single)
                 result.remarks.push_back(utf8(folder.filename()) + " is left over from an older release, so it is ignored.");
             continue;

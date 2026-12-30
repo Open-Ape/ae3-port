@@ -2,6 +2,29 @@
 #include "world.h"
 #include "borrow.h"
 
+/* The Japanese scene already dresses actor 16 in this gown. The other
+ * discs have it next door. Regional costumes can also supply it in B. */
+extern u8 func_0024F7E4(void *, const char *, s32 *); /* FileReaderImpl_getFileSize */
+static int dress_here(const char *area)
+{
+    if (!same(area, "castle_b") || !world_enabled() || !not_japan()) return 0;
+    s32 size;
+    return ae3_disc() != AE3_US ||
+           (func_0024F7E4(NULL, "debug/us/stage/castle_b/character.pck.sz", &size) && size == 498373);
+}
+const struct Source dress = {
+    dress_here, NULL, NULL,
+    "/stage/castle_c/character.pck.sz", "/stage/castle_c/character.pck", "/stage/castle_c", "character", 3, 1600000,
+    {{"ape_cin_model_c", "tm2", 17472}, {"ape_cin_ribon_c", "tm2", 8256}, {"ape_cin_body_c", "i3r", 94649}}
+};
+void costume_for_ball(void)
+{
+    if (!is_borrowed(&dress) || !model_exists("ape_cin_body_c")) return;
+    struct Profile *actor = profile_of("ape_cas_03");
+    if (actor && actor->number == 16 && same(actor->parts[0], "ape_ldy_body_b"))
+        name32(actor->parts[0], "ape_cin_body_c");
+}
+
 static int ball_here(const char *area) { return is_here(&ball, area); }
 const struct Source dance = {
     ball_here, NULL, NULL, /* without them there is still the firework */

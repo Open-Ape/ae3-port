@@ -559,6 +559,23 @@ void listing() {
     CHECK(controllers_json(list) ==
           R"({"controllers":[{"id":"pad:1","name":"A\"B\\C\u000a\u0001","model":"other","connection":"usb",)"
           R"("same_as":"","buttons":["cross","touchpad"],"left":[128,0],"right":[3,255],"l2":2,"r2":254}]})");
+
+    // A complete tap between list reports is still evidence, never a held button.
+    Evening e;
+    auto pro = e.plug("switch2", "usb", "1"), xbox = e.plug("xbox", "other", "1");
+    xbox->set_made_up(true, true);
+    const auto neutral = e.pads.devices();
+    pro->send({circle, {}, {}}, 1.007);
+    pro->send({}, 1.012);
+    const auto released = e.pads.devices();
+    CHECK(released != neutral);
+    const auto line = controllers_json(released);
+    CHECK(line.find(R"("circle_down_ms":1007)") != line.npos);
+    CHECK(line.find(R"("buttons":["circle"])") == line.npos);
+    xbox->send({cross, {}, {}}, 1.034);
+    const auto copy = controllers_json(e.pads.devices());
+    CHECK(copy.find(R"("cross_down_ms":1034)") != copy.npos);
+    CHECK(copy.find(R"("steam":true)") != copy.npos);
 }
 
 } // namespace

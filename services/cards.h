@@ -57,6 +57,9 @@ private:
         int content = -1;
         CardPlace place;     // the file's entry
         CardPlace directory; // the entry of the directory it is in
+        CardPlace previous_place;
+        CardEntry previous; // the last complete file, until close or a successful flush
+        CardContent previous_content;
     };
     struct Found { // where a name was looked for
         CardPlace place;
@@ -123,6 +126,9 @@ private:
 
     // Writes size and content into the file's entry, and the time there and in its directory.
     void update_entry(Handle& handle);
+    void remember(Handle& handle, const CardEntry& entry);
+    void restore(Handle& handle);
+    [[nodiscard]] int grow(int port, int content, const Handle* writer);
     // Brings the folder up to date. `result`, or the error if that did not work.
     [[nodiscard]] std::int32_t save(int port, std::int32_t result);
     [[nodiscard]] Handle* handle(int number);

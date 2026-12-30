@@ -31,9 +31,10 @@ enum : unsigned {
 
 Packets::Packets(Backend& backend, const Packets& s)
     : backend_(backend), registers_(s.registers_), path_(s.path_), r_(s.r_), g_(s.g_), b_(s.b_), a_(s.a_), fog_(s.fog_),
-      s_(s.s_), t_(s.t_), q_(s.q_), u_(s.u_), v_(s.v_), corner_count_(s.corner_count_), draw_(s.draw_), kind_(s.kind_),
+      s_(s.s_), t_(s.t_), q_(s.q_), u_(s.u_), v_(s.v_), corner_count_(s.corner_count_), draw_(s.draw_ + 1), kind_(s.kind_),
       draw_path_(s.draw_path_), state_(s.state_), picture_(s.picture_), picture_total_(s.picture_total_), picture_done_(s.picture_done_),
       waiting_(s.waiting_) {
+    // The copied corners still refer to the source's vertices. The new draw number makes them acquire local indices.
     std::copy_n(s.corners_, 3, corners_);
     std::copy_n(s.palette_blocks_, 2, palette_blocks_);
 }
@@ -502,7 +503,11 @@ void Packets::end_draw() {
     }
     if (indices_.empty()) return;
     send_waiting();
-    backend_.draw({kind_, draw_path_, state_, vertices_, indices_});
+    if (original_only_ && kind_ == Kind::triangles && draw_path_ == Path::program) {
+        auto clean = state_;
+        clean.original_only = true;
+        backend_.draw({kind_, draw_path_, clean, vertices_, indices_});
+    } else backend_.draw({kind_, draw_path_, state_, vertices_, indices_});
     vertices_.clear();
     indices_.clear();
     ++draw_;
@@ -510,11 +515,14 @@ void Packets::end_draw() {
 
 void Packets::finish() {
     end_draw();
+    original_only_ = false;
     send_picture();
     send_waiting();
 }
 
 void Packets::drop() noexcept {
+    figures_ = {};
+    original_only_ = false;
     tags_[0] = tags_[1] = {};
     corner_count_ = 0;
     vertices_.clear();

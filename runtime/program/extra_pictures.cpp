@@ -47,12 +47,11 @@ void Screen::ExtraPictures::plan(Screen &screen, std::uint64_t field, renderer::
 {
     // If the game itself has fallen behind, stop even collecting notes
     // for a while. The ordinary 60 Hz path can then catch up.
-    if ((gives_up.exchange(false) || late) && between->observing()) {
+    const bool failed = gives_up.exchange(false);
+    if ((failed || late) && between->observing() && pause.miss(field, failed)) {
         under_load();
-        pause = field < retry_at + static_cast<std::uint64_t>(5 / p.field) ? std::min(pause * 3, 120.0) : 1;
-        retry_at = field + static_cast<std::uint64_t>(pause / p.field);
     }
-    const bool fast = !extra_failed && (p.options.hidden || (field >= retry_at && p.both.refresh < 1.0 / 60 &&
+    const bool fast = !extra_failed && (p.options.hidden || (pause.ready(field) && p.both.refresh < 1.0 / 60 &&
                       p.game.pace == 100 && !p.game.way_to_player && !p.window.window().minimized()));
     if (between->observing()) {
         newest = field;
@@ -121,6 +120,7 @@ void Screen::ExtraPictures::draw_between(const DrawingThread::Replay &replay, co
                   bool second, renderer::Form shape, const std::filesystem::path &file,
                   renderer::Pacer::Pictures plan, const renderer::Overlay &overlay, std::uint64_t number)
 {
+    renderer::DrawingStep timing(renderer::DrawingCost::extra);
     // fit_scale or a new device between the save and this call drops the copy.
     if (!std::exchange(saved, false) || !p.card.backend || !p.card.backend->replay() || p.window.window().minimized()) return;
     // After a hitch everything is seen one refresh later, and each picture waits for the one before from then on. Without any for one field the queue is empty again.

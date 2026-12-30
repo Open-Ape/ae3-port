@@ -21,15 +21,20 @@ struct Guest {
     int number, original, portrait;
     const char *color, *front, *back, *birthday;
     const char *copy, *process, *body;
+    f32 alert_look;                  /* seconds looking for the player, or zero for the profile value */
 };
 /* include/game/monkeys/profile.h of the decompilation */
 struct Profile {
-    _Alignas(16) char name[32], alternate[32], process[32];
-    u8 looks[0x1a0];
-    char parts[9][32];
-    u8 other[0x98];
+    _Alignas(16) char name[32], alternate[32], process[32], club[32], config[32];
+    char escape[3][32], guard[32], idle[2][32], far[32], mad[2][32], net[32], options[32];
+    char parts[9][32], hand_event[32]; /* seven model slots, eyes and right hand */
+    f32 alert_delay, alert_dist, alert_look, interval_max, interval_min;
+    f32 madness, mentality, recover, parry, accel, run, stamina, regain, swim;
+    f32 near, angle, offset, sight[10], interval, height, walk;
     s32 number;
 };
+_Static_assert(__builtin_offsetof(struct Profile, alert_look) == 0x348, "search pause");
+_Static_assert(__builtin_offsetof(struct Profile, number) == 0x3b8, "monkey number");
 _Static_assert(sizeof(struct Profile) == 0x3c0, "profile row layout");
 struct Point {
     char name[32];
@@ -78,8 +83,8 @@ struct Place {
 struct Door {
     const struct Place *place;
     const char *area, *filter, *after;
-    _Alignas(16) char instead[32];    /* original radar target for a redirected exit */
-    int keep_signal, allow_refused;
+    _Alignas(16) char instead[32], redirect[32]; /* original target and name of the redirected exit */
+    int keep_signal, decoration;
     const struct Point *points;
     int (*when)(void);               /* route from the original area */
     int (*prepare)(void);            /* set up the entrance and check what it needs */
@@ -92,40 +97,35 @@ enum { DOOR_COUNT = 0
 };
 int door_here(const struct Door *d, const char *area);
 int prepare_door(const struct Door *d);
+void entrance_ready(const struct Place *p);
 void door_lines(const char *area, struct AreaLines *lines);
-void clear_refusals(void);
-void reset_refusals(void);
-void stage_after_refusal(const char *first);
 const char *area_before(void);       /* the area that the hero was in before this one, in the same visit; empty at its beginning */
-int refused(const struct Place *p);
-void refuse(const struct Place *p);
-/* Persistent reward bits. Each number has one owner. */
+/* Saved completions and pickup releases. Keep every bit at its original position. */
 enum {
     REWARD_CREW = 0, REWARD_WHEEL = 1, REWARD_HARBOUR = 2, REWARD_VILLAGE = 3,
     REWARD_TUNNEL = 4, REWARD_TANK = 5, REWARD_BATH = 6,
     REWARD_FACTORY_WEST = 7, REWARD_FACTORY_EAST = 8
 };
-int grant_mark(int reward, int coins);
+int grant_mark(int reward);
 /* What is said only once in a story: one saved bit each. A number that was given out stays. */
-enum { HEARD_ENERGY, HEARD_567, HEARD_BOOK, HEARD_PILOT, HEARD_RESULT, HEARD_THANKS };
+enum { HEARD_ENERGY, HEARD_567, HEARD_BOOK, HEARD_PILOT, HEARD_RESULT, HEARD_THANKS, HEARD_STUDIO };
 int heard(int n);
 void hear(int n);
 int solved(const struct Place *p, int n);
 void solve(const struct Place *p, int n);
 int at_start(const struct Place *p);
-int place_open(const struct Place *p);
 extern const struct Place *const places[];
 int enabled(const struct Place *p);
 int configured(const struct Place *p); /* startup tables only, before choosing a story */
 AE3_C int our_story(void);
 u32 story_number(void);
 int menu_available(void);
-int refused_here(void);
+void log_inactive_doors(const char *area);
+int guest_run(void);                  /* Time Attack and Free Play use the original catch rules. */
 int story_mode(void);                /* the story, and not a lesson, a time trial, Free Play, Survival or a demo */
 int playable(void);                  /* and the lists of the game have taken our places */
 int discovered(const struct Place *p);
-int visited(const struct Place *p);
-int counts(const struct Place *p, int number); /* a found place that could be built, or a catch */
+int counts(const struct Place *p, int number); /* caught, or available in this mode */
 int unbuilt(const struct Place *p);  /* it could not be built this time */
 int is_here(const struct Place *p, const char *area);
 static inline int in_play(const struct Place *p)
@@ -143,9 +143,19 @@ const char *caption(int number);     /* what is said in a recording, in the lang
 int placed(const char *name);
 int model_exists(const char *name);
 int motion_exists(const char *name);
+void waiting_motions(const char *name, int number, const char *first, const char *second);
 void check_world(void);
 void map_ready(int ok);
 void choose_guest_lists(void);
+struct GuestMap {
+    const char *stage;
+    unsigned after[PLACE_LIMIT]; /* number of original rows through this area */
+    u64 pending;
+    unsigned previous_count, previous_used;
+    int failed;
+};
+void begin_guest_map(struct GuestMap *map);
+int finish_guest_map(int parsed);
 const struct Place *by_area(const char *area); /* only the first: see EACH_IN */
 struct Profile *profile_of(const char *name); /* in the table of this area, or zero */
 const struct Guest *by_number(int number, const struct Place **place);

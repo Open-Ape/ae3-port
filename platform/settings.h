@@ -36,7 +36,8 @@ struct Settings {
     bool full_screen = false;
     std::string fps = "60"; // original, a frame rate or screen. Fixed for the whole run.
     unsigned scale = 0; // times the resolution of the game; 0: as many as the window needs
-    bool kei_jacket = false; // lifts its front with his knees
+    bool kei_jacket = false; // his knees and his undershirt stay inside it
+    bool see_farther = false; // delay shrinking distant monkeys and show some scenery sooner
     bool show_speed = false;
     std::string card; // a part of the name of the graphics card that draws; empty: the fastest
 

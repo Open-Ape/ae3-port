@@ -173,24 +173,34 @@ void Pads::rumble(unsigned port, bool small, std::uint8_t large) {
         if (source.player == port + 1 && !source.spare) source.controller->order(force);
 }
 
-std::map<std::string, std::uint32_t> Pads::buttons_for_box() const {
+Pads::BoxInput Pads::buttons_for_box() const {
     if (!options_.focused()) return {};
-    std::map<std::string, std::uint32_t> buttons;
+    BoxInput buttons;
     const std::lock_guard hold(lock_);
     for (const auto& source : sources_) {
         const auto latest = source.controller->latest();
-        if (!latest.silent && !source.controller->gone()) buttons[source.controller->id] |= latest.reading.now.buttons;
+        if (latest.silent || source.controller->gone()) continue;
+        auto& pad = buttons[source.controller->id];
+        pad.model = source.controller->model;
+        pad.held |= latest.reading.now.buttons;
+        pad.steam = source.controller->from_steam();
+        if (latest.faces.cross.when > pad.faces.cross.when) pad.faces.cross = latest.faces.cross;
+        if (latest.faces.circle.when > pad.faces.circle.when) pad.faces.circle = latest.faces.circle;
     }
     return buttons;
 }
 
-std::vector<Device> Pads::devices() const {
+std::vector<Device> Pads::devices(bool with_travel) const {
     std::vector<Device> out;
     const std::lock_guard hold(lock_);
     for (const bool spare : {false, true}) // whoever looks for an ID finds the connection that is used
         for (const auto& source : sources_)
-            if (const auto& pad = *source.controller; source.spare == spare && !pad.gone())
-                out.push_back({pad.id, pad.name, pad.model, pad.connection, spare ? 0 : source.player, spare ? pad.id : "", pad.latest().reading.now});
+            if (const auto& pad = *source.controller; source.spare == spare && !pad.gone()) {
+                const auto latest = pad.latest();
+                out.push_back({pad.id, pad.name, pad.model, pad.connection, spare ? 0 : source.player, spare ? pad.id : "",
+                               latest.reading.now, pad.from_steam(), latest.silent, latest.faces});
+                if (with_travel) out.back().travel = Device::Travel{latest.reading.usual_left, latest.reading.usual_right};
+            }
     return out;
 }
 

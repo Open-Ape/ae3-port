@@ -3,7 +3,9 @@
 
 int tank_story(void)
 {
-    return enabled(&tank) && playable() && !(u8)func_002374E8("round2");
+    /* During entry the live room name is still empty. The entrance
+     * determines which version of the field to set up in every round. */
+    return enabled(&tank) && (playable() || guest_run());
 }
 
 enum { TRAIL = 7 };                  /* the row of the first coin of the trail */
@@ -12,7 +14,7 @@ static struct Point points[] = {
     {.name="ngp_tank_back", .x=200, .y=10, .z=272, .shape=1, .width=40, .height=40, .depth=20},
     {.name="ngp_tank_tel", .x=185, .y=-6.5f, .z=245}, /* a blue phone: call_sites.c */
     /* Exact positions and facing of the four kabe. The model is 65 wide, the
-     * posts 52 apart. Keep the originals intact for the second round. */
+     * posts 52 apart. Keep the originals intact for the secret route. */
 #define POST(N,X,Y,Z) {.name="ngp_post" #N,.x=X,.y=Y,.z=Z,.rotation={0,.3826834f,0,.9238795f}, \
                         .width=.8f,.height=.8f,.depth=.8f}
     POST(7, -409.60849f,54.75f,-388.233f),
@@ -31,11 +33,12 @@ static struct Point points[] = {
 #undef COIN
     {0}
 };
-/* Only for the drive: the second round visits this area on foot. */
+/* Only for the drive. The secret route visits this area on foot. */
 void tank_trail(int on) { name32(points[TRAIL].name, on ? "item_ngp_0" : ""); }
 
 static int ready(void)
 {
+    tank_enter();
     if (!tank_loaded() || func_0036EED0() < 1048576) return 0;
     static const char *const models[] = {"tank","twall1","twall2","twall_p0","twall_p1","twall_p2","a_snw_d_box"};
     static const char *const tags[] = {"ngp_tank_start","ngp_tank_back","tag_tank_d0","revive_d00",
@@ -48,7 +51,9 @@ static int ready(void)
     return 1;
 }
 
-/* Both routes can revive at the same tag. Only a change of area sets the origin. */
+/* The village leads to the drive. The secret door via snowfesta_g
+ * keeps the original monkey and both exits. A revive can use the same
+ * tag on either route, so keep the origin recorded at the last crossing. */
 static int from_village(void) { return tank_story() && same(area_before(), "snowfesta_c"); }
 
 static int tank_unfinished(void)

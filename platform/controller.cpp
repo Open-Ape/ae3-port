@@ -21,7 +21,14 @@ void Controller::publish(const Reading& reading, double when) {
     const std::lock_guard hold(lock_);
     const auto fresh = reading.now.buttons & ~latest_.reading.now.buttons & ~std::uint32_t{button::l2 | button::r2};
     // What is held already when a controller comes is no press.
-    if (fresh && !latest_.silent) latest_.press = fresh, latest_.pressed = when;
+    if (fresh && !latest_.silent) {
+        latest_.press = fresh;
+        latest_.pressed = when;
+        auto& faces = latest_.faces;
+        if (fresh & button::cross) faces.cross = {when, faces.cross.sequence + 1};
+        if (fresh & button::circle) faces.circle = {when, faces.circle.sequence + 1};
+        if (fresh & button::left) faces.left = {when, faces.left.sequence + 1};
+    }
     latest_.reading = reading;
     latest_.silent = false;
 }

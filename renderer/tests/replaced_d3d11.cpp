@@ -504,6 +504,8 @@ void changing_palettes(ID3D11Device* device) {
     }
 }
 
+#include "replaced_figures.inl"
+
 // The game changes a part of a texture, copies something into it or draws there: then it is no texture that anybody knows. When it is sent whole again, it is.
 void changes(ID3D11Device* device) {
     const Folder folder;
@@ -971,7 +973,7 @@ int main(int count, char** arguments) try {
     bool any = false;
     for (const auto& [name, test] : std::initializer_list<std::pair<const char*, void (*)(ID3D11Device*)>>{
              {"places", places}, {"filtered", filtered}, {"originals", originals}, {"nothing", nothing}, {"alpha", alpha}, {"changing_palettes", changing_palettes},
-             {"changes", changes}, {"read_beyond", read_beyond}, {"distance", distance}, {"own_smaller", own_smaller}, {"slanted", slanted}, {"packed", packed},
+             {"figures", figures}, {"changes", changes}, {"read_beyond", read_beyond}, {"distance", distance}, {"own_smaller", own_smaller}, {"slanted", slanted}, {"packed", packed},
              {"points_and_lines", points_and_lines}, {"trouble", trouble}, {"written_out", written_out}}) {
         if (only != "all" && only != name) continue;
         any = true;

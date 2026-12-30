@@ -1,3 +1,4 @@
+#include "../drawing_cost.h"
 #include "textures.h"
 
 #include "bytes.h"
@@ -22,6 +23,35 @@ void unpack(const Picture& picture, std::uint32_t width, std::uint32_t rows, std
         else if (bits == 16) for (std::uint32_t x = 0; x < width; ++x) store(to + x * 4, from_5551(load<std::uint16_t>(from + x * 2)));
         else for (std::uint32_t x = 0; x < width; ++x) store(to + x * 4, from[x * 3] | from[x * 3 + 1] << 8 | from[x * 3 + 2] << 16);
     }
+}
+
+// Test the finished colours once per texture, palette and chain. Even a single
+// difference can be a mark painted only in the distance. With constant alpha
+// the reduction is the rounded mean of each 2 by 2 square (as in make_smaller).
+[[nodiscard]] bool plain_reductions(const Finished& image, std::span<const std::uint32_t> colours,
+                                    unsigned width, unsigned height, std::size_t levels) {
+    if (!levels || image.lowest_alpha != image.highest_alpha) return false;
+    // Both modes cache this comparison. The pixel shader does the filtering.
+    DrawingStep timing(DrawingCost::sharpening);
+    for (std::size_t level = 0; level < levels; ++level) {
+        if (width < 2 || height < 2) return false;
+        const auto count = std::size_t{width} * height;
+        if (colours.size() < count || colours.size() - count < count / 4) return false;
+        const auto large = colours.first(count);
+        colours = colours.subspan(large.size());
+        for (unsigned y = 0; y < height / 2; ++y)
+            for (unsigned x = 0; x < width / 2; ++x) {
+                const auto i = 2 * (y * width + x);
+                const auto reduced = colours[y * (width / 2) + x];
+                for (unsigned shift = 0; shift < 24; shift += 8) {
+                    const auto channel = [&](unsigned at) { return (large[at] >> shift) & 255; };
+                    const auto sum = channel(i) + channel(i + 1) + channel(i + width) + channel(i + width + 1);
+                    if ((sum + 2) / 4 != ((reduced >> shift) & 255)) return false;
+                }
+            }
+        width /= 2, height /= 2;
+    }
+    return true;
 }
 
 } // namespace
@@ -109,6 +139,7 @@ void Textures::make(Loaded& t, Format format, std::uint32_t width, std::uint32_t
 }
 
 void Textures::send(Loaded& t, Format format, std::uint32_t width) {
+    DrawingStep timing(DrawingCost::upload);
     if (!is_indexed(format)) {
         std::uint8_t lowest = 255, highest = 0;
         for (std::size_t i = 3; i < texels_.size(); i += 4) lowest = std::min(lowest, texels_[i]), highest = std::max(highest, texels_[i]);
@@ -168,6 +199,7 @@ const Finished* Textures::finished(Loaded& t, std::span<Loaded* const> smaller, 
     for (const auto* s : smaller) content = (content ^ s->content) * 0x9E3779B97F4A7C15u + 1;
     const std::array key{content, colours ? palette : 0, how};
     if (auto* const known = finished_.find(key)) return known->last_use = uses_, known;
+    DrawingStep timing(DrawingCost::texture);
 
     if (t.counting_since + while_counting < uses_) t.counting_since = uses_, t.new_palettes = 0;
     if (smaller.empty() && t.new_palettes >= most_palettes && !needed) return nullptr; // the shader can apply a palette, but knows no smaller pictures
@@ -204,11 +236,35 @@ const Finished* Textures::finished(Loaded& t, std::span<Loaded* const> smaller, 
         for (const auto* s : smaller) add(*s);
     }
     f.view = pipeline_.readable(pipeline_.finished_texture(colours_.data(), t.width, t.height, static_cast<UINT>(smaller.size())).Get());
+    f.reductions = plain_reductions(f, colours_, t.width, t.height, smaller.size());
     f.bytes = count * 4, f.last_use = uses_;
     finished_bytes_ += f.bytes, ++made_;
     ++counts_.uploads;
     counts_.uploaded_bytes += f.bytes;
     return &(finished_[key] = std::move(f));
+}
+
+// Reuse the same bounded cache as normal finished pictures. The high bit
+// distinguishes this key from a texel sum, a palette sum and alpha controls.
+const Finished& Textures::scenery(const SceneryImage& image) {
+    const std::array<std::uint64_t, 3> key{image.sum[0], image.sum[1],
+        (1ull << 63) | (std::uint64_t{image.width} << 32) | (image.height << 8) | image.levels};
+    ++uses_;
+    if (auto* const known = finished_.find(key)) return known->last_use = uses_, *known;
+    DrawingStep timing(DrawingCost::texture);
+    Finished f;
+    f.bytes = image.colours.size() * 4;
+    for (int i = 0; finished_.size() && too_many(i, finished_bytes_ + f.bytes, finished_.size() + 1); ++i)
+        finished_bytes_ -= finished_.oldest().bytes, ++dropped_, finished_.drop_oldest();
+    f.view = pipeline_.readable(pipeline_.finished_texture(image.colours.data(), image.width, image.height, image.levels).Get());
+    f.lowest_alpha = image.lowest_alpha;
+    f.highest_alpha = image.highest_alpha;
+    f.reductions = plain_reductions(f, image.colours, image.width, image.height, image.levels);
+    f.last_use = uses_;
+    finished_bytes_ += f.bytes, ++made_;
+    ++counts_.uploads;
+    counts_.uploaded_bytes += f.bytes;
+    return finished_[key] = std::move(f);
 }
 
 Palettes::Palettes(Pipeline& pipeline, Mirror& mirror, Targets& targets, unsigned scale, Direct3D11::Counts& counts)
@@ -354,7 +410,10 @@ void Palettes::bring(std::uint16_t mark) {
     auto& known = done(load);
     known.from_card.clear(), known.from_card_at = time;
     D3D11_MAPPED_SUBRESOURCE mapped;
-    check(pipeline_.context->Map(from.Get(), 0, D3D11_MAP_READ, 0, &mapped), pipeline_.device.Get(), "Map");
+    {
+        DrawingStep timing(DrawingCost::idle);
+        check(pipeline_.context->Map(from.Get(), 0, D3D11_MAP_READ, 0, &mapped), pipeline_.device.Get(), "Map");
+    }
     ++counts_.read_backs;
     const auto middle = static_cast<std::uint32_t>(scale_ / 2), scale = static_cast<std::uint32_t>(scale_);
     const auto part = load.format == Format::C24 ? 0xFFFFFFu : ~0u; // the target has an alpha, the palette gets none

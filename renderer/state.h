@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <memory>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -154,6 +155,7 @@ struct State {
     bool antialias = false;
     bool dither = false;
     bool clamp_colour = true; // otherwise blended colours wrap around
+    bool original_only = false; // a complete near figure replaces this strip in Full detail
     bool operator==(const State&) const = default;
 };
 
@@ -176,6 +178,19 @@ enum class Kind : std::uint8_t { points, lines, triangles, sprites };
 // Who sent a packet: a VU1 program, or the list itself.
 enum class Path : std::uint8_t { program, list };
 
+// The player's extra scenery can outlive the room that supplied its
+// texture. Keep the colours of all mip levels together, largest first.
+// This picture has no address in the console's video memory.
+struct SceneryImage {
+    unsigned width = 0, height = 0, levels = 0;
+    std::vector<std::uint32_t> colours;
+    std::array<std::uint64_t, 2> sum{}, upload{};
+    std::uint32_t lowest_alpha = 255, highest_alpha = 0;
+    bool figure = false;
+    std::uint64_t palette = 0; // palette_sum in draw order, including unused entries
+    std::uint32_t top_alpha = 0; // strongest alpha of the upload, without its smaller pictures
+};
+
 // Primitives of one kind with one state, to draw in this order. Strips and fans are resolved: `indices` holds
 // corners(kind) entries for each primitive, in the order of the packet. The last one gives colour, depth and fog of a
 // sprite, and the colour of a primitive that is not smooth. The spans are valid during the call only.
@@ -185,6 +200,8 @@ struct Draw {
     const State& state;
     std::span<const Vertex> vertices;
     std::span<const std::uint32_t> indices;
+    bool scenery_only = false; // extra geometry for the player's private picture
+    std::shared_ptr<const SceneryImage> scenery{};
 };
 
 // A rectangle of a picture in the GS's memory.

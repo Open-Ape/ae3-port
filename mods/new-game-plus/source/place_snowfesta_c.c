@@ -15,6 +15,8 @@ static const char hut[] = "a_snw_c_kamakura_saru";
 
 static int ready(void)
 {
+    /* After the snowball fight, a sleepy scratch and a look around. */
+    waiting_motions("ape_snw_saru", 549, "ape_nrm_kayui_b", "ape_nrm_lookf_b");
     return placed("a_snw_c_kamakura3") && model_exists(hut) && model_exists("a_snw_c_kamakura_break");
 }
 

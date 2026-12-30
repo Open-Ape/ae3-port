@@ -6,6 +6,25 @@
 #include <cmath>
 
 static void between() {
+    using Rate = renderer::ExtraRate;
+    CHECK(Rate::budget(1.0 / 239, 240) == 4);
+    CHECK(Rate::budget(1.0 / 240, 120) == 2);
+    CHECK(Rate::budget(1.0 / 240, 90) == 1);
+    CHECK(Rate::budget(1.0 / 180, 0) == 3);
+    CHECK(Rate::budget(1.0 / 60, 240) == 1);
+    CHECK(Rate::budget(0, 0) == 1);
+    renderer::ExtraPause rest;
+    CHECK(!rest.miss(11, false));
+    CHECK(!rest.miss(110, false)); // separate delays while loading
+    CHECK(rest.miss(112, false));
+    CHECK(!rest.ready(113) && rest.ready(172));
+    CHECK(rest.miss(180, true)); // more than half the pictures missed
+    CHECK(!rest.ready(299) && rest.ready(300));
+    for (unsigned i = 300; i < 3000; i += 480) {
+        CHECK(rest.miss(i, true));
+        CHECK(rest.ready(i + 480));
+    }
+    CHECK(!rest.miss(6000, false) && rest.miss(6001, false) && rest.ready(6061));
     // Same button arriving immediately before every refresh, with and without
     // extra pictures. The first true presentation must be on the same slot.
     for (unsigned hz : {50, 60, 75, 90, 100, 120, 144, 165, 180, 240})

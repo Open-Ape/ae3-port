@@ -32,7 +32,7 @@ struct Screen::ExtraPictures {
     bool no_room = false;  // the card was full while it had the copies for the pictures in between
     unsigned failures = 0; // of pictures in between on this device
     unsigned unused = 0;   // so many true pictures in a row had none in between
-    std::uint64_t retry_at = 0; // game thread
+    renderer::ExtraPause pause; // game thread
     std::atomic<std::uint64_t> newest = 0;
     unsigned waits = 0; // so many true pictures in a row had to wait for the extra one before them
     // Many PCs manage the pictures in between in one place and not in the next. Each attempt can cost a picture of the game, so the pause after one that did not
@@ -40,7 +40,6 @@ struct Screen::ExtraPictures {
     static constexpr unsigned trial = 60; // fields
     unsigned tried = 0, without = 0; // of the last attempt: fields that should have got some, and those that did not
     std::atomic<bool> gives_up = false;
-    double pause = 1; // seconds, game thread
 
     void tried_one(bool got_some);
     void under_load();

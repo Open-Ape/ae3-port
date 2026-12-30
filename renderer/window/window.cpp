@@ -60,12 +60,9 @@ Window::Window(const Options& options) : hidden_(options.hidden) {
     window_ = made;
     ImmAssociateContext(made, nullptr); // an input method, as for Japanese, would take the letters, and nobody writes a text here
     // Which screen it is on, and so its density, is only known now.
-    const UINT density = GetDpiForWindow(made);
-    RECT outside{0, 0, MulDiv(int(options.width), int(density), 96), MulDiv(int(options.height), int(density), 96)};
-    AdjustWindowRectExForDpi(&outside, WS_OVERLAPPEDWINDOW, FALSE, 0, density);
+    const double density = GetDpiForWindow(made) / 96.0;
     const RECT free = screen_of(made, true);
-    const int width = std::min(outside.right - outside.left, free.right - free.left);
-    const int height = std::min(outside.bottom - outside.top, free.bottom - free.top);
+    const auto [width, height] = frame().fit(options.width * density, options.height * density);
     SetWindowPos(made, nullptr, (free.left + free.right - width) / 2, (free.top + free.bottom - height) / 2, width, height,
                  SWP_NOZORDER | SWP_NOACTIVATE);
     RECT inside{};
@@ -162,6 +159,12 @@ Window::Frame Window::frame() const {
     return {frame.right - frame.left, frame.bottom - frame.top, free.right - free.left, free.bottom - free.top};
 }
 
+// Keep the requested shape on a smaller screen. Otherwise change_form() mistakes it for a hand-sized window.
+std::pair<int, int> Window::Frame::fit(double inside_width, double inside_height) const {
+    const double part = std::min({1.0, (most_width - width) / inside_width, (most_height - height) / inside_height});
+    return {static_cast<int>(std::lround(inside_width * part)) + width, static_cast<int>(std::lround(inside_height * part)) + height};
+}
+
 void Window::change_form(double from, double to) {
     const Place r = ordinary();
     const Frame f = frame();
@@ -191,8 +194,7 @@ unsigned Window::highest(double form) const {
 // In pixels, or as much of it as the screen allows. `shows_it`: a maximized window becomes an ordinary one again.
 void Window::set_inside(double width, double height, bool shows_it) {
     const Frame f = frame();
-    const double part = std::min({1.0, (f.most_width - f.width) / width, (f.most_height - f.height) / height});
-    const int wide = static_cast<int>(std::lround(width * part)) + f.width, high = static_cast<int>(std::lround(height * part)) + f.height;
+    const auto [wide, high] = f.fit(width, height);
     // Around the same middle, but on the screen. The places of ordinary windows count from the corner of the part without the taskbar.
     MONITORINFO info{};
     info.cbSize = sizeof info;

@@ -50,6 +50,82 @@ Options with_a_mod_in(const Folder &folder, const std::string &more) // everythi
     return options;
 }
 
+void keep_live_cards()
+{
+    const Folder folder;
+    Options options;
+    options.settings.keep = 1;
+    options.session = folder.path / "logs";
+    const auto recovered = options.session / "2026-12-23 09-00-00";
+    const auto old = options.session / "2026-12-23 09-10-00";
+    options.cards = recovered / "cards";
+    folder.write(recovered / "ae3-port.log", "old session");
+    folder.write(options.cards / "card1/marker", "live");
+    folder.write(old / "ae3-port.log", "unused");
+    make_session(options, {});
+    CHECK(std::filesystem::exists(options.cards / "card1/marker"));
+    CHECK(!std::filesystem::exists(old));
+
+    // A temporary --cards overrides the configured save folder for one run.
+    const auto all = recovered.parent_path();
+    const auto backup = all / "recovered";
+    const auto inputs = all / "old root";
+    folder.write(backup / "ae3-port.log", "old session");
+    folder.write(backup / "cards/card2/marker", "second save");
+    folder.write(inputs / "ae3-port.log", "old session");
+    folder.write(inputs / "again/buttons.txt", "replay");
+    options.settings_file = folder.path / "ae3-port.ini";
+    options.settings.cards = "logs/recovered/cards";
+    options.cards = folder.path / "temporary";
+    options.session = all;
+    make_session(options, inputs / "again");
+    CHECK(content(recovered / "cards/card1/marker") == "live");
+    CHECK(content(backup / "cards/card2/marker") == "second save");
+    CHECK(content(inputs / "again/buttons.txt") == "replay");
+
+    // Another selection must not make a former live save disposable.
+    options.session = all;
+    options.settings.cards = "cards";
+    make_session(options, {});
+    CHECK(content(backup / "cards/card2/marker") == "second save");
+    CHECK(!std::filesystem::exists(inputs));
+
+    // A save itself can be a junction under an otherwise ordinary slot.
+    const auto nested = all / "older";
+    const auto save = nested / "cards/card2/SAVE";
+    const auto link = options.cards / "card2/SAVE";
+    const auto broken = options.cards / "card1/old";
+    std::filesystem::create_directories(broken.parent_path());
+    folder.write(nested / "ae3-port.log", "old session");
+    std::filesystem::create_directories(link.parent_path());
+    std::filesystem::create_directories(save);
+    auto command = "mklink /J \"" + std::filesystem::path(link).make_preferred().string() + "\" \"" +
+                   std::filesystem::path(save).make_preferred().string() + "\" > nul";
+    CHECK(std::system(command.c_str()) == 0);
+    const auto bad = "mklink /J \"" + std::filesystem::path(broken).make_preferred().string() + "\" \"" +
+                     std::filesystem::path(folder.path / "gone").make_preferred().string() + "\" > nul";
+    CHECK(std::system(bad.c_str()) == 0);
+    options.session = all;
+    make_session(options, {});
+    folder.write(save / "new progress", "newer");
+    std::filesystem::remove(link);
+    std::filesystem::remove(broken);
+    CHECK(std::filesystem::is_directory(nested / "keep saves"));
+    options.cards = folder.path / "other cards";
+    options.session = all;
+    make_session(options, {});
+    CHECK(content(save / "new progress") == "newer");
+
+    options.session = all;
+    options.input = inputs / "buttons.txt";
+    folder.write(inputs / "ae3-port.log", "old session");
+    folder.write(options.input, "recording");
+    folder.write(old / "ae3-port.log", "unused");
+    make_session(options, {});
+    CHECK(content(options.input) == "recording");
+    CHECK(!std::filesystem::exists(old));
+}
+
 void player(bool go_on, bool apart = false, bool identical = false)
 {
     const Folder folder;
@@ -74,6 +150,10 @@ void player(bool go_on, bool apart = false, bool identical = false)
     std::size_t next = 0;
     Questions script{[&](const std::string &text, bool choice) {
         CHECK(choice && next < answers.size() && text.find(answers[next].first) != text.npos);
+        if (next == 1) {
+            CHECK(text.find("Yes") != text.npos && text.find("No") != text.npos);
+            CHECK(text.find("unsaved progress") != text.npos);
+        }
         return answers[next++].second;
     }};
     Ending ending;
@@ -142,7 +222,8 @@ void own_saves(bool copy) // the first start with them, without Open-Ape
 
 int main(int count, char **words)
 {
-    return run_cases(count, words, {{"go_on", [] { player(true); }}, {"start_anew", [] { player(false); }},
+    return run_cases(count, words, {{"keep_live_cards", keep_live_cards},
+                                    {"go_on", [] { player(true); }}, {"start_anew", [] { player(false); }},
                                     {"apart", [] { player(true, true); }}, {"same_cards", [] { player(true, true, true); }},
                                     {"decline_apart", [] { player(false, true); }}, {"failed_scan", failed_scan},
                                     {"own_saves", [] { own_saves(true); }}, {"own_saves_empty", [] { own_saves(false); }}});

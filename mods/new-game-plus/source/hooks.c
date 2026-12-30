@@ -1,9 +1,20 @@
 /* Functions of the game that more than one piece goes around. The kit takes each of them once in a mod. So they stand here, and
  * what a piece does in them stands in its own file. */
 #include "ground.h"
-#include "counts.h"
 #include "scene.h"
 #include "tunnel.h"
+#include "guests_west.h"
+#include "rider_tomo_d.h"
+
+void sand_before(struct Ape *);                  /* sand_asia_c.c */
+void sand_after(struct Ape *);
+AE3_WRAP(void, func_003108D4, (struct Ape *body)) /* monkeyBody_update */
+{
+    if (body->row && body->row->number == rider[0].number) rider_face(body);
+    sand_before(body);
+    AE3_NEXT(func_003108D4)(body);
+    sand_after(body);
+}
 
 void wheel_spark(void);                         /* wheel.c */
 AE3_WRAP(void, func_005884B4, (u8 *spark, s32 strength, u8 damage)) /* HeroSpark::strike */
@@ -49,10 +60,33 @@ void twins_texts(const char *area);           /* door_travel_a.c */
 void calls_open(const char *area);            /* calls.c */
 void calls_close(void);
 void home_close(void);
+extern s32 func_00236508(void);                 /* presentStage_countMonkeysToCatch */
+extern void func_0029169C(s32, s32);           /* StatusValues_setMonkeys */
+void refresh_free_play_count(void)
+{
+    if (func_00236634() != 4) return;
+    s32 left = func_00236508();
+    u8 *status = func_0029157C();
+    if (status[1] != left) func_0029169C((s32)status, left);
+}
+
 void crew_area(const char *area);             /* crew_space_c.c */
 AE3_WRAP(void, func_001F2138, (const char *area)) /* stageText_load: the last step before an area is played */
 {
     AE3_NEXT(func_001F2138)(area);
+    if (playable()) {
+        EACH_DOOR(i) {
+            const struct Door *d = *i;
+            if (!d->redirect[0] || !door_here(d, area)) continue;
+            const u8 *exit = func_0020B150(d->redirect);
+            if (!exit || !same((const char *)exit + 0x110, d->place->area)) {
+                ae3_log("Door %s in %s was not redirected.", d->redirect, area);
+                if (func_00236634() == 4) area_part_failed(d->place);
+            }
+        }
+        /* Free Play cached its total before the entrance scripts ran. */
+        refresh_free_play_count();
+    }
     crew_area(area);
     home_texts(area);
     twins_texts(area);
@@ -67,8 +101,24 @@ AE3_WRAP(void, func_001F23D4, (void)) /* stageText_remove */
     AE3_NEXT(func_001F23D4)();
 }
 
+/* Both stage handlers can advance the race clock. On PAL the runtime
+ * writes its tick outside the 0022E20C chain, even on fields that skip
+ * the save clock. Let the entire handler finish before undoing one
+ * race tick. A reset or a pause leaves nothing to undo. */
+extern s32 D_00647CA8;
+int raft_holds_time(void);                    /* door_asia_a.c */
+static s32 race_tick(void)
+{
+    return raft_holds_time() ? D_00647CA8 : -1;
+}
+
+static void restore_race_tick(s32 tick)
+{
+    if (tick >= 0 && D_00647CA8 == tick + 1)
+        D_00647CA8 = tick;
+}
+
 int home_page(void);                          /* home_aki.c */
-void crew_step(void);                         /* crew_space_c.c */
 AE3_WRAP(void *, func_004D6320, (void *play)) /* StagePlaying_update */
 {
     if (home_page())
@@ -76,9 +126,18 @@ AE3_WRAP(void *, func_004D6320, (void *play)) /* StagePlaying_update */
     show_return();
     EACH_PLACE(p)
         if ((*p)->step) (*p)->step();
-    crew_step();
-    counts_playing();
-    return AE3_NEXT(func_004D6320)(play);
+    s32 tick = race_tick();
+    void *next = AE3_NEXT(func_004D6320)(play);
+    restore_race_tick(tick);
+    return next;
+}
+
+AE3_WRAP(s32, func_004D6A7C, (void *play)) /* stage camera motion */
+{
+    s32 tick = race_tick();
+    s32 next = AE3_NEXT(func_004D6A7C)(play);
+    restore_race_tick(tick);
+    return next;
 }
 
 /* After every death, before the area is built again. It fills the energy and takes a life: whoever asks whether it was the last one asks before. */
@@ -115,6 +174,8 @@ AE3_WRAP(void, func_002082CC, (const char *area, const char *start)) /* stageCom
 {
     if (call_is_on())
         return;
+    if (our_story() && (same(area, tunnel.area) || same(func_00207F78(), tunnel.area)))
+        ae3_log("Tunnel: %s to %s at %s, mode %d.", func_00207F78(), area, start, func_00236634());
     remember_return(area, start);
     EACH_PLACE(p)
         if ((*p)->leaves) (*p)->leaves(area, start);
@@ -122,11 +183,24 @@ AE3_WRAP(void, func_002082CC, (const char *area, const char *start)) /* stageCom
 }
 
 struct Normal; struct DeckNormal;
+static const struct Normal *rider_calm;
+int rider_interrupted(struct Ape *ape)
+{
+    return !rider_calm || rider_calm->body != ape || rider_calm->hit || func_00317714(ape);
+}
+
 int west_calm(struct Normal *p, s32 stop);        /* guests_west.c */
 int captain_calm(struct DeckNormal *p, s32 stop); /* place_arabian_d.c */
 AE3_WRAP(s32, func_0055BBE0, (void *process, s32 stop)) /* monkey_NormalProcess_beCalm: what a monkey does as long as nothing disturbs it */
 {
     if (west_calm(process, stop) || captain_calm(process, stop))
         return 0;
-    return AE3_NEXT(func_0055BBE0)(process, stop);
+    const struct Normal *normal = process;
+    if (!normal->body->row || normal->body->row->number != rider[0].number || !rider_ready())
+        return AE3_NEXT(func_0055BBE0)(process, stop);
+    const struct Normal *parent = rider_calm;
+    rider_calm = normal;
+    s32 result = AE3_NEXT(func_0055BBE0)(process, stop);
+    rider_calm = parent;
+    return result;
 }

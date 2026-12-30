@@ -13,6 +13,7 @@ static int available(void) { return ae3_has_file("stage/travel_c/area.luc"); }
 #define LYING(k,x0,z0,a,b) {.name="show_" k,.x=x0,.y=256.9f,.z=z0,.width=1,.height=1,.depth=1, \
     .rotation={0.7071f*(b),0.7071f*(a),-0.7071f*(a),0.7071f*(b)}}
 static const struct Point room_points[] = {
+    DISPLAY("book",-57,260.8f,44),
     DISPLAY("dvd", 15,262,48), DISPLAY("md", 23,263,38), DISPLAY("cd", 18,261.5f,26),
     DISPLAY("file1",-42,257.1f,46), LYING("file2",-40,30, 0.13f,0.991f),
     DISPLAY("file3",-42,256.9f,15), DISPLAY("file4",-42,256.9f,0),
@@ -20,6 +21,17 @@ static const struct Point room_points[] = {
     DISPLAY("body",-71,272.6f,-33), DISPLAY("map",-69,273.2f,-47),
     DISPLAY("game1", -5,260.5f,-51), DISPLAY("game2",-19,260.5f,-51),
     DISPLAY("game3",-33,260.5f,-51),
+    /* The two rings in tra_c_wa are centred on range_hobby and range_super.
+     * The two free-standing lights use range_book and range_record. */
+    /* Both lights lead to the same games. One sign in the corner keeps
+     * the lettering below the coin count and clear of the gadget icons. */
+    DISPLAY("games_label",-43,268,-56),
+    DISPLAY("book_label",-71,279,38), DISPLAY("media_label",22,279,0),
+    {.name="at_desk", .x=-31, .y=257, .z=-40, .rotation={0,-0.7071f,0,0.7071f}},
+    {.name="at_shelf", .x=-50, .y=257, .z=35, .rotation={0,-0.7071f,0,0.7071f}},
+    {.name="at_media", .x=1, .y=257, .z=0, .rotation={0,0.7071f,0,0.7071f}},
+    {.name="exit_pad", .x=0,.y=256,.z=78,.width=1,.height=1,.depth=1},
+    {.name="exit_ring", .x=0,.y=270,.z=78,.width=16,.height=30,.depth=16,.shape=1},
     {.name="twins_room", .x=-21,.y=278,.z=0,.width=180,.height=96,.depth=220,.shape=1},
     {.name="twins_eye", .x=22,.y=314,.z=38,.width=1,.height=1,.depth=1},
     {.name="twins_aim", .x=-22,.y=267,.z=-10,.width=1,.height=1,.depth=1},
@@ -30,47 +42,35 @@ static const struct Point room_points[] = {
     "box_name='twins_room',tag_eye='twins_eye',tag_target='twins_aim'," \
     "flg_drag_by_player=false,time_enabled=0.15,time_disabled=0.15})\n"
 
-/* The makers' scenery has a model with two more rings of light, before the desk and at the monitors. Nothing answers there. */
-static void only_rings_that_lead(void)
-{
-    extern void *func_00281870(void);             /* getSceneManager */
-    extern void *func_00281994(void *);           /* SceneManager_getFirst */
-    extern u8 *func_00280190(void *, const char *); /* Scene_findModel */
-    static const _Alignas(16) char rings[32] = "tra_c_wa";
-    void *scene = func_00281994(func_00281870());
-    u8 *model = scene ? func_00280190(scene, rings) : NULL;
-    if (model) model[0x30] = 0;                   /* shown */
-}
-
 static int ready(void)
 {
-    only_rings_that_lead();
     return placed("twins_room") && placed("twins_eye") && placed("twins_aim") &&
-           placed("player_default") && placed("load_CtoB") &&
-           placed("range_book") && placed("range_record");
+           placed("player_default") && placed("exit_pad") && placed("exit_ring");
 }
 
-/* The launcher and its switch come as a pair. Without the switch nobody must
- * query it. The book's preview allocation fails in MonkeyPreview_open on JP. */
+/* Exclude the old standalone book and its switch together. The gallery
+ * opens the book in a separate scene after the field has been released.
+ * A preload of the station covered the entire room, including the menus. */
 static const char filter[] =
     "twins_original=createFeatureLauncher createFeatureLauncher=function(t) if t.name~='sbook' then return twins_original(t) end end\n"
     "return function(k,t)\n"
     " if t.name=='sbook' or t.name=='into_sbook' or t.box_name=='range_hobby' then return false end\n"
     " if k=='ChangeArea' and t.box_name=='load_CtoB' then\n"
+    "  t.box_name='exit_ring' t.box_name_preload=nil t.until_trigger_name='twins_down'\n"
     "  t.next_area_name='travel_a' t.next_spawn_name='player_gallery'\n"
     " end return true end";
 
+void twins_crossed(const char *area, const char *start); /* door_travel_a.c */
 const struct Place twins = {
     .id = twins_id, .tick = "lost", .stage = "travel", .area = "travel_c",
     .available = available, .points = room_points, .filter = filter,
     .world = "<area bgm=\"o_2\" se=\"none\" frameskip=\"false\" note=\"\" name=\"travel_c\"/>",
-    .prepare = ready, .back = &(const struct Back){"travel_a", "player_gallery"}, .flags = {"enter_travel_c"},
+    .prepare = ready, .leaves = twins_crossed,
+    .back = &(const struct Back){"travel_a", "player_gallery"}, .flags = {"enter_travel_c"},
     .after =
         "createFeatureLauncher=twins_original twins_original=nil\n"
-        "new_ent('ChangeArea',{name='twins_gallery',box_name='range_book',"
-        "next_area_name='travel_a',next_spawn_name='player_gallery'})\n"
-        "new_ent('ChangeArea',{name='twins_theater',box_name='range_record',"
-        "next_area_name='travel_a',next_spawn_name='player_theater'})\n"
+        "new_ent('Controller',{name='twins_down'})\n"
+        "new_ent('RangeSwitch',{name='twins_exit',tag_name='exit_pad',model_name='a_eff_wa',anim_name='a_eff_wa_anim'})\n"
         VIEWS
 };
 

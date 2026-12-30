@@ -62,7 +62,6 @@ extern s32 func_0025B1E0(void *); /* Task_getStep */
 extern void *func_0025F0CC(void); /* getMotionTable */
 extern s32 func_0025F14C(void *, const char *); /* MotionTable_find */
 extern s32 func_0026CC60(void); /* screenFade_isBusy */
-extern s32 func_0026FAC0(void *, s32); /* PlayerStatus_addChips */
 extern void *func_00271710(void); /* getStageValues */
 extern void *func_00271764(void); /* getAreaValues */
 extern void *func_0027240C(void *, const char *); /* PlaceholderTable_find */

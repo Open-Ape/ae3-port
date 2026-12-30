@@ -72,7 +72,8 @@ public:
 
     // Slanted surfaces for the player: 0, or of how many texels a pixel there may show the mean, up to 16. Everything is drawn twice then, once for
     // the game and once for the player. If the card cannot go on with that, only the game's picture is left, and slanted_problem() says why, once.
-    void set_slanted(unsigned limit);
+    // Extra distant scenery shares this private picture, even with filtering off.
+    void set_slanted(unsigned limit, bool farther = false);
     [[nodiscard]] std::string slanted_problem();
 
     void write_back(); // everything the card has drawn goes into the memory: before a new object with another scale

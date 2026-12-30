@@ -190,9 +190,9 @@ struct Sheet : Picture {
         for (unsigned i = 0; i < 4; ++i) points[i].s = (i & 1) ? across : 0, points[i].t = (i & 2) ? down : 0;
     }
 
-    void add(Path path = Path::program) {
+    void add(Path path = Path::program, bool scenery = false) {
         constexpr std::uint32_t indices[]{0, 1, 2, 2, 1, 3};
-        card.draw({Kind::triangles, path, s, points, indices});
+        card.draw({Kind::triangles, path, s, points, indices, scenery});
     }
 
     Pixels draw(Path path = Path::program) {
@@ -208,6 +208,75 @@ struct Sheet : Picture {
 
 // Along the slope stripes of one texel each, and across it a soft edge
 std::uint32_t stripes(unsigned x, unsigned y) { return 0x80000000 | ((y & 1) ? 0xff : 0) | (x < 16 ? 0x3000 : 0xc000); }
+
+void farther(ID3D11Device* device) {
+    Sheet p(device);
+    p.paint([](unsigned, unsigned) { return 0x800000ffu; });
+    p.place(1, 1);
+    // The original-only draw must change the game's picture as well as leave the player's alone.
+    const auto blue_triangles = [&](bool on) {
+        p.s.texture.on = !on;
+        for (auto& v : p.points) v.r = v.g = on ? 0 : 128, v.b = on ? 255 : 128;
+    };
+    blue_triangles(true);
+    const auto solid = p.draw();
+    const auto solid_download = p.card.download(p.display.picture);
+    CHECK(solid[0] == 0 && solid[1] == 0 && solid[2] == 255);
+    blue_triangles(false);
+    const auto plain = p.draw();
+    const auto download = p.card.download(p.display.picture);
+    CHECK(plain != solid && download != solid_download);
+    for (const unsigned ground : {0, 8}) {
+        p.card.set_slanted(ground, false);
+        for (auto& v : p.points) v.r = 32;
+        p.add(Path::program, true);
+        CHECK(p.shown({}, 64) == plain);
+        p.card.set_slanted(ground, true);
+        p.add(Path::program, true);
+        CHECK(p.shown({}, 64) != plain);
+        CHECK(p.capture() == plain && p.card.download(p.display.picture) == download);
+        for (auto& v : p.points) v.r = 128;
+        CHECK(p.draw(Path::list) == plain);
+        auto image = std::make_shared<SceneryImage>();
+        image->figure = true;
+        image->width = image->height = 64;
+        image->colours.assign(64 * 64, 0x8000ff00u);
+        image->lowest_alpha = image->highest_alpha = 128;
+        constexpr std::uint32_t indices[]{0, 1, 2, 2, 1, 3};
+        const auto show_image = [&] {
+            p.card.draw({Kind::triangles, Path::program, p.s, p.points, indices, true, image});
+            return p.shown({}, 64);
+        };
+        const auto green = show_image();
+        CHECK(green[1] > 240 && green[0] < 10 && green[2] < 10);
+        // Blue over red in the game. The player keeps the green figure.
+        p.s.original_only = true;
+        blue_triangles(true);
+        p.add();
+        p.card.start_download(p.display.picture);
+        CHECK(p.card.finish_download() == solid_download);
+        CHECK(p.card.download(p.display.picture) == solid_download);
+        CHECK(p.capture() == solid && p.shown({}, 64) == green);
+        p.s.original_only = false;
+        blue_triangles(false);
+        CHECK(p.draw(Path::list) == plain);
+        image = std::make_shared<SceneryImage>(*image);
+        image->sum[0] = 1;
+        image->colours.assign(64 * 64, 0x80ff0000u);
+        const auto blue = show_image();
+        CHECK(blue[2] > 240 && blue[1] < 10 && blue[0] < 10);
+        CHECK(p.draw(Path::list) == plain);
+        p.s.texture.u = {Wrap::region_repeat, 31, 0};
+        CHECK(show_image() == plain);
+        p.s.texture.u = {};
+        image->levels = 1; // no pixels for that smaller level
+        CHECK(show_image() == plain);
+        CHECK(p.capture() == plain && p.card.download(p.display.picture) == download);
+        CHECK(p.draw(Path::list) == plain);
+    }
+    p.card.set_slanted(0);
+    CHECK(p.draw() == plain);
+}
 
 void slanted(ID3D11Device* device) {
     Sheet p(device);
@@ -333,14 +402,21 @@ void other_surfaces(ID3D11Device* device) {
 // The smaller pictures of a texture are the game's own. The strongest slope changes neither which one is taken nor how two are mixed.
 void smaller_pictures(ID3D11Device* device) {
     Sheet p(device);
+    // Read a 64 by 64 patch of the game's main draw buffer.
+    p.s.frame.width64 = p.display.picture.width64 = 8;
+    p.s.scissor = {0, 0, 511, 447};
     p.place(0.5f, 9);
     p.card.set_slanted(16);
     auto& t = p.s.texture;
-    constexpr std::array<std::uint32_t, 5> colours{0, 0x80000040, 0x80004000, 0x80400000, 0x80404040};
-    Pixels palette(256 * 4);
-    std::memcpy(palette.data(), colours.data(), sizeof colours);
-    p.card.upload({{16000, 1, Format::C32, 0, 0, 16, 16}, 0, 256, palette});
-    p.card.load_palette({16000, Format::C32});
+    constexpr std::array<std::uint32_t, 6> colours{0, 0x80000040, 0x80004000, 0x80400000, 0x80404040, 0x80002020};
+    const auto set_palette = [&](std::uint8_t smaller_alpha) {
+        Pixels palette(256 * 4);
+        std::memcpy(palette.data(), colours.data(), sizeof colours);
+        palette[5 * 4 + 3] = smaller_alpha;
+        p.card.upload({{16000, 1, Format::C32, 0, 0, 16, 16}, 0, 256, palette});
+        p.card.load_palette({16000, Format::C32});
+    };
+    set_palette(128);
     t.format = Format::P8;
     t.width64 = 2;
     t.levels = 3;
@@ -363,6 +439,90 @@ void smaller_pictures(ID3D11Device* device) {
     const auto mixed = p.draw();
     CHECK(mixed == p.capture());
     CHECK(mixed[0] == 32 && mixed[1] == 32 && mixed[2] == 0);
+
+    // The green belongs only to the smaller picture. Even in the main
+    // view Full detail must keep the game's red and green mixture.
+    p.s.depth = {128, Format::Z32, DepthTest::greater_equal, false};
+    for (const unsigned ground : {0, 16}) {
+        p.card.set_slanted(ground, true);
+        CHECK(p.draw() == mixed && p.capture() == mixed);
+    }
+
+    // Alternating red and green columns. Every smaller picture is exactly
+    // their mean. At Q = 1/2 the GS takes level one, hiding the columns.
+    p.card.set_slanted(0);
+    const auto send = [&](unsigned level, bool painted = false) {
+        const auto size = static_cast<std::uint16_t>(64 >> level);
+        const auto block = static_cast<std::uint16_t>(t.block + level * 64);
+        Pixels pixels(std::size_t{size} * size, 5);
+        if (!level)
+            for (std::size_t i = 0; i < pixels.size(); ++i) pixels[i] = i % 2 ? 2 : 1;
+        if (painted) pixels.back() = 3;
+        p.card.upload({{block, 2, t.format, 0, 0, size, size}, 0, unsigned{size} * size, pixels});
+    };
+    for (unsigned level = 0; level <= 3; ++level) send(level);
+    t.level_offset = 0;
+    p.place(1, 1);
+    const auto fine = p.draw();
+    CHECK(fine[0] == 64 && fine[1] == 0 && fine[4] == 0 && fine[5] == 64);
+    p.place(0.5f, 0.5f);
+    for (auto& v : p.points) v.q = 0.5f;
+    const auto coarse = p.draw();
+    CHECK(coarse == mixed);
+    const auto downloaded = p.card.download(p.display.picture);
+    for (const unsigned ground : {0, 16}) {
+        p.s.scissor.y1 = ground ? 511 : 447;
+        p.card.set_slanted(ground, true);
+        CHECK(p.draw() == fine);
+        CHECK(p.capture() == coarse && p.card.download(p.display.picture) == downloaded);
+        p.card.start_download(p.display.picture);
+        CHECK(p.card.finish_download() == downloaded);
+        CHECK(p.draw(Path::list) == coarse);
+        p.s.depth.test = DepthTest::always;
+        CHECK(p.draw() == coarse);
+        p.s.depth.test = DepthTest::greater_equal;
+
+        // Same source and depth test, but another destination or camera.
+        p.s.frame.page = 64;
+        p.display.picture.block = 64 * 32;
+        CHECK(p.draw() == coarse);
+        p.s.frame.page = p.display.picture.block = 0;
+        const auto full = p.s.scissor;
+        p.s.scissor = {0, 0, 63, 63};
+        CHECK(p.draw() == coarse);
+        p.s.scissor = full;
+
+        // A single painted texel even in the last, currently unused level
+        // protects the whole chain. Restoring the upload restores detail.
+        send(3, true);
+        CHECK(p.draw() == coarse);
+        send(3);
+        CHECK(p.draw() == fine);
+        set_palette(129); // same indices and RGB, only the distant alpha differs
+        CHECK(p.draw() == coarse);
+        set_palette(128);
+        CHECK(p.draw() == fine);
+        p.card.set_slanted(ground, false);
+        CHECK(p.draw() == coarse);
+    }
+
+    // Extra scenery brings ready colours instead of GS addresses. It must
+    // make the same decision, and never enter either game readback.
+    p.card.set_slanted(0, true);
+    for (const bool painted : {false, true}) {
+        auto image = std::make_shared<SceneryImage>();
+        image->width = image->height = 64;
+        image->levels = 3;
+        image->sum[0] = painted ? 2 : 1;
+        image->lowest_alpha = image->highest_alpha = 128;
+        image->colours.assign(64 * 64 + 32 * 32 + 16 * 16 + 8 * 8, colours[5]);
+        for (std::size_t i = 0; i < 64 * 64; ++i) image->colours[i] = colours[1 + i % 2];
+        if (painted) image->colours.back() = colours[3];
+        constexpr std::uint32_t indices[]{0, 1, 2, 2, 1, 3};
+        p.card.draw({Kind::triangles, Path::program, p.s, p.points, indices, true, image});
+        CHECK(p.shown({}, 64) == (painted ? coarse : fine));
+        CHECK(p.capture() == coarse && p.card.download(p.display.picture) == downloaded);
+    }
 }
 
 void woven(ID3D11Device* device) {
@@ -442,6 +602,26 @@ void without_room(ID3D11Device* device) {
     CHECK(lost && p.card.slanted_problem().empty());
 }
 
+// A draw that only the player sees can be refused as well. Then the second set goes and somebody can say why, and the pictures in between go on without it.
+void scenery_without_room(ID3D11Device* device) {
+    Sheet p(device);
+    p.paint(stripes);
+    p.place(0.5f, 9);
+    const auto plain = p.draw();
+    ae3::oddities.go_on({});
+    for (const unsigned ground : {0, 16}) {
+        p.card.set_slanted(ground, true);
+        {
+            const Refusing refusing(device, false);
+            p.add(Path::program, true);
+        }
+        CHECK(!p.card.slanted_problem().empty());
+        (void)p.card.for_replay();
+        CHECK(p.draw() == plain && p.capture() == plain);
+    }
+    ae3::oddities.be_strict();
+}
+
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -457,10 +637,12 @@ int main(int argc, char** argv) try {
     colours(device.Get());
     television(device.Get());
     slanted(device.Get());
+    farther(device.Get());
     other_surfaces(device.Get());
     smaller_pictures(device.Get());
     woven(device.Get());
     without_room(device.Get());
+    scenery_without_room(device.Get());
     CHECK(messages(device.Get()) == 0);
     CHECK(references(device.Get()) == before);
     CHECK(objects_left(device.Get()) == 0);

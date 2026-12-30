@@ -3,6 +3,9 @@
 #include "mods/list.h"
 #include "mods_tests.h"
 #include "program/menu.h"
+#include "platform/polled_controllers.h"
+#include "platform/sony.h"
+#include "platform/tests/fake_pad.h"
 #include "png.h"
 #include "window/presenter.h"
 
@@ -286,6 +289,114 @@ void close_by_controller()
     CHECK(replay.menu.closing() && !replay.menu.changed());
 }
 
+// The port uses the physical buttons, even if the player has swapped them for the game.
+void controller_hints()
+{
+    struct Hints { const char *model, *select, *back; };
+    for (const auto &[model, select, back] : {Hints{"switch2", "B   Select", "A   Back"}, Hints{"xbox", "A   Select", "B   Back"},
+                                             Hints{"dualsense", "Cross   Select", "Circle   Back"}, Hints{"dualshock4", "Cross   Select", "Circle   Back"},
+                                             Hints{"other", "Bottom face   Select", "Right face   Back"}}) {
+        Player p(model);
+        auto &layout = p.menu.values.controller;
+        std::swap(layout[Action::cross], layout[Action::circle]);
+        p.key("F1"), p.press(up), p.press(up), p.press(cross);
+        CHECK(p.chosen() == "Go back");
+        const auto image = p.menu.draw();
+        CHECK(std::ranges::count(image.text, select, &renderer::Overlay::Text::words) == 1);
+        CHECK(std::ranges::count(image.text, back, &renderer::Overlay::Text::words) == 1);
+        p.press(down), p.press(circle);
+        CHECK(!p.menu.closing() && p.chosen() == "Close the game");
+        p.connected = false, p.take();
+        CHECK(std::ranges::count(p.menu.draw().text, "Enter   Select", &renderer::Overlay::Text::words) == 1);
+    }
+}
+
+// A direction used to reach a question must not select the answer which drops unsaved progress.
+void fresh_answer()
+{
+    Player p;
+    p.open({}), p.go_to("Mods"), p.hold(down);
+    CHECK(p.chosen() == "Close the game");
+    p.press(cross), p.wait(1);
+    CHECK(p.chosen() == "Go back");
+    p.let_go(down), p.press(cross);
+    CHECK(!p.menu.closing() && p.chosen() == "Close the game");
+
+    p.key("Up"), p.hold_key("Down"), p.press(cross);
+    p.take({.key = "Down", .repeated = true});
+    CHECK(p.chosen() == "Go back");
+    p.let_go_key("Down"), p.key("Down");
+    CHECK(p.chosen() == "Close the game");
+    p.key("Enter");
+    CHECK(p.menu.closing());
+}
+
+// The light marks are the physical sticks. The green ones show the layout the game will receive.
+void stick_preview()
+{
+    Player p;
+    p.open({"Controls"}), p.go_to("Swap sticks");
+    const auto dots = [&](unsigned ink) {
+        std::vector<unsigned> places;
+        for (const auto &plate : p.menu.draw().plates)
+            if (plate.rgba == ink && plate.area.width == plate.area.height) places.push_back(plate.area.x);
+        CHECK(places.size() == 2);
+        return places;
+    };
+    constexpr unsigned green = 0x75ebd5ff, white = 0xfff8eaff;
+    const auto rest = dots(green);
+    p.pad.now.left = {255, 128}, p.take();
+    const auto physical = dots(white);
+    CHECK(dots(green)[0] > rest[0] && dots(green)[1] == rest[1]);
+    p.press(cross);
+    CHECK(p.menu.values.swap_sticks && dots(white) == physical);
+    CHECK(dots(green)[0] == rest[0] && dots(green)[1] > rest[1]);
+
+    p.menu.values.dpad_stick = "right";
+    CHECK(dots(green) == rest && dots(white) == physical);
+    p.menu.values.model_buttons["dualsense"][Action::left] = square;
+    p.hold(square);
+    CHECK(dots(green)[0] == rest[0] && dots(green)[1] < rest[1]);
+    p.let_go(square);
+    CHECK(dots(green) == rest);
+}
+
+// Direct response starts on the first step past rest. Two different reports can round to the same raw byte.
+void direct_preview()
+{
+    for (const std::string model : {"dualsense", "dualshock4", "xbox"}) {
+        Player p(model);
+        p.open({"Controls"});
+        p.menu.values.stick = "direct";
+        platform::Pads pads(made_up(p.menu.values));
+        auto pad = std::make_shared<Fake>("Test", model, "usb", "1");
+        pads.add(pad);
+        p.menu.values.player1 = pad->id;
+        const auto dot = [&](bool moved) {
+            if (model == "xbox") {
+                pad->publish(platform::from_xinput(0, 0, 0, moved ? 2750 : 2720, 0, 0, 0));
+            } else {
+                using namespace platform::sony;
+                const bool sense = model == "dualsense";
+                std::array<std::uint8_t, 64> report{1, 128, 128, 128, 128};
+                report[sense ? 8 : 5] = 8;
+                if (moved) report[1] = 137;
+                pad->publish(read_report(sense ? Model::dualsense : Model::dualshock4, Link::usb, report).value());
+            }
+            CHECK(pads.read(0).sticks[2] == (moved ? 174 : 128));
+            p.pad = pads.devices().front();
+            p.take();
+            for (const auto &plate : p.menu.draw().plates)
+                if (plate.rgba == 0x75ebd5ff && plate.area.width == plate.area.height) return plate.area.x;
+            CHECK(false);
+            return 0u;
+        };
+        CHECK(platform::dead_zone(p.menu.values, model) == (model == "xbox" ? 10u : 8u));
+        const auto centre = dot(false), moved = dot(true);
+        CHECK(moved >= centre + 8 && moved <= centre + 10);
+    }
+}
+
 void navigation()
 {
     Player p;
@@ -347,11 +458,18 @@ void navigation()
     };
     const auto rest = circles(128, 128), right = circles(255, 128);
     CHECK(right != rest);
+    CHECK(std::ranges::count(two.draw().text, "A   Select", &renderer::Overlay::Text::words) == 1);
     CHECK(circles(255, 255) == right); // as long as one is tilted, the other may only be its copy
     CHECK(circles(128, 255) == rest);
     CHECK(circles(128, 128) == rest);
     CHECK(circles(128, 255) == right);
+    CHECK(std::ranges::count(two.draw().text, "B   Select", &renderer::Overlay::Text::words) == 1);
 }
+
+struct ReportingPad : platform::Controller {
+    explicit ReportingPad(const char *kind, bool steam = false) : Controller("Test", kind, "usb", "1") { set_made_up(steam, steam); }
+    void hold(unsigned buttons, double when) { publish(platform::Reading(platform::Physical{buttons, {}, {}}), when); }
+};
 
 // Steam and others show a controller a second time, as one for the Xbox. The hints keep the names of the real one.
 void second_time()
@@ -372,6 +490,328 @@ void second_time()
     }
     CHECK(!names(rest, presses)); // that one alone: now it is really used
     CHECK(!names(rest, rest) && names(tilts, rest));
+
+    // One Cross opens the confirmation. Its delayed twin must not select Go back.
+    for (bool native_first : {true, false}) {
+        Player p;
+        p.open({}), p.go_to("Close the game");
+        copy.steam = true;
+        const auto poll = [&](bool sony, bool steam) {
+            p.pad.now.buttons = sony ? cross : 0;
+            copy.now = {};
+            copy.now.buttons = steam ? cross : 0;
+            p.now += .005;
+            p.menu.take({.devices = {p.pad, copy}, .now = p.now});
+        };
+        poll(false, false);
+        poll(native_first, !native_first), poll(native_first, !native_first);
+        CHECK(p.chosen() == "Go back");
+        poll(true, true), poll(true, true);
+        CHECK(p.chosen() == "Go back");
+        poll(false, true), poll(true, true), poll(true, true); // genuine re-tap while Steam lingers
+        CHECK(p.chosen() == "Close the game");
+    }
+
+    // Press, neutral, mirror, neutral, each 15 ms apart. Neither confirmation
+    // may be answered by its own copy, but another tap on that slot must work.
+    for (bool native_first : {true, false}) for (const auto button : {cross, left}) {
+        Player p;
+        p.open({"Controls", button == cross ? "Keyboard" : "Controller buttons"});
+        p.go_to(button == cross ? "Usual keys" : "L2");
+        p.menu.values.keys[Action::cross] = {'M'};
+        const auto original = p.menu.values.text();
+        platform::Pads pads({.focused = [] { return true; }, .key_down = {}, .search = false});
+        auto sony = std::make_shared<ReportingPad>("dualsense"), steam = std::make_shared<ReportingPad>("xbox", true);
+        pads.add(sony), pads.add(steam);
+        const auto poll = [&](bool native, bool translated) {
+            p.now += .015;
+            sony->hold(native ? button : 0, p.now), steam->hold(translated ? button : 0, p.now);
+            p.menu.take({.devices = pads.devices(), .now = p.now});
+        };
+        poll(false, false);
+        poll(native_first, !native_first), poll(false, false);
+        CHECK(p.says(button == cross ? "Press again to put every key back." : "Press Left again to clear L2."));
+        poll(!native_first, native_first), poll(false, false);
+        CHECK(!p.menu.changed() && p.menu.values.text() == original);
+        poll(!native_first, native_first), poll(false, false);
+        CHECK(p.menu.changed());
+        if (button == cross) CHECK(p.menu.values.keys == platform::KeyMap{});
+        else CHECK(p.menu.values.controller[Action::l2] == 0);
+    }
+
+    // The UI can sample Left held twice with a real release in between.
+    Player p;
+    p.open({"Controls", "Controller buttons"}), p.go_to("L2");
+    p.pad.faces.left = {p.now + .005, 1};
+    p.hold(left);
+    CHECK(p.says("Press Left again to clear L2."));
+    p.pad.faces.left = {p.now + .005, 2};
+    p.take();
+    CHECK(p.menu.values.controller[Action::l2] == 0);
+}
+
+// The menu can miss several reports while painting a new row.
+void canceled_back()
+{
+    platform::Pads pads({.focused = [] { return true; }, .key_down = {}, .search = false});
+    auto pro = std::make_shared<ReportingPad>("switch2"), steam = std::make_shared<ReportingPad>("xbox", true);
+    pads.add(pro), pads.add(steam);
+    Player p;
+    p.open({"Close the game"});
+    const double start = p.now + .1;
+    const auto poll = [&](double after) { p.menu.take({.devices = pads.devices(), .now = start + after}); };
+    pro->hold(0, start - .01), steam->hold(0, start - .01);
+    poll(-.01);
+    CHECK(p.chosen() == "Go back");
+    pro->hold(down | circle, start);
+    poll(0); // Down moves onto Close and cancels Back.
+    pro->hold(down, start + .030);
+    poll(.035);
+    steam->hold(down | cross, start + .040);
+    steam->hold(down | cross | r1, start + .055);
+    poll(.056), poll(.115);
+    CHECK(p.menu.opened() && !p.menu.closing() && p.chosen() == "Close the game");
+
+    // With A still held after changing rows, the opposite copy can arrive
+    // outside the pairing window. It must not choose Close on expiry.
+    pro->hold(0, start + .130), steam->hold(0, start + .130);
+    poll(.130);
+    p.menu.take({.devices = pads.devices(), .key = "Up", .now = start + .140});
+    CHECK(p.chosen() == "Go back");
+    pro->hold(down | circle, start + .150);
+    poll(.150), poll(.200);
+    steam->hold(down | cross, start + .205);
+    poll(.205), poll(.270);
+    CHECK(p.menu.opened() && !p.menu.closing() && p.chosen() == "Close the game");
+    pro->hold(0, start + .280), steam->hold(0, start + .280);
+    poll(.280);
+    pro->hold(cross, start + .290);
+    poll(.290), poll(.300);
+    CHECK(p.menu.closing());
+}
+
+// A translated tap must never both open and leave a page or choose Close before Back.
+void translated_buttons()
+{
+    // F1 must ignore a button held during gameplay on every visit.
+    {
+        Player game;
+        game.open({}), game.key("Escape");
+        CHECK(!game.menu.opened());
+        game.hold(cross), game.open({}), game.take();
+        CHECK(game.menu.opened() && game.chosen() == "Go on");
+        game.let_go(cross), game.press(cross);
+        CHECK(!game.menu.opened());
+    }
+    // A brief A before opening or returning to F1 must not select Go on via Steam.
+    for (bool returning : {false, true}) {
+        Player game("switch2");
+        platform::Device steam{"copy", "Steam", "xbox", "other", 0, "", {}, true};
+        if (returning) {
+            game.open({});
+            game.take({.devices = {steam}, .focused = false});
+        }
+        game.pad.faces.circle = {game.now + .002, 1};
+        game.take({.devices = {steam}, .key = returning ? "" : "F1"});
+        game.take({.devices = {steam}});
+        steam.now.buttons = cross;
+        steam.faces.cross = {game.now + .010, 1};
+        game.take({.devices = {steam}});
+        steam.now.buttons = 0;
+        for (int i = 0; i < 8; ++i) game.take({.devices = {steam}});
+        CHECK(game.menu.opened() && game.chosen() == "Go on");
+    }
+    // With background input disabled, a whole Sony tap can precede the first neutral sample.
+    const auto on_return = [](bool steam, unsigned button, double age, bool copied) {
+        Player game;
+        game.open({"Close the game"}), game.key("Down");
+        CHECK(game.chosen() == "Close the game");
+        platform::Pads pads({.focused = [] { return true; }, .key_down = {}, .search = false});
+        auto sony = std::make_shared<ReportingPad>("dualsense"), xbox = std::make_shared<ReportingPad>("xbox", steam);
+        pads.add(sony), pads.add(xbox);
+        const auto back = game.now + .1;
+        const auto poll = [&](double at) { game.menu.take({.devices = pads.devices(), .now = back + at}); };
+        sony->hold(0, back - .090), xbox->hold(0, back - .090);
+        poll(-.090);
+        game.menu.take({.now = back - .080, .focused = false});
+        sony->hold(button, back - age), sony->hold(0, back - .005);
+        poll(0);
+        xbox->hold(cross, back + .015), poll(.015);
+        xbox->hold(0, back + .030), poll(.030);
+        if (copied) {
+            CHECK(!game.menu.closing() && game.chosen() == "Close the game");
+            // Only one copy. A second tap belongs to the player.
+            xbox->hold(cross, back + .035), poll(.035);
+            xbox->hold(0, back + .045), poll(.045);
+        }
+        CHECK(game.menu.closing());
+    };
+    on_return(true, cross, .025, true);
+    on_return(true, cross, .010, true); // both Xbox taps inside 50 ms
+    on_return(true, cross, .040, false); // 55 ms between downs
+    on_return(true, circle, .025, false);
+    on_return(false, cross, .025, false); // independent Xbox
+    // A held button can be released before F1 polls again. Its late copy is still old.
+    {
+        Player game("switch2");
+        platform::Device steam{"copy", "Steam", "xbox", "other", 0, "", {}, true};
+        game.take({.devices = {steam}});
+        game.pad.now.buttons = circle;
+        game.pad.faces.circle.when = game.now + .01;
+        game.take({.devices = {steam}, .key = "F1"});
+        game.pad.now.buttons = 0;
+        game.take({.devices = {steam}});
+        steam.now.buttons = cross;
+        steam.faces.cross.when = game.now + .01;
+        game.take({.devices = {steam}});
+        steam.now.buttons = 0;
+        for (int i = 0; i < 8; ++i) game.take({.devices = {steam}});
+        CHECK(game.menu.opened() && game.chosen() == "Go on");
+    }
+    for (const int offset : {-1, 0, 1}) {
+        Player p("switch2");
+        platform::Device steam{"xbox:1", "Steam", "xbox", "other", 0, "", {}, true};
+        const auto sample = [&](unsigned pro, unsigned copy) {
+            p.pad.now.buttons = pro;
+            steam.now.buttons = copy;
+            p.take({.devices = {steam}});
+        };
+        const auto press = [&](unsigned pro, unsigned copy) {
+            for (int i = -1; i <= 3; ++i) sample(i == 0 ? pro : 0, i == offset ? copy : 0);
+            CHECK(p.menu.opened() && !p.menu.closing());
+        };
+        p.open({}), p.go_to("Close the game"), sample(0, 0);
+        press(cross, circle); // B
+        CHECK(p.chosen() == "Go back");
+        CHECK(std::ranges::count(p.menu.draw().text, "B   Select", &renderer::Overlay::Text::words) == 1);
+        sample(down, 0), sample(0, 0);
+        press(circle, cross); // A must not choose Close
+        CHECK(p.chosen() == "Close the game");
+        p.key("Enter"), p.key("Down"), sample(0, 0);
+        sample(0, cross), sample(0, cross), sample(circle, cross), sample(0, 0);
+        CHECK(p.menu.opened() && !p.menu.closing() && p.chosen() == "Close the game");
+        steam.faces = {{1}, {1}};
+        p.pad.faces = {{2}, {2}};
+        press(cross, circle); // too far apart to assume they were one press
+        CHECK(p.chosen() == "Close the game");
+        sample(square, 0), sample(0, 0);
+        sample(0, cross); // while waiting, keep the last known controller's names
+        CHECK(std::ranges::count(p.menu.draw().text, "B   Select", &renderer::Overlay::Text::words) == 1);
+        for (int i = 0; i < 6; ++i) sample(0, 0); // no matching Pro report
+        CHECK(p.chosen() == "Go back");
+        sample(0, circle);
+        for (int i = 0; i < 6; ++i) sample(0, 0);
+        CHECK(p.chosen() == "Close the game");
+
+        // Neither a changed selection nor focus loss can inherit the pending Select.
+        p.key("Enter"), sample(0, 0), sample(0, cross), sample(down, 0);
+        for (int i = 0; i < 6; ++i) sample(0, 0);
+        CHECK(p.menu.opened() && !p.menu.closing() && p.chosen() == "Close the game");
+        sample(0, cross);
+        steam.silent = p.pad.silent = true;
+        sample(0, 0);
+        steam.silent = p.pad.silent = false;
+        for (int i = 0; i < 6; ++i) sample(0, 0);
+        CHECK(p.menu.opened() && !p.menu.closing());
+        sample(0, cross);
+        steam.now.buttons = 0;
+        p.take({.devices = {steam}, .focused = false}); // background input remains enabled
+        for (int i = 0; i < 6; ++i) sample(0, 0);
+        CHECK(p.menu.opened() && !p.menu.closing());
+        p.key("Escape"), sample(0, 0);
+
+        // An independent Xbox has the same connection name. Opposed presses wait for full release.
+        steam.steam = false;
+        sample(0, 0);
+        press(cross, circle);
+        CHECK(p.chosen() == "Close the game");
+        sample(0, cross), sample(0, 0);
+        CHECK(p.chosen() == "Go back");
+        // A decision in flight for Go back must not activate Close on the next poll.
+        sample(cross, 0), sample(down, 0), sample(0, 0);
+        CHECK(p.menu.opened() && !p.menu.closing());
+        sample(0, circle), sample(0, 0);
+        CHECK(p.chosen() == "Close the game");
+        sample(cross, cross), sample(0, 0); // both reports agree on the position
+        CHECK(p.chosen() == "Go back");
+    }
+    Player p("switch2");
+    platform::Device steam{"xbox:1", "Steam", "xbox", "other", 0, "", {}, true};
+    const auto sample = [&](unsigned pro, unsigned copy) {
+        p.pad.now.buttons = pro;
+        steam.now.buttons = copy;
+        p.take({.devices = {steam}});
+    };
+    p.open({}), p.go_to("Close the game"), sample(0, 0);
+    sample(cross, 0), sample(0, 0);
+    CHECK(p.chosen() == "Go back");
+    sample(0, circle);
+    for (int i = 0; i < 8; ++i) sample(0, 0);
+    CHECK(p.chosen() == "Go back");
+    // Down changes the row and cancels A. Its late Steam copy must never choose Close.
+    p.pad.faces.circle.when = p.now + .01;
+    for (int i = 0; i < 12; ++i) {
+        if (i == 4) steam.faces.cross.when = p.now + .01;
+        sample(down | (i < 3 ? circle : 0), i < 4 ? 0 : down | (i < 7 ? cross : 0));
+    }
+    sample(0, 0);
+    CHECK(p.menu.opened() && !p.menu.closing() && p.chosen() == "Close the game");
+    p.pad.faces = steam.faces = {};
+    p.key("Escape");
+    // The previous copy is still held when the next A tap changes the row.
+    for (int ms = 0; ms <= 240; ms += 10) {
+        if (ms == 0) p.pad.faces.cross.when = p.now + .01;
+        if (ms == 40) steam.faces.circle.when = p.now + .01;
+        if (ms == 120) p.pad.faces.circle.when = p.now + .01;
+        if (ms == 160) steam.faces.cross.when = p.now + .01;
+        if (ms == 160) p.now += .015; // Steam reported at 160 ms, the menu polls at 175 ms
+        const auto state = [](int t) {
+            if (t < 0) return 0u;
+            if (t < 100) return static_cast<unsigned>(cross);
+            if (t < 120) return 0u;
+            return down | (t < 150 ? circle : 0u);
+        };
+        const auto copy = state(ms - 40);
+        sample(state(ms), (copy & down) | (copy & cross ? circle : 0u) | (copy & circle ? cross : 0u));
+        if (ms == 10) CHECK(p.chosen() == "Go back");
+    }
+    sample(0, 0);
+    CHECK(p.menu.opened() && !p.menu.closing() && p.chosen() == "Close the game");
+    p.pad.faces = steam.faces = {};
+    p.key("Escape");
+    // The Steam half arrives before a page change, a row change, then a focus change.
+    sample(0, 0), sample(0, circle), p.take({.devices = {steam}, .key = "Enter"});
+    sample(0, 0), sample(cross, 0), sample(0, 0);
+    CHECK(p.chosen() == "Go back");
+    sample(0, circle), sample(down, 0), sample(cross, 0), sample(0, 0);
+    CHECK(p.menu.opened() && !p.menu.closing() && p.chosen() == "Close the game");
+    sample(0, circle), p.take({.devices = {steam}, .focused = false});
+    sample(0, 0), sample(cross, 0), sample(0, 0);
+    CHECK(p.menu.opened() && !p.menu.closing());
+    p.key("Escape");
+    p.enter("Controls"), p.enter("Controller buttons"), p.go_to("Triangle"), sample(0, 0);
+    sample(cross, 0), sample(0, 0), sample(0, circle), sample(0, 0);
+    CHECK(p.says("Press the button for: Triangle"));
+    sample(circle, 0), sample(0, 0);
+    CHECK(p.menu.values.controller[Action::triangle] == circle);
+    for (int i = 0; i < 6; ++i) sample(0, 0); // the next Steam tap is independent of this assignment
+    sample(0, circle), p.take({.devices = {steam}, .key = "Enter"});
+    sample(0, 0), sample(cross, 0), sample(0, 0);
+    CHECK(p.says("Press the button for: Triangle"));
+    sample(triangle, 0), sample(0, 0);
+    CHECK(p.menu.values.controller[Action::triangle] == triangle);
+    // A new translated tap binds the physical position exactly once.
+    p.key("Enter"), sample(0, 0), sample(0, circle), sample(0, 0), sample(0, 0);
+    sample(cross, 0), sample(0, 0);
+    CHECK(p.menu.values.controller[Action::triangle] == cross && !p.sentence().starts_with("Press the button for:"));
+    p.open({}), p.go_to("Close the game");
+    p.connected = false, p.take();
+    p.connected = true, p.hold(cross), p.take();
+    CHECK(p.chosen() == "Close the game");
+    p.let_go(cross), p.hold(cross | circle), p.let_go(circle), p.take();
+    CHECK(p.chosen() == "Close the game" && !p.menu.closing());
+    p.let_go(cross), p.press(cross);
+    CHECK(p.chosen() == "Go back");
 }
 
 void mouse()
@@ -472,7 +912,10 @@ void buttons()
     const auto &common = p.menu.values.controller;
     CHECK(p.value("Cross") == "A" && p.value("L2") == "LT" && p.value("Start") == "Menu");
     p.pad.model = "switch2", p.take();
-    CHECK(p.value("Cross") == "B" && p.value("Select") == "Minus");
+    CHECK(p.value("Cross") == "B" && p.value("Circle") == "A" && p.value("Select") == "Minus");
+    CHECK(p.value("Triangle") == "X" && p.value("Square") == "Y");
+    p.go_to("Button layout");
+    CHECK(p.says("ZR"));
     p.pad.model = "dualshock4", p.take();
     CHECK(p.value("Cross") == "Cross" && p.value("Select") == "Share");
     p.pad.model = "xbox", p.take();
@@ -681,6 +1124,21 @@ void keys()
     CHECK(values.keys == platform::KeyMap{} && values.menu_key == "F1" && values.speed_key == "Tab");
 }
 
+// Hold an arrow to turn the volume up. Mute changes just once per press.
+void held_switches()
+{
+    Player p;
+    p.open({"Sound"});
+    p.hold(right), p.wait(.46), p.let_go(right);
+    CHECK(p.menu.values.volume == 90 && p.menu.changed());
+    p.press(down), p.hold(right);
+    CHECK(p.menu.values.mute && p.menu.changed());
+    p.wait(.46), p.let_go(right);
+    CHECK(p.menu.values.mute && !p.menu.changed());
+    p.hold_key("Left"), p.take({.key = "Left", .repeated = true}), p.let_go_key("Left");
+    CHECK(!p.menu.values.mute);
+}
+
 // Everything that can be changed, up and down to its end and back
 void values()
 {
@@ -720,7 +1178,7 @@ void values()
     p.menu.highest = 100, p.key("Right"); // a tiny screen
     CHECK(values.height == 240);
     CHECK(p.value("Detail") == "Auto" && p.value("Smoother ground") == "Off" && p.value("Television look") == "None" && p.value("Graphics card") == "Automatic");
-    CHECK(p.value("Frames per second") == "60" && p.says("next start"));
+    CHECK(p.value("Frames per second") == "60" && p.says("Restart to apply."));
     p.key("Left");
     CHECK(p.value("Frames per second") == "As on the PS2" && values.fps == "original");
     p.key("Left");
@@ -730,16 +1188,26 @@ void values()
     p.menu.cards = {"Card one", "Card two", "Card two"};
     std::string seen;
     for (int i = 0; i < 4; ++i) p.key("Right"), seen += values.card + "|";
-    CHECK(seen == "Card one|Card two||Card one|" && p.says("Counts from the next start."));
+    CHECK(seen == "Card one|Card two||Card one|" && p.says("Restart to apply."));
     p.go_to("Smoother ground"), p.key("Left");
-    CHECK(values.slanted && p.value("Smoother ground") == "On" && p.says("You see it when the game goes on."));
+    CHECK(values.slanted && p.value("Smoother ground") == "On" && p.says("Takes effect when you resume."));
+    p.go_to("See farther");
+    CHECK(!values.see_farther && p.value("See farther") == "Original (PS2)" && p.says("original drawing distance"));
+    p.key("Right");
+    CHECK(values.see_farther && p.value("See farther") == "Full detail" && p.says("distant models"));
+    p.key("Left");
+    CHECK(!values.see_farther && p.value("See farther") == "Original (PS2)");
+    p.key("Right");
     p.go_to("Detail"), p.key("Enter");
-    CHECK(values.scale == 1 && p.value("Detail") == "1x" && p.says("1x is as on the console") && p.says("You see it when the game goes on."));
+    CHECK(values.scale == 1 && p.value("Detail") == "1x" && p.says("1x matches the PS2") && p.says("Takes effect when you resume."));
     p.go_to("Brightness"), p.key("Right"), p.go_to("Television look"), p.key("Right");
-    p.enter("Back to the usual");
+    p.go_to("Back to the usual");
+    CHECK(p.says("Sets See farther to Original (PS2)."));
+    p.key("Enter");
     CHECK(p.says("Press again to put the picture back.") && values.brightness == 105 && values.slanted);
     p.key("Enter");
-    CHECK(p.says("The picture is as usual again.") && values.brightness == 100 && !values.slanted && !values.scale && values.television == "none");
+    CHECK(p.says("Picture settings restored.") && values.brightness == 100 && !values.slanted && !values.scale && values.television == "none");
+    CHECK(!values.see_farther);
     CHECK(values.card == "Card one" && values.height == 240); // those are another thing
 
     p.open({"Speed"});
@@ -787,7 +1255,8 @@ void over_the_picture()
         CHECK(std::ranges::count(text, renderer::Overlay::Align::left, &renderer::Overlay::Text::align) == 3); // the line, its sentence and the hint
         CHECK(!p.sentence().empty());
     }
-    p.go_to("Lift Kei's jacket (trial)");
+    p.go_to("Kei's jacket fix");
+    CHECK(p.says("Keeps his knees and undershirt from poking through in most poses. No change on the Japanese disc."));
     CHECK(whole());
 
     // With the mouse: the lines stay where they are as long as it only moves, and the arrow stays below it from click to click.
@@ -830,9 +1299,9 @@ void what_buttons_do()
 
     p.open({"Controls", "Keyboard"});
     p.go_to("Walk slowly");
-    CHECK(text(960, 720).contains("Walk slowly · The sticks go only half way"));
+    CHECK(text(960, 720).contains("Walk slowly · Moves the sticks halfway"));
     p.menu.values.text_size = 300;
-    CHECK(text(960, 720).contains("Walk slowly") && !text(960, 720).contains("Walk slowly · The sticks go only half way")); // it stands below as well
+    CHECK(text(960, 720).contains("Walk slowly") && !text(960, 720).contains("Walk slowly · Moves the sticks halfway")); // it stands below as well
     p.menu.values.text_size = 100;
     p.open({"Controls", "Keyboard"});
     CHECK(p.chosen() == "Left stick up"); // that is what a player with a keyboard looks for
@@ -849,9 +1318,11 @@ void what_buttons_do()
     p.open({"Controls"}), p.key("Up");
     CHECK(p.chosen() == "Play in the background"); // hardly anybody needs it
     CHECK(p.value("Directional buttons") == "As usual");
-    for (const char *const name : {"Stick response", "Swap sticks"}) {
+    p.go_to("Stick response");
+    CHECK(p.says("Try the sticks above. Movement inside the ring has no effect."));
+    for (const char *const name : {"Swap sticks", "Directional buttons"}) {
         p.go_to(name);
-        CHECK(p.says("Try them above: inside the ring nothing happens."));
+        CHECK(p.says("White shows your sticks. Green shows what the game gets."));
     }
 }
 
@@ -916,22 +1387,22 @@ void missing()
 
     // What each choice means, in the menu
     p.open({"Controls"});
-    CHECK(p.value("Player 1") == "Not connected" && p.says("Until it is back, any other one works."));
+    CHECK(p.value("Player 1") == "Not connected" && p.says("Use another until it reconnects."));
     p.connected = true, p.take();
-    CHECK(p.value("Player 1") == "Controller" && p.says("Only this controller. While it is not there, any other one works."));
+    CHECK(p.value("Player 1") == "Controller" && p.says("Use this controller. If it disconnects, you can use another."));
     p.key("Right");
     CHECK(values.player1 == "automatic" && p.value("Player 1") == "Automatic" && p.says("Now it is: Controller."));
     p.key("Right");
-    CHECK(values.player1 == "none" && p.says("Only the keyboard. Your controller is player 2 then."));
+    CHECK(values.player1 == "none" && p.says("Only the keyboard. The controller goes to Player 2."));
     p.go_to("Player 2");
-    CHECK(p.value("Player 2") == "Automatic" && p.sentence() == "Automatic takes the next controller that is used.");
+    CHECK(p.value("Player 2") == "Automatic" && p.sentence() == "Automatic picks the next controller you use.");
     p.key("Right");
-    CHECK(values.player2 == "none" && p.sentence() == "Nobody. Good for a controller that shows up twice.");
+    CHECK(values.player2 == "none" && p.sentence() == "No second player. Use this if your controller appears twice.");
     p.go_to("Player 1");
     CHECK(p.sentence() == "Only the keyboard.");
     values.player2 = "pad"; // each controller plays for one of them
     p.key("Right");
-    CHECK(values.player1 == "automatic" && p.sentence() == "Automatic takes the controller that is used first."); // not that one any more
+    CHECK(values.player1 == "automatic" && p.sentence() == "Automatic picks the first controller you use."); // not that one any more
 
     // Lost while the menu is open: the page shows it. Over the game it is only told if it is still so when the game goes on.
     values.player1 = "pad", values.player2 = "automatic";
@@ -1085,6 +1556,7 @@ void mods_by_controller()
     wish.players = folder.path / "mine";
     wish.ours = folder.path / "port/mods";
     wish.release = "SCUS_975.01";
+    folder.write("port/manifest.json", R"({"files":[{"path":"mods/new-game-plus/mod.json"}]})");
     folder.write("port/mods/new-game-plus/mod.json", R"json({
         "format":1, "game":"ape-escape-3", "version":"1.0.0", "id":"new-game-plus", "name":"New Game Plus",
         "about":"A story of its own.", "changes":"mode",
@@ -1114,7 +1586,7 @@ void mods_by_controller()
     CHECK(p.chosen() == "Japanese disc" && p.value("Japanese disc") == "Missing" && p.says("Four cut rooms"));
     p.press(down);
     CHECK(p.sentence() == "Not included without the Japanese disc: Four cut rooms (pirate harbor, fishing village, vent tunnel, twins' room). Everything else works with the disc you have.");
-    p.press(right);
+    p.hold(right), p.wait(.46), p.let_go(right);
     CHECK(p.chosen() == "More" && p.value("More") == "Off");
     p.press(down), p.press(right);
     CHECK(p.value("Time") == "0.3");
@@ -1123,9 +1595,10 @@ void mods_by_controller()
     const auto next = ae3::mods::read_list(wish);
     CHECK(next.on.size() == 1 && next.on.front().changes == ae3::mods::Changes::mode);
     CHECK(next.on[0].setting("time")->text() == "0.3" && next.on[0].setting("tool")->text() == "two" && !next.on[0].setting("more")->number());
-    p.press(down);
+    p.pad.now.left = {128, 255}, p.take();
     CHECK(p.chosen() == "Start again now");
-    p.press(cross);
+    p.press(cross), p.wait(1);
+    p.pad.now.left = {}, p.take();
     CHECK(p.chosen() == "Go back" && p.says("Everything since your last save is lost."));
     p.press(cross);
     CHECK(!p.menu.start_again() && p.chosen() == "Start again now");
@@ -1197,6 +1670,7 @@ void next_mods()
     add("top", R"(,"needs":[{"id":"base"}])");
     add("base");
     add("other", R"(,"not_with":["top"])");
+    folder.write("port/manifest.json", R"({"files":[{"path":"mods/top/mod.json"},{"path":"mods/base/mod.json"},{"path":"mods/other/mod.json"}]})");
     folder.write("mine/list.json", R"({"format":1,"mods":[{"id":"top","on":true},{"id":"base"},{"id":"other","on":true}]})");
     wish.on = false;
     const auto running = ae3::mods::read_list(wish);
@@ -1427,6 +1901,7 @@ void pictures(const std::filesystem::path &folder, const std::filesystem::path &
         p.open({"Picture"}), p.go_to("Brightness"), keep("brightness");
         p.go_to("Detail"), keep("detail");
         p.go_to("Graphics card"), keep("next-start");
+        p.go_to("Kei's jacket fix"), keep("jacket");
         p.open({"Controls"}), p.go_to("Menu button"), keep("menu-button");
         p.key("F1");
         p.menu.say(p.menu.way_in(), 10), keep("way-in");
@@ -1443,13 +1918,20 @@ int main(int argc, char **argv)
     presses();
     way_in();
     close_by_controller();
+    controller_hints();
+    fresh_answer();
+    stick_preview();
+    direct_preview();
     navigation();
     second_time();
+    canceled_back();
+    translated_buttons();
     mouse();
     double_clicks();
     buttons();
     clearing();
     keys();
+    held_switches();
     values();
     over_the_picture();
     what_buttons_do();

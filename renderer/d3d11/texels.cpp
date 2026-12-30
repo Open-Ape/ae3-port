@@ -53,7 +53,7 @@ Texels::Source Texels::inside(Target& t, Format format, std::uint32_t block, std
 }
 
 Texels::Source Texels::find(const Texture& t, std::span<const Vertex> vertices, std::span<const std::uint32_t> indices,
-                                                        bool sprites, DrawConstants& c) {
+                                                        bool sprites, DrawConstants& c, const SceneryImage* scenery) {
     const bool indexed = is_indexed(t.format);
     c.texture_size[0] = static_cast<float>(1u << t.log2_width), c.texture_size[1] = static_cast<float>(1u << t.log2_height);
     c.filter_linear = t.linear;
@@ -74,7 +74,7 @@ Texels::Source Texels::find(const Texture& t, std::span<const Vertex> vertices, 
     const auto clamps = [](const WrapAxis& axis) { return axis.mode == Wrap::clamp || axis.mode == Wrap::region_clamp; };
     const auto first = [](const WrapAxis& axis) { return axis.mode == Wrap::clamp ? 0 : axis.min; };
     const bool several_u = read.x1 - read.x0 > 1, several_v = read.y1 - read.y0 > 1;
-    auto* target = target_at(t.format, t.block, t.width64, read);
+    auto* target = scenery ? nullptr : target_at(t.format, t.block, t.width64, read);
     Spare spare{false, false}, ends{false, false}; // with a coordinate that never begins again at the other side
     if (target && !exact_edges) {
         spare = {several_u && only_mixed_in(t, vertices, indices, true, read.x1 - 1), several_v && only_mixed_in(t, vertices, indices, false, read.y1 - 1)};
@@ -102,7 +102,7 @@ Texels::Source Texels::find(const Texture& t, std::span<const Vertex> vertices, 
     }
     const int across_all = 1 << t.log2_width, down_all = 1 << t.log2_height;
     int end_u = read.x1, end_v = read.y1;
-    if (!s.target && !exact_edges) {
+    if (!scenery && !s.target && !exact_edges) {
         // Regions of this game often have one column and one line more than the texture, and the filter mixes them into its edge. If they are all that only the
         // card has, they are left out like those beside a copied picture. Not if that would cost the smaller pictures.
         const auto block = block_size(t.format);
@@ -138,6 +138,37 @@ Texels::Source Texels::find(const Texture& t, std::span<const Vertex> vertices, 
                    across.last + 1 == static_cast<int>(width) && down.last + 1 == static_cast<int>(height);
         c.to_unit[0] = 1.0f / static_cast<float>(width), c.to_unit[1] = 1.0f / static_cast<float>(height);
     };
+    if (scenery) {
+        // The caller has already applied the palette, including PS2 alpha.
+        // Never consult a target or a palette at the live GS address.
+        if (!across.possible || !down.possible || t.log2_width > 10 || t.log2_height > 10 ||
+            scenery->levels > 6 || !(std::max(scenery->width, scenery->height) >> scenery->levels) ||
+            scenery->width != (1u << t.log2_width) ||
+            scenery->height != (1u << t.log2_height)) return {};
+        const auto fits = [](CardWrap axis, unsigned size) {
+            return axis.repeat ? axis.last + 1 == static_cast<int>(size) : axis.last < static_cast<int>(size);
+        };
+        if (!fits(across, scenery->width) || !fits(down, scenery->height)) return {};
+        std::size_t pixels = 0;
+        for (unsigned i = 0; i <= scenery->levels; ++i)
+            pixels += std::max(1u, scenery->width >> i) * std::max(1u, scenery->height >> i);
+        if (scenery->colours.size() != pixels) return {};
+        if (replaced) {
+            const TextureName name{scenery->upload, static_cast<std::uint16_t>(scenery->width),
+                                   static_cast<std::uint16_t>(scenery->height), t.format, scenery->palette};
+            // Optional props defer to the regular draw. A figure replaces one and needs
+            // its snapshot until a picture for this exact upload and palette is ready.
+            if (!scenery->figure && replaced->pictures->has_picture(name)) return {};
+            if (scenery->figure && replace_figure(s, c, t, name, scenery->top_alpha, across, down, read)) return s;
+        }
+        const auto& image = textures.scenery(*scenery);
+        finish(1, 0, 0, scenery->width, scenery->height);
+        take_smaller(c, t, std::min<unsigned>(t.levels, scenery->levels));
+        s.reductions = image.reductions && t.levels == scenery->levels;
+        s.view = image.view.Get();
+        s.lowest_alpha = image.lowest_alpha, s.highest_alpha = image.highest_alpha;
+        return s;
+    }
     if (s.target) {
         targets.need(*s.target, s.read);
         s.view = s.target->read_view.Get();
@@ -175,6 +206,8 @@ Texels::Source Texels::find(const Texture& t, std::span<const Vertex> vertices, 
             if (const auto* f = textures.finished(loaded, smaller.all(), palette.colours, palette.sum, {c.alpha_bits, t.alpha0, t.alpha1, t.black_is_clear})) {
                 take_smaller(c, t, smaller.count);
                 finish(1, 0, 0, loaded.width, loaded.height);
+                // A replacement can still be waiting for its file.
+                s.reductions = f->reductions && !loaded.known && smaller.count == t.levels && loaded.holes.empty();
                 s.view = f->view.Get();
                 s.lowest_alpha = f->lowest_alpha, s.highest_alpha = f->highest_alpha;
                 return s;

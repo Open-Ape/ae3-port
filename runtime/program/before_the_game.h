@@ -5,6 +5,7 @@
 #include "mods/start.h"
 #include "world.h"
 
+#include <map>
 #include <memory>
 #include <optional>
 
@@ -18,7 +19,7 @@ class Start {
     struct Close {
         void operator()(void *handle) const;
     };
-    std::unique_ptr<void, Close> playing; // until the cards are no longer in use
+    std::map<std::wstring, std::unique_ptr<void, Close>> playing; // until the cards are no longer in use
     std::optional<DiscImage> image_of_disc;
     std::optional<JapaneseDisc> second_disc;
     mods::Keep keep;
@@ -28,7 +29,7 @@ public:
     Start(const Start &) = delete;
     bool prepare(); // once, after have_disc(). False if the player wants to stop
 
-    void give_back_cards() { playing.reset(); } // after a failed start, before the player reads why
+    void give_back_cards() { playing.clear(); } // after a failed start, before the player reads why
 
     GameMap map;
     mods::List list_of_mods;
@@ -45,6 +46,7 @@ private:
     struct Choices;
     Choices choices_now(const mods::List &list) const;
     static Choices choices_of(const EarlierStart &start);
+    void protect_cards(const std::filesystem::path &normal);
     bool have_place_for_cards();
     void keep_cards(const std::filesystem::path &cards, const std::filesystem::path &copy);
     void begin_with(const mods::List &list, const mods::LastStart &last_time);

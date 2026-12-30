@@ -96,6 +96,18 @@ AE3_WRAP(void, func_00254280, (u8 **camera))
 #ifdef NGP_TEST_BUILD
         if (remaining <= 0) ae3_log("Door look complete in %s", place);
 #endif
+    } else if ((void *)camera == D_0064943C) {
+        u8 *lens = *camera;
+        const f32 *eye = (const f32 *)(lens + 0xc0), *aim = eye + 4;
+        f32 dip = raft_dip(aim);
+        /* Only pitch the ordinary upright view. Leave camera roll,
+         * the game's targets and the stick direction alone. */
+        const f32 *vertical = aim + 4;
+        if (dip > 0 && vertical[0] == 0 && vertical[1] == -1 && vertical[2] == 0 &&
+            *(const f32 *)(lens + 0x90) == 0) {
+            _Alignas(16) f32 view[4] = {aim[0]-eye[0], aim[1]-eye[1]-dip, aim[2]-eye[2], 0};
+            func_00406558(lens + 0x80, eye, view, up);
+        }
     }
     AE3_NEXT(func_00254280)(camera);
 }

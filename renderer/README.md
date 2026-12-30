@@ -380,9 +380,20 @@ memory, such as two 16-bit halves of it, keeps only one of them on the card, bec
 
 ## Picture settings
 
-They change what the player sees and never what the game has. `show` draws the player's picture. `capture` draws the game's own: photos, films, saved pictures and
+`show` draws the player's picture. `capture` draws the game's own: photos, films, saved pictures and
 tests take that one. `show_again` is `show` for a picture that stands still, below a menu: it counts as no other field of a woven film. In all three the caller draws
 its own things over it last.
+
+**See farther** defaults to **Original (PS2)**. **Full detail** uses the private picture for extra scenery. The game still decides which models are active and which
+walls hide them. The port extends the last visible rigid mesh within the camera range so the level of detail stays consistent at the cutoff. A compatible
+render pass supplies the camera and fog. The mesh supplies its transform, texture, palette and smaller pictures from the room
+already in memory. A texture with a replacement file stays on the normal path. The private list has its own VIF, vector and
+packet state. It cannot upload to the console or read back from it. The same snapshots accompany pictures between steps.
+Downloads and captures omit that extra scenery. F1 starts or stops the observer when the player resumes.
+
+The game draws distant monkeys itself, using the longer shrink and detail ranges. These monkeys can appear in
+screenshots, F9 captures and game readbacks. The list keeps their packets for drawing but discounts extra transfers
+for the clock, including calls made from those packets. See the runtime guide for timing limits.
 
 **Brightness, contrast, colour and television** (`Look`) belong to the last pass, `look.hlsl`. It computes with fractions and rounds once at the end, with a little
 noise that stands still and is the same for red, green and blue, so a sky gets no bands. With the usual values the old shaders run, and nothing of this.

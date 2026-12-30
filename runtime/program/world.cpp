@@ -74,6 +74,7 @@ Pad World::pad(unsigned port)
         }
         if (hands_over_ && field >= hands_over_) {
             recorded_.clear();
+            farther_.clear();
             texts_.clear();
             hands_over_ = 0;
             change_cards();
@@ -141,12 +142,34 @@ void World::record(const std::filesystem::path &file, const std::string &mods, c
     std::fprintf(record_, "%s%s\n", fps_in_buttons.data(), fps.c_str());
 }
 
+bool World::farther(std::uint64_t field, bool chosen)
+{
+    if (hands_over_ && field >= hands_over_) farther_.clear();
+    if (!farther_.empty()) {
+        const auto next = farther_.upper_bound(field);
+        chosen = next != farther_.begin() && std::prev(next)->second;
+    }
+    return chosen;
+}
+
+void World::drew_farther(std::uint64_t field, bool active)
+{
+    if (!farther_.empty() && active != farther(field, false))
+        throw std::runtime_error("This recording needs See farther. It is unavailable with the current options.");
+    if (record_ && written_farther_ != active) {
+        written_farther_ = active;
+        std::fprintf(record_, "%llu farther %d\n", static_cast<unsigned long long>(field), active ? 1 : 0);
+        std::fflush(record_);
+    }
+}
+
 void World::play(const std::filesystem::path &recorded, bool going_on)
 {
     std::ifstream in(recorded);
     std::string line;
     if (!std::getline(in, line) || line != first_line)
         throw std::runtime_error(recorded.string() + " has no recorded input that is known here.");
+    if (going_on) farther_[0] = false; // older starts used the original range
     bool header = true;
     while (std::getline(in, line)) {
         if (going_on && in.eof())
@@ -156,6 +179,9 @@ void World::play(const std::filesystem::path &recorded, bool going_on)
             continue;
         }
         if (line.starts_with(fps_in_buttons)) {
+            // All starts written by this port carry a rate. Absence of
+            // distance changes means off, including on a PC set to on.
+            farther_.try_emplace(0, false);
             recorded_fps_ = line.substr(fps_in_buttons.size());
             if (!header || !std::ranges::count(platform::frame_rates, recorded_fps_))
                 throw std::runtime_error("These buttons have an invalid frame rate in their recording.");
@@ -174,6 +200,13 @@ void World::play(const std::filesystem::path &recorded, bool going_on)
         words >> second;
         try {
             const auto address = [](const std::string &text) { return static_cast<Address>(std::stoul(text, nullptr, 16)); };
+            if (first == "farther") {
+                std::string more;
+                if ((second != "0" && second != "1") || words >> more)
+                    throw std::runtime_error("unknown drawing distance");
+                farther_[field] = second == "1";
+                continue;
+            }
             if (first == "text") {
                 std::string text;
                 if (!(words >> text) || !ram.contains(address(second)))

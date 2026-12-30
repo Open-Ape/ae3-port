@@ -15,4 +15,5 @@ enum { spoken_bytes = 320 };
 
 void text_page(struct Header *h, u32 part, u32 command, u32 text, u32 colour, u32 font);
 int spoken_page(struct Header *h, u32 i, int font, const char *face, const char *tag, const char *words);
+void wrap_game_hint(u8 *data, s32 size); /* only on a private copy, before registration */
 #endif

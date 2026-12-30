@@ -11,14 +11,17 @@ static int find(const char *file)
     return -1;
 }
 
-/* The European station supplies the voice and gesture even when its
- * subtitle remained Japanese. Some languages put them in a separate string. */
-static int station_tags(char out[80], const char *take)
+/* Keep the US words after the voice tag. Europe supplies the voice and
+ * gesture too, sometimes as a separate string, but needs our subtitles. */
+static const char *station_take(char out[80], const char *take)
 {
-    const char *code = func_00159C20();
     char name[] = "text_uk";
-    name[5] = code[0];
-    name[6] = code[1];
+    if (ae3_disc() == AE3_US) name[4] = 0;
+    else {
+        const char *code = func_00159C20();
+        name[5] = code[0];
+        name[6] = code[1];
+    }
     s32 size;
     const char *data = file_in("/stage/travel_a", "bin", name, &size);
     if (!data || size < (s32)sizeof(struct Header)) return 0;
@@ -38,7 +41,9 @@ static int station_tags(char out[80], const char *take)
             } while (out[n-1] != '>');
         } while (i < (u32)size && data[i] == '<');
         out[n] = 0;
-        return 1;
+        for (u32 end = i; end < (u32)size; ++end)
+            if (!data[end]) return data + i;
+        return NULL;
     }
     return 0;
 }
@@ -53,12 +58,16 @@ int own_words(struct OwnWords *w, const char *file, const char *key, const struc
     for (int i = 0; i < count; ++i) {
         char tags[80];
         const char *line = pages[i].tags;
+        const char *words = caption(pages[i].caption);
         if (pages[i].caption < 0) {
-            if (!station_tags(tags, line)) return 0;
+            const char *original = station_take(tags, line);
+            if (!original) return 0;
+            if (ae3_disc() == AE3_US) words = original;
             line = tags;
         }
-        if (!spoken_page(&w->header, i, 11, "", line, caption(pages[i].caption))) return 0;
+        if (!spoken_page(&w->header, i, 11, "", line, words)) return 0;
     }
+    if (same(key, "c_s07")) wrap_game_hint((u8 *)w, sizeof *w);
     int at = find(file) < 0 ? find(NULL) : find(file);
     if (at < 0) return 0;
     there[at] = file;

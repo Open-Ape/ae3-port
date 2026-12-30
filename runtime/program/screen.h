@@ -28,6 +28,9 @@ public:
     struct Options {
         bool hidden = false;
         bool kei_jacket = false;
+        bool see_farther = false;
+        std::function<bool(std::uint64_t, bool)> recorded_distance;
+        std::function<void(std::uint64_t, bool)> drew_farther;
         bool pal = false;                // the game draws for a European television: 512 lines, 50 fields a second
         std::uint32_t screen_size = 0;   // where the game keeps what is set behind "Screen size" in its options. 0: nobody knows
         std::filesystem::path pictures;  // where PNG files go, if anywhere
@@ -62,7 +65,7 @@ public:
     ~Screen();
     void stop_observing(); // after the last game call, before dumping memory
     void set_look(const renderer::Look &look); // game thread, for the next picture
-    void set_slanted(bool on);                 // game thread, for the next lists
+    void set_scenery(bool slanted, bool farther);                 // game thread, for the next lists
     bool closed() const; // by the player: then the game ends at its next field
     bool start_again() const; // the player has asked for a new start in Mods
     std::shared_ptr<void> keep_window() const; // until the next start has a window of its own
@@ -78,6 +81,7 @@ private:
     void set_title(const wchar_t *more);
     void show_later(std::function<void()> work);
     void wait_for_all_but(std::size_t pictures);
+    void collect_times(std::uint64_t through, bool final = false);
     void draw(bool shows, bool late, const std::array<std::uint64_t, 15> &registers, bool second_field, renderer::Form form,
               const std::filesystem::path &file, const renderer::Overlay &overlay = {}, bool again = false);
     void look_at_menu();

@@ -1,22 +1,26 @@
 #include "borrow.h"
 
-/* A second block of ice, for a monkey in the winter coat that is loaded here and that nobody wears. The makers had a second block and a monkey for it
- * (fsaru2_ice_d, ape_10) on a part of the map that is gone; this one stands on the island that everybody crosses. The finished block of 164 is the pattern. */
+/* The disc has a single frozen pose baked into both blocks. Use its
+ * bare feet and yellow shorts when the second friend breaks out, too. */
 static const struct Guest friend[] = {
-    {"ape_ice_coat", NULL, 550, 165, 507, "黄", "ape_nrm_lookrb_b", "ape_nrm_lookl_b", "1/31",
-     .copy = "ape_ice_09", .process = "bailout_esc", .body = "ape_bour_body_c"},
+    {"ape_ice_coat", NULL, 550, 164, 164, "黄", "ape_nrm_lookrb_b", "ape_nrm_lookl_b", "1/31",
+     .copy = "ape_ice_08", .process = "bailout_esc"},
     {0}
 };
+/* Pull the block and its release together out of the corner. Aim it
+ * across the approach from the floes, clear of ice1 at (32.7, 161.2). */
 static const struct Point spots[] = {
-    {.name = "ngp_fsaru_ice_d", .x = 75, .y = 5.2f, .z = 165, .width = 1, .height = 1, .depth = 1, .rotation = {0, -0.30f, 0, 0.95f}},
-    {.name = "ape_ice_coat", .x = 75, .y = 7.6f, .z = 165},
+    {.name = "ngp_fsaru_ice_d", .x = 72, .y = 5.2f, .z = 157, .width = 1, .height = 1, .depth = 1, .rotation = {0, -.887011f, 0, .461749f}},
+    {.name = "ape_ice_coat", .x = 72, .y = 7.6f, .z = 157},
     {0}
 };
 
 static int ready(void)
 {
+    /* Only IdleProcess after the escape reads this pair. */
+    waiting_motions("ape_ice_coat", 550, "ape_nrm_lookrb_b", "ape_nrm_lookl_b");
     return model_exists("a_ice_d_frsaru1") && model_exists("a_ice_c_bi_hahen1") && model_exists("a_ice_c_bi_hahen2") &&
-           model_exists("a_ice_c_bi_hahen3") && model_exists("ape_bour_body_c");
+           model_exists("a_ice_c_bi_hahen3") && model_exists("ape_nrm_body_b");
 }
 
 const struct Place icebox = {
@@ -52,6 +56,8 @@ void *icebox_steps(void *table) /* hooks.c */
         return table;
     longer = (struct Steps){0, sizeof longer, 0, sizeof longer, 2, {32, 112}, 0, {file->step[0], file->step[0]}};
     name32(longer.step[1].name, "ape_ice_coat_init");
+    /* Land inside the walkable approach, away from the doorway lip.
+     * At the lip the escape task can repeat the jump after touchdown. */
     longer.step[1].from[0] = 41;
     longer.step[1].from[2] = 115;
     return &longer;

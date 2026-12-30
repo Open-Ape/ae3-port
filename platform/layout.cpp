@@ -107,6 +107,10 @@ Stick stick_response(Stick raw, const Settings& settings) {
     return settings.stick == "direct" ? skip_dead_zone(usual) : usual;
 }
 
-unsigned dead_zone(const Settings& settings) { return settings.stick == "direct" ? static_cast<unsigned>(128 * most_rest) : 45; }
+unsigned dead_zone(const Settings& settings, std::string_view model) {
+    if (settings.stick != "direct") return 45;
+    const double rest = model == "dualsense" || model == "dualshock4" ? 0.065 : most_rest;
+    return static_cast<unsigned>(128 * rest);
+}
 
 } // namespace platform

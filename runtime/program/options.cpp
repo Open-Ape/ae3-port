@@ -1,6 +1,7 @@
 #include "options.h"
 
 #include "mods/json_text.h"
+#include "mods/cards.h"
 #include "platform/setting_words.h"
 #include "platform/controllers_list.h"
 #include "question.h"
@@ -316,7 +317,7 @@ Options read_options()
     return o;
 }
 
-void make_session(Options &options, const fs::path &kept)
+void make_session(Options &options, const fs::path &kept, const fs::path &normal_cards)
 {
     if (options.session.empty())
         return;
@@ -335,14 +336,91 @@ void make_session(Options &options, const fs::path &kept)
                                  "). The program has to lie in a folder where it may write, or \"folder =\" in ae3-port.ini has to name one.");
     options.log = options.session / "ae3-port.log";
 
-    const auto ours = [](const fs::path &folder) { return fs::exists(folder / "ae3-port.log"); }; // nothing else in there is ever removed
-    std::vector<fs::path> old;
-    for (const auto &entry : fs::directory_iterator(all, ignored))
-        if (entry.is_directory(ignored) && ours(entry.path()) && !fs::equivalent(entry.path(), kept, ignored))
-            old.push_back(entry.path());
-    std::sort(old.begin(), old.end());
-    for (std::size_t i = 0; old.size() - i > options.settings.keep - 1; i++)
-        fs::remove_all(old[i], ignored);
+    // A player can have pointed the settings straight at a recording's
+    // cards. Keep that recording even after they choose another folder.
+    // Never follow a link while pruning. A card file can be a link too.
+    std::vector<fs::path> protected_folders;
+    const auto protect = [&](fs::path path, bool saves) {
+        if (path.empty()) return;
+        const auto absolute = fs::weakly_canonical(path, problem);
+        if (problem) throw fs::filesystem_error("cards", path, problem);
+        for (auto parent : {path, absolute}) {
+            while (parent.has_relative_path()) {
+                const auto up = parent.parent_path();
+                if (fs::exists(up) && fs::equivalent(all, up)) {
+                    if (saves && fs::exists(parent / "ae3-port.log") && !fs::exists(parent / "keep saves"))
+                        fs::create_directory(parent / "keep saves");
+                    protected_folders.push_back(parent);
+                    break;
+                }
+                parent = up;
+            }
+        }
+    };
+    try {
+        // Failure to inspect one link cancels deletion for this run.
+        // Still mark all reachable saves, including those on the other card.
+        bool complete = true;
+        const auto inspect = [&](auto check) {
+            try { check(); }
+            catch (const fs::filesystem_error &) { complete = false; }
+        };
+        inspect([&] { protect(kept, false); });
+        inspect([&] { protect(options.again, false); });
+        if (!options.input.empty() && options.input != "-") inspect([&] { protect(fs::absolute(options.input), false); });
+        auto configured = options.settings_file.empty() || options.settings.cards.empty()
+            ? fs::path{} : (options.settings_file.parent_path() / path_from(options.settings.cards)).lexically_normal();
+        std::vector<fs::path> inspected;
+        for (const auto &normal : {configured, normal_cards, options.cards}) {
+            if (normal.empty()) continue;
+            for (const auto &cards : {normal, mods::cards_with_mods(normal)}) {
+                if (std::ranges::find(inspected, cards) != inspected.end()) continue;
+                inspected.push_back(cards);
+                inspect([&] { protect(cards, true); });
+                const auto mark_slot = [&](const fs::path &slot) {
+                    if (!fs::exists(slot)) return;
+                    protect(slot, true);
+                    // A junction below the slot can lead back into an old
+                    // recording. Remember that target before a folder change.
+                    std::vector<fs::path> pending{slot}, visited;
+                    while (!pending.empty()) {
+                        auto root = std::move(pending.back());
+                        pending.pop_back();
+                        if (std::ranges::any_of(visited, [&](const auto &seen) { return fs::equivalent(seen, root); })) continue;
+                        visited.push_back(root);
+                        for (auto it = fs::recursive_directory_iterator(root); it != fs::recursive_directory_iterator(); ++it) {
+                            const auto flags = GetFileAttributesW(it->path().c_str());
+                            if (flags == INVALID_FILE_ATTRIBUTES) { complete = false; continue; }
+                            if (!(flags & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+                            it.disable_recursion_pending();
+                            inspect([&] {
+                                auto target = fs::canonical(it->path());
+                                protect(target, true);
+                                if (fs::is_directory(target)) pending.push_back(std::move(target));
+                            });
+                        }
+                    }
+                };
+                inspect([&] { mark_slot(cards / "card1"); });
+                inspect([&] { mark_slot(cards / "card2"); });
+            }
+        }
+        if (!complete) return;
+
+        std::vector<fs::path> old;
+        for (const auto &entry : fs::directory_iterator(all)) {
+            const auto &folder = entry.path();
+            if (!entry.is_directory() || !fs::exists(folder / "ae3-port.log") || fs::exists(folder / "keep saves")) continue;
+            if (GetFileAttributesW(folder.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+            if (std::ranges::none_of(protected_folders, [&](const auto &p) { return fs::exists(p) && fs::equivalent(folder, p); }))
+                old.push_back(folder);
+        }
+        std::sort(old.begin(), old.end());
+        for (std::size_t i = 0; i < old.size() && old.size() - i >= options.settings.keep; ++i)
+            fs::remove_all(old[i], ignored);
+    } catch (const fs::filesystem_error &) {
+        // A drive or a link cannot be checked. Losing an old log can wait.
+    }
 }
 
 } // namespace ae3

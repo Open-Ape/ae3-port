@@ -33,13 +33,19 @@ const char tank_lines[] =
         "c_ctrl('se',{name='st_dor_heavy_iron_break',target_name='snw_tank_kabe7'})))";
 
 int tank_told;
-static int arriving, deaths, armed, seen_tank, failed, fired, opened;
+static int deaths, armed, seen_tank, failed, fired, opened;
 static const _Alignas(16) char back[32]="ngp_back", player[32]="player", vehicle[32]="vehicle";
+
+void tank_enter(void)
+{
+    armed = seen_tank = fired = opened = 0;
+}
 
 void tank_begin(void)
 {
     tank_trail(0);
-    tank_told = arriving = deaths = armed = seen_tank = failed = fired = opened = 0;
+    tank_told = deaths = failed = 0;
+    tank_enter();
 }
 
 static int driving(void)
@@ -77,7 +83,7 @@ static void gate(void)
          * a destructive hit or kick, including a distant rescue. */
         if (!b || b[0x88] || *(s32 *)(b+0x68c)<=0) broken |= 1 << i;
     }
-    if (!fired && (broken || failed)) {
+    if (!fired && (broken || failed || solved(&tank,0))) {
         fired = 1;
         ae3_log("Tank: release, hits %d, rescue %d",broken,failed);
         for (int i=0;i<4;++i) {
@@ -95,25 +101,12 @@ void tank_leaves(const char *area, const char *spawn) /* before stageCommand_cha
 {
     if (opened && !solved(&tank,0) && same(area,"snowfesta_f") && same(spawn,"player_f") && driving()) {
         solve(&tank,0);
-        arriving = 1; /* look-read: the next room builds its own counter */
+        grant_mark(REWARD_TANK);
     }
 }
 
 void tank_step(void) /* before StagePlaying_update, see hooks.c */
 {
-    if (arriving && same(func_00207F78(),"snowfesta_f")) {
-        arriving = 0;
-#ifdef NGP_TEST_BUILD
-        s32 old, now;
-        copy_bytes(&old, D_00649910 + 0xc4, 4);
-#endif
-        int paid=grant_mark(REWARD_TANK,20); /* and ten on the way: see tank_trail() */
-#ifdef NGP_TEST_BUILD
-        copy_bytes(&now, D_00649910 + 0xc4, 4);
-        ae3_log("Gate reward %d, delta %d, balance %d to %d.", paid, now-old, old, now);
-#endif
-        ae3_log("Tank: through gate, paid %d",paid);
-    }
     if (driving()) {
         u8 *hero = func_0020B150(player);
         if (hero && !armed) {
@@ -139,9 +132,8 @@ void tank_death(int last, const void *death)
 {
     (void)death;
     if (driving()) {
-        if (last) refuse(&tank);
         if (++deaths >= 3) failed = 1;
-        armed = seen_tank = fired = opened = 0;
-        ae3_log("Tank: death %d, refused %d, open %d",deaths,refused(&tank),failed);
+        tank_enter();
+        ae3_log("Tank: death %d, last life %d, open %d",deaths,last,failed);
     }
 }

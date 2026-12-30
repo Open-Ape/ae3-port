@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -84,6 +86,7 @@ public:
     // One cluster more for `number`, or a new content with one cluster for -1. The number, or -1 if the card is full.
     [[nodiscard]] int grow(int number, bool folder);
     void release(int number);
+    void restore(int number, CardContent content); // put back a released file, with its original number
 
     void set_name(CardPlace place, const std::string& name); // also gives it a name in the computer's folder
     void rename(CardPlace place, const std::string& name);   // the same for one that is in the folder already
@@ -92,6 +95,8 @@ public:
     // mean something to Windows.
     [[nodiscard]] static std::string host_name(std::string_view card_name);
     [[nodiscard]] static std::string card_name(std::string_view host_name);
+
+    [[nodiscard]] bool defer_index(CardPlace place); // an open must not publish an incomplete or stale index
 
     static constexpr const char* index_name = "_card_index.txt";
     static constexpr const char* unfinished_ending = ".new~";
@@ -102,6 +107,7 @@ private:
         int content = -1;
         std::uint32_t version = 0;
         std::string line; // in the index
+        std::shared_ptr<const std::vector<std::uint8_t>> bytes{}; // independent of the game's working copy
     };
     using Tree = std::map<std::string, Saved>; // by path in the folder; a directory stands before what is in it
 
@@ -118,8 +124,8 @@ private:
     bool fails(const std::string& why); // false
     [[nodiscard]] int place_for(int folder, int wanted);
     void collect(int folder, const std::string& path, const std::vector<CardPlace>& unfinished, Tree& tree,
-            Tree& kept) const;
-    [[nodiscard]] bool write_index(const Tree& tree, bool to_the_disk) const;
+            Tree& kept, const Tree& previous) const;
+    [[nodiscard]] bool write_index(const Tree& tree, bool to_the_disk);
     [[nodiscard]] std::string path_of(CardPlace place);
     [[nodiscard]] int new_content();
 
@@ -130,6 +136,7 @@ private:
     int next_ = 1;
     std::uint32_t used_ = 0;
     Tree saved_; // what the folder holds
+    std::optional<std::vector<std::uint8_t>> index_bytes_; // a missing index differs from an empty one
     Look seen_;  // the same, as the computer describes it
     std::string problem_;
     std::vector<std::pair<std::string, std::string>> renamed_;

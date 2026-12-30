@@ -3,6 +3,7 @@
 #include "carry.h"
 #include "title_menu.h"
 #include "scene.h"
+#include "village.h"
 
 #define PLACE(p, n) extern const struct Place p; _Static_assert(n >= 0 && n < PLACE_LIMIT, "place bit");
 #include "places.h"
@@ -16,9 +17,10 @@ const struct Place *const places[] = {
 
 extern s32 func_002384A8(void) __attribute__((weak));                /* playDemo_isRunning */
 
-static u64 selected, seen;
+static u64 selected;
+static u64 blocked;   /* Failed entrances can be retried, including from the other side. */
 static u64 absent, first_time;   /* could not be built this time; found for the first time by entering it now */
-static int ready;
+static int ready, temporary_stage;
 static u32 restored;
 
 void copy_bytes(void *to, const void *from, u32 size)
@@ -43,21 +45,63 @@ u32 story_number(void) { return restored; }
 int menu_available(void) { return ready || !selected; }
 int configured(const struct Place *p) { return (selected & bit(p)) != 0; }
 int enabled(const struct Place *p) { return our_story() && configured(p); }
-int visited(const struct Place *p) { return (seen & bit(p)) != 0; }
 void map_ready(int ok) { ready = ok; }
 int unbuilt(const struct Place *p) { return (absent & bit(p)) != 0; }
 
 int is_here(const struct Place *p, const char *area)
 {
-    return enabled(p) && same(area, p->area) && (!p->when || p->when());
+    if (!enabled(p) || !same(area, p->area)) return 0;
+    /* Keep scenery and story events out of races and Free Play. */
+    if (func_00236634() != 0 && !(p->guests && guest_run()) && p->id != tank_id) return 0;
+    return !p->when || p->when();
 }
 
-int story_mode(void)
+static int campaign(void)
 {
-    /* 1/2 are lessons, 3 is time attack and 4 is Free Play. */
-    return our_story() && func_00236634() == 0 && !(u8)func_00236928() && (!func_002384A8 || !(u8)func_002384A8());
+    return our_story() && !(u8)func_00236928() && (!func_002384A8 || !(u8)func_002384A8());
 }
-int playable(void) { return ready && story_mode(); }
+
+int story_mode(void) { return campaign() && func_00236634() == 0; }
+
+/* These modes get separate catch flags from the game. Keep the guest
+ * roster active across doors, even while visiting a room without guests. */
+int guest_run(void)
+{
+    if (!ready || !campaign()) return 0;
+    int mode = func_00236634();
+    return mode == 3 || mode == 4;
+}
+
+/* Limit scripts to the rooms with guests and the doors that lead to them. */
+static int playable_in(const char *area)
+{
+    if (!ready || !campaign()) return 0;
+    int mode = func_00236634();
+    if (mode == 0) return 1;
+    if (mode != 3 && mode != 4) return 0;
+    EACH_PLACE(p)
+        if ((*p)->guests && enabled(*p) && same((*p)->area, area)) return 1;
+    EACH_DOOR(i) {
+        const struct Place *p = (*i)->place;
+        if (enabled(p) && (passage_guest(p) || p->id == tank_id) &&
+            (same(area, (*i)->area) || same(area, p->area))) return 1;
+    }
+    return 0;
+}
+
+int playable(void) { return ready && our_story() && playable_in(func_00207F78()); }
+
+void log_inactive_doors(const char *area)
+{
+    if (!our_story()) return;
+    EACH_DOOR(i) {
+        const struct Door *d = *i;
+        if (!d->decoration && same(area, d->area))
+            ae3_log("Door %s to %s skipped: mode %d, lists %d, option %d, configured %d, Survival %d, demo %d.",
+                    area, d->place->area, func_00236634(), ready, ae3_setting(d->place->tick),
+                    configured(d->place), (u8)func_00236928(), func_002384A8 && (u8)func_002384A8());
+    }
+}
 
 s32 *place_flags(const struct Place *p) { return p->id < SAVED_PLACES ? marks.flags[p->id] : NULL; }
 
@@ -88,10 +132,15 @@ void area_part_failed(const void *owner)
     const struct Place *p = owner;
     if (!p || (absent & bit(p)))
         return;
+    if (!same(func_00207F78(), p->area)) {
+        blocked |= bit(p);
+        return;
+    }
     absent |= bit(p);
+    ae3_log("Room %s failed its setup. Taking the safe exit.", p->area);
     if (first_time & bit(p)) {
         marks.found &= ~saved_bit(p);
-        before.found &= ~saved_bit(p);
+        if (!temporary_stage) before.found &= ~saved_bit(p);
     }
     if (p->back && (!p->when || p->when()))
         func_002082CC(p->back->area, p->back->start);
@@ -123,21 +172,20 @@ int discovered(const struct Place *p)
     return 0;
 }
 
+void entrance_ready(const struct Place *p) { blocked &= ~bit(p); }
+
 int counts(const struct Place *p, int number)
 {
-    return D_00649910[0xcc + number] || (discovered(p) && !(absent & bit(p)));
+    return D_00649910[0xcc + number] ||
+           (!unbuilt(p) && (guest_run() ? !(blocked & bit(p)) : discovered(p)));
 }
 
-/* One owner of the live campaign. A preview borrows the game's values,
- * never this state. Only a confirmed load can carry a game-over refusal
- * into the next visit. A fresh story starts with a clean slate. */
+/* A preview borrows the game's values. Only a confirmed load chooses a story. */
 static void choose_story(u32 plus, s32 slot)
 {
     restored = plus;
     choose_guest_lists();
-    seen = absent = first_time = 0;
-    if (plus && slot >= 0 && refused_here()) clear_refusals();
-    else reset_refusals();
+    absent = blocked = first_time = 0;
     reset_block();
     if (!plus) return;
     mark_story();
@@ -209,44 +257,41 @@ const char *area_before(void) { return came_from; }
 AE3_WRAP(void, func_00270B24, (const char *first, s32 mode)) /* playStatus_beginStage */
 {
     counts_begin();
-    if (ready)
-        seen = 0;
+    absent = blocked = 0;
+    /* Entering the first room can mark it as discovered. Keep those
+     * discoveries local to a race or film, including a retry. */
+    temporary_stage = mode != 0;
+    if (temporary_stage) before = marks;
+    /* Free Play starts with fresh puzzles, just like gameValues_keepForFilm. */
+    if (mode == 4) marks = (struct Marks){0};
     carry_before_stage(mode);
     came_from[0] = here[0] = 0;
     reset_return();
     EACH_PLACE(p)
         if ((*p)->begin) (*p)->begin();
     AE3_NEXT(func_00270B24)(first, mode);
-    /* The new mode is set now. A trial must not spend the visit after a defeat. */
-    if (story_mode()) stage_after_refusal(first);
-    /* The game takes its snapshot after entering the first area. */
-    if (ready) {
-        before = marks;
-        note_ordinary(first);
-    }
+    if (!temporary_stage) before = marks;
+    if (ready) note_ordinary(first);
     carry_after_stage();
 }
 
 AE3_WRAP(void, func_00271360, (void)) /* playStatus_restoreStageStart */
 {
     counts_begin();
+    raft_begin();
     AE3_NEXT(func_00271360)();
-    if (ready) {
-        marks = before;
-        seen = 0;
-    }
+    marks = before;
+    absent = blocked = 0;
 }
 
 AE3_WRAP(void, func_00270DA8, (void)) /* playStatus_endStage */
 {
     counts_begin();
-    int restore = ready && func_00236634() != 0;
+    raft_begin();
     AE3_NEXT(func_00270DA8)();
-    if (restore)
-        marks = before;
-    if (ready)
-        seen = 0;
+    if (temporary_stage) marks = before;
     carry_end_stage();
+    temporary_stage = 0;
 }
 
 /* A lost gadget normally waits in its room. A one-way door can leave it
@@ -279,21 +324,19 @@ AE3_WRAP(void, func_002715B0, (const char *area)) /* playStatus_enterArea */
     machines_begin();
     first_time = 0;
     if (!same(area, here)) {
-        if (playable()) return_gadgets(area);
+        /* The game clears the live room name between doors. */
+        if (playable_in(here)) return_gadgets(area);
         copy_bytes(came_from, here, sizeof here);
         name32(here, area);
     }
-    if (same(area, "travel_a") || same(area, "travel_b")) {
+    if (same(area, "travel_a") || same(area, "travel_b"))
         counts_begin();
-        if (playable())
-            clear_refusals(); /* ground-b: only the station ends a refusal during play */
-    }
-    if (playable())
+    if (playable_in(area))
         EACH_IN(area, p) {
             if (!(marks.found & saved_bit(*p)))
                 first_time |= bit(*p);
-            seen |= bit(*p);
             absent &= ~bit(*p);
+            blocked &= ~bit(*p);
             marks.found |= saved_bit(*p);
         }
     AE3_NEXT(func_002715B0)(area);

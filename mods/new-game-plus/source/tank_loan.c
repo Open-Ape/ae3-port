@@ -1,8 +1,9 @@
-/* What the field of the first visit borrows from the field behind the gate, where the tank is at home. */
+/* Borrow from the field behind the gate only on the drive from the village.
+ * Entry records the previous area before the stage directory is loaded. */
 #include "tank.h"
 #include "borrow.h"
 
-static int tank_rides(const char *area) { return same(area, "snowfesta_d") && tank_story(); }
+static int tank_rides(const char *area) { return is_here(&tank, area); }
 
 const struct Source tank_vehicle = {
     tank_rides, NULL, NULL, "/stage/snowfesta_f/character.pck.sz", "/stage/snowfesta_f/character.pck",

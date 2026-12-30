@@ -1,20 +1,26 @@
-# The port's own mods
+# Mods for Ape Escape 3
 
-All mods are off by default. Choose *Mods* in the game or in Open-Ape to switch them on and change their settings. Changes apply at the next start.
+Open *Mods* in the launcher or press F1 during play. All three bundled mods start disabled.
+Save before restarting the game to apply your changes.
 
-| Mod | What it does |
-|---|---|
-| [New Game Plus](new-game-plus/) | Adds a second story to the main menu: the whole game with cut content restored and finished. New Game stays the original. |
-| [Modern camera](camera-stick/) | Look around with the right stick. R1 jumps, R2 uses your gadget. |
-| [Cheats](cheats/) | No damage, endless lives, all gadgets and more. Has its own saves. |
+| Mod | Controls and gameplay | Saves |
+|---|---|---|
+| [New Game Plus](new-game-plus/README.txt) | Adds a second story with up to 24 extra monkeys. Survival is available immediately. | Shares the six regular slots. Pick a free one to keep your original story. |
+| [Modern camera](camera-stick/) | The right stick moves the camera. R1 jumps and R2 uses your gadget. | With normal saves, Time Attack displays new records without saving them. |
+| [Cheats](cheats/) | Options include no damage, endless lives and all gadgets. | Uses a separate save folder. |
 
-On the American disc, switching on New Game Plus replaces *Start* with *New Game* for the original story and *New Game Plus* for the second one.
-Survival is open from the start with New Game Plus. One copy of the game is enough, American, European or Japanese.
-Not included without the Japanese disc: Four cut rooms (pirate harbor, fishing village, vent tunnel, twins' room). Everything else works with the disc you have.
+On the American disc, enabling New Game Plus replaces *Start* with *New Game* and *New Game Plus*.
+Choose *New Game* to play the original story.
 
-The kit for makers includes these three mods with their source and three small examples for [the guide](../docs/mods/README.md).
-[An arrow in place of the hand](arrow-cursor/) changes a picture, [Higher jumps](higher-jumps/) changes a number and [Chips count more](more-chips/)
-changes a function. These examples are only in the kit.
+The four rooms in *Lost places* require the Japanese disc. If you play the American or European version,
+select your Japanese ISO next to New Game Plus in the launcher. The [room guide](new-game-plus/README.txt)
+covers the pirate harbor, fishing village, vent tunnel and twins' room.
+
+## Mod kit examples
+
+The [modding guide](../docs/mods/README.md) walks through [replacing the hand cursor](arrow-cursor/),
+[adjusting jump height](higher-jumps/) and [changing the value of chips](more-chips/).
+The kit includes these examples and the source for all three bundled mods. Only the bundled mods ship with the game.
 
 ## Adding one
 

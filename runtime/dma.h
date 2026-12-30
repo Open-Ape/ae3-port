@@ -23,6 +23,7 @@ public:
     std::uint32_t read_common(std::uint32_t offset) const { return common_[offset >> 4]; }
     void write_common(std::uint32_t offset, std::uint32_t value);
     std::uint32_t enabled() const { return 0x1201 | (held_ ? 0x10000 : 0); } // D_ENABLER
+    bool scratchpad_idle() const;
     void hold(bool held);                                                  // D_ENABLEW
 
     // A command of a list can ask for an interrupt. The list then waits until the processor lets it go on (VIF1_FBRST, bit 3), but not

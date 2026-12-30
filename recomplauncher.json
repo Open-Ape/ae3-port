@@ -83,6 +83,6 @@
       "os": "Windows 11, or Windows 10 from version 1909 on, 64-bit",
       "gpu": "A graphics card with Direct3D 11"
     },
-    "notes": "An early test version. Two people have finished the American version on Windows 11. A script has played the European and the Japanese one to the end, a person has played them for three quarters of an hour. On Linux it starts with Proton 10 or newer, which was tried in a virtual PC only; nobody has played it there yet. On Intel's built-in graphics a script has tried the American one. Not tried yet: Windows 10 and AMD graphics cards. TESTED.txt in the game's folder says what has been tried in the game, what has not, and what is known not to work. The program has no signature: where Smart App Control is on, Windows 11 does not run it."
+    "notes": "An early test version. Two people have finished the American version on Windows 11. A script has played the European and the Japanese one to the end, a person has played them for three quarters of an hour. On Linux we tested Proton 10 and 11 in a virtual PC. A player reported that 0.1.3 opened on Linux. On Intel's built-in graphics a script has tried the American one. Not tried yet: Windows 10 and AMD graphics cards. TESTED.txt in the game's folder says what has been tried in the game, what has not, and what is known not to work. The program has no signature: where Smart App Control is on, Windows 11 does not run it."
   }
 }

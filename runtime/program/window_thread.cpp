@@ -80,12 +80,18 @@ void WindowThread::menu(bool open, const platform::Settings &settings)
 void WindowThread::poll(Menu::Input &input, const platform::Settings &settings)
 {
     const bool focused = GetForegroundWindow() == window_->handle();
+    input.focused = focused;
     if (!focused && !settings.controllers_in_background)
-        for (auto &device : input.devices) device.now = {}; // it is there, but this program does not listen to it
-    input.now = renderer::Presenter::now();
+        for (auto &device : input.devices) device.now = {}, device.silent = true; // held input is not a fresh press on return
     input.key_down = [focused](std::uint8_t key) { return focused && platform::key_is_down(key); };
     const auto fast = platform::key_of(settings.speed_key);
-    input.fast = fast && input.key_down(*fast) && !input.key_down(VK_MENU);
+    const bool held = fast && input.key_down(*fast);
+    const bool alt = held && input.key_down(VK_MENU);
+    // Tab may still be down when Alt is released or the game gets focus back.
+    if (!focused || (alt && !speed_held_)) wait_for_speed_release_ = true;
+    else if (!held) wait_for_speed_release_ = false;
+    speed_held_ = held;
+    input.fast = held && !alt && !wait_for_speed_release_;
     const std::lock_guard hold(lock_);
     if (focused) {
         input.key = input_.key, input.repeated = input_.repeated;

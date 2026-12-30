@@ -11,7 +11,6 @@ struct Marks {
     u8 solved[SAVED_PLACES];
 };
 extern struct Marks marks, before;
-void pay_chips(int coins, int chime); /* look-read: include the counter */
 void reset_block(void);
 u32 marked_story(void);
 void mark_story(void);

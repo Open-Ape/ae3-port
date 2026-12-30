@@ -370,14 +370,16 @@ void enter_interrupted(CONTEXT &c)
     c.Rip = reinterpret_cast<std::uint64_t>(&ae3_interrupted);
 }
 
-void (*own_fault_handler)(const std::string &);
+void (*own_fault_handler)(const std::string &, unsigned long);
 
 // The handler ends the program. It comes back only while another thread still says why: then this one ends alone.
 void tell_own_fault(const char *text) // the stack of this thread may be used up
 {
     if (!own_fault_handler)
         return;
-    if (const HANDLE thread = CreateThread(nullptr, 0, [](void *t) -> DWORD { own_fault_handler(static_cast<const char *>(t)); return 0; }, const_cast<char *>(text), 0, nullptr)) {
+    struct Mistake { const char *text; DWORD thread; } mistake{text, GetCurrentThreadId()};
+    const auto say = [](void *m) -> DWORD { own_fault_handler(static_cast<Mistake *>(m)->text, static_cast<Mistake *>(m)->thread); return 0; };
+    if (const HANDLE thread = CreateThread(nullptr, 0, say, &mistake, 0, nullptr)) {
         WaitForSingleObject(thread, INFINITE);
         CloseHandle(thread);
         ExitThread(4);
@@ -588,7 +590,7 @@ void watch_faults(const GameMap &map)
 }
 
 void on_fault(void (*handler)(const Fault &)) { fault_handler = handler; }
-void on_own_fault(void (*handler)(const std::string &)) { own_fault_handler = handler; }
+void on_own_fault(void (*handler)(const std::string &, unsigned long)) { own_fault_handler = handler; }
 void allow_null_pointers() { null_pointers_allowed = true; }
 
 std::uint64_t null_use_count() { return null_count; }

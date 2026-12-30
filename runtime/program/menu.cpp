@@ -1,5 +1,6 @@
 #include "menu.h"
 
+#include "face_buttons.h"
 #include "mods/list.h"
 
 #include <algorithm>
@@ -25,7 +26,6 @@ struct Printed { // on the buttons in the same places
     std::string_view sony, xbox, nintendo;
 };
 constexpr Printed names_on_buttons[]{
-    {button::cross, "Cross", "A", "B"}, {button::circle, "Circle", "B", "A"}, {button::square, "Square", "X", "Y"}, {button::triangle, "Triangle", "Y", "X"},
     {button::up, "Up", "Up", "Up"}, {button::down, "Down", "Down", "Down"}, {button::left, "Left", "Left", "Left"}, {button::right, "Right", "Right", "Right"},
     {button::l1, "L1", "LB", "L"}, {button::r1, "R1", "RB", "R"}, {button::l2, "L2", "LT", "ZL"}, {button::r2, "R2", "RT", "ZR"},
     {button::l3, "L3", "Left stick pressed", "Left stick pressed"}, {button::r3, "R3", "Right stick pressed", "Right stick pressed"},
@@ -112,10 +112,18 @@ constexpr const char* gone = "Your controller is gone. Connect it again, take an
 std::string Menu::printed(std::uint32_t buttons, std::string_view model)
 {
     std::string names;
+    const auto add = [&](std::string_view name) {
+        if (!names.empty()) names += " or ";
+        names += name;
+    };
+    const auto faces = face_buttons(model);
+    if (buttons & button::cross) add(faces.bottom);
+    if (buttons & button::circle) add(faces.right);
+    if (buttons & button::square) add(faces.left);
+    if (buttons & button::triangle) add(faces.top);
     for (const auto& [bit, sony, xbox, nintendo] : names_on_buttons) {
         if (!(buttons & bit)) continue;
-        if (!names.empty()) names += " or ";
-        names += model == "xbox" ? xbox : model == "switch2" ? nintendo : bit == button::select && model == "dualshock4" ? "Share" : sony;
+        add(model == "xbox" ? xbox : model == "switch2" ? nintendo : bit == button::select && model == "dualshock4" ? "Share" : sony);
     }
     return names.empty() ? "None" : names;
 }
@@ -179,7 +187,7 @@ std::string_view Menu::title() const
 std::string Menu::shown(const SettingWord& word) const
 {
     auto value = word.value(values);
-    if (word.name == "fps") return std::string(word.choice_label(value));
+    if (word.name == "fps" || word.name == "see_farther") return std::string(word.choice_label(value));
     if (word.name == "height") return std::to_string(values.width) + " x " + std::to_string(values.height);
     if (word.kind == "number") return std::to_string(per_cent(word, values.*std::get<unsigned Settings::*>(word.member))) + "%";
     if (word.kind == "tick") return value == "yes" ? "On" : "Off";
@@ -204,16 +212,19 @@ std::string Menu::shown(const SettingWord& word) const
 
 std::string Menu::about(const SettingWord& word) const
 {
+    if (word.name == "see_farther")
+        return values.see_farther ? "Shows distant models more clearly and uses more video memory."
+                                  : "Keeps the original drawing distance and level of detail.";
     std::string sentence(word.sentence);
     const auto value = word.value(values);
-    if (word.name == "height") return "How large the window is while the game does not fill the screen.";
+    if (word.name == "height") return "Sets the window size when you leave full screen.";
     if (word.kind == "device") {
         const bool first = word.name == "player1";
-        if (value == "none" && first) return values.player2 == "none" ? "Only the keyboard." : "Only the keyboard. Your controller is player 2 then.";
-        if (value == "none") return "Nobody. Good for a controller that shows up twice.";
+        if (value == "none" && first) return values.player2 == "none" ? "Only the keyboard." : "Only the keyboard. The controller goes to Player 2.";
+        if (value == "none") return "No second player. Use this if your controller appears twice.";
         if (value != "automatic")
-            return shown(word) == "Not connected" ? "This controller is not there now. Until it is back, any other one works." :
-                                                    "Only this controller. While it is not there, any other one works.";
+            return shown(word) == "Not connected" ? "Controller disconnected. Use another until it reconnects." :
+                                                    "Use this controller. If it disconnects, you can use another.";
         // The last field of the game knows who plays. What has been chosen here since then counts from the next one on.
         const auto player = std::ranges::find(devices_, first ? 1u : 2u, &platform::Device::player);
         if (player != devices_.end() && player->id != (first ? values.player2 : values.player1)) sentence += " Now it is: " + name_of(*player) + ".";
@@ -221,11 +232,12 @@ std::string Menu::about(const SettingWord& word) const
     if (word.name == "button") {
         if (value == "none") return values.menu_key.empty() ? "No key or button opens the menu." : "Only " + words_of(values.menu_key) + " opens the menu.";
         if (menu_button_for(live_model_) == both_sticks) return "Press both sticks for a second.";
-        if (value != "automatic") return "This one opens and closes the menu.";
+        if (value != "automatic") return "Press this button to open or close the menu.";
     }
-    if (word.name == "stick" || word.name == "swap_sticks") sentence += " Try them above: inside the ring nothing happens.";
-    if (word.when == "next picture") sentence += " You see it when the game goes on.";
-    else if (word.when != "at once") sentence += " Counts from the " + std::string(word.when) + ".";
+    if (word.name == "stick") sentence += " Try the sticks above. Movement inside the ring has no effect.";
+    if (word.name == "swap_sticks" || word.name == "dpad_stick") sentence += " White shows your sticks. Green shows what the game gets.";
+    if (word.when == "next picture") sentence += " Takes effect when you resume.";
+    else if (word.when != "at once") sentence += " Restart to apply.";
     return sentence;
 }
 
@@ -269,7 +281,8 @@ std::vector<Menu::Row> Menu::rows() const
     case Page::buttons:
         section = "controller";
         list = {{"Layout for", "All controllers, or only one kind of them.", name_of_model(model_), Task::model},
-                {"Button layout", "Like modern games: the lower button jumps, and R2 uses its gadget. In the game's menus the right button says yes.",
+                {"Button layout", "With \"Like modern games\", " + on_controller(button::cross) + " jumps and " + on_controller(button::r2) +
+                                  " picks a gadget. " + on_controller(button::circle | button::r2) + " selects in the game's menus.",
                  std::string(preset_of(layout_of(model_))), Task::preset},
                 {"In the game", "", "Your button", Task::heading}};
         break;
@@ -288,7 +301,7 @@ std::vector<Menu::Row> Menu::rows() const
         const auto seldom = std::ranges::find_if(list, [](const Row& row) { return row.word && row.word->name == "in_background"; });
         std::rotate(seldom, seldom + 1, list.end());
     }
-    if (page_ == Page::picture) list.push_back({"Back to the usual", "Puts detail, ground, colors and television back as they were at first.", "", Task::usual_picture});
+    if (page_ == Page::picture) list.push_back({"Back to the usual", "Resets detail, ground, colors and television. Sets See farther to Original (PS2).", "", Task::usual_picture});
     if (page_ == Page::buttons && values.model_buttons.contains(model_))
         list.push_back({"Same as the others", "This kind of controller gets the buttons of all controllers again.", "", Task::common});
     if (page_ == Page::keys) list.push_back({"Usual keys", "Puts every key back, also the ones for this menu and for fast forward.", "", Task::usual_keys});
@@ -297,6 +310,12 @@ std::vector<Menu::Row> Menu::rows() const
 
 void Menu::open()
 {
+    face_.open(buttons_);
+    // Baseline even neutral pads: a complete tap may precede the next poll.
+    for (const auto& device : devices_)
+        if (!device.silent && device.same_as.empty())
+            face_.see(device.id, device.model, device.steam, device.now.buttons, device.faces);
+    face_.take();
     opened_ = true;
     page_ = replaying ? Page::quit : Page::home;
     selected_ = first_ = 0;
@@ -309,6 +328,7 @@ void Menu::open()
 
 void Menu::enter(Page page)
 {
+    face_.reset(buttons_); // a press for the old page cannot choose a line on the new one
     if (page_ == Page::home && page == Page::mods && mod_folders) {
         try {
             available = mods::for_the_menu(*mod_folders, mods);
@@ -326,6 +346,8 @@ void Menu::enter(Page page)
                 page == Page::mods && page_ == Page::mod_settings ? mod_row_ : 0;
     const bool came_back = page_ == Page::restart;
     page_ = page, first_ = 0;
+    // Scrolling on the previous page must never move a new question off "Go back".
+    repeating_ = 0, wheel_ = 0;
     if (came_back) selected_ = rows().size() - 1;
     if (rows()[selected_].task == Task::heading) ++selected_;
     alone_ = false;
@@ -536,9 +558,10 @@ void Menu::choose(const Row& row, int direction)
         if (!sure("Press again to put the picture back.", said)) break;
         const Settings usual;
         values.scale = usual.scale, values.slanted = usual.slanted, values.television = usual.television;
+        values.see_farther = usual.see_farther;
         values.brightness = usual.brightness, values.contrast = usual.contrast, values.colour = usual.colour;
         changed_ = true;
-        answer_ = "The picture is as usual again.";
+        answer_ = "Picture settings restored.";
         break;
     }
     case Task::model: {
@@ -570,6 +593,7 @@ void Menu::choose(const Row& row, int direction)
                 break;
             }
             listening_ = row.word;
+            face_.reset(buttons_); // a pending selection predates this binding
             listens_until_ = now_ + 10;
             clicks_from_ = now_ + .5;
             add_ = direction > 0 && row.word->kind != "key";
@@ -593,22 +617,39 @@ void Menu::say(std::string sentence, double seconds)
 
 std::uint32_t Menu::look_at(const Input& input)
 {
-    devices_ = input.devices;
-    const auto before = pad_.buttons;
+    face_.begin(now_);
+    const auto before = std::exchange(buttons_, 0u);
     const bool was_tilted = std::exchange(tilted_, false);
-    pad_ = {};
-    for (const auto& device : devices_) {
+    for (const auto& device : input.devices) {
         if (!device.same_as.empty()) continue;
+        const auto held = device.now.buttons;
+        if (opened_ && !device.silent) face_.see(device.id, device.model, device.steam, held, device.faces);
         // Steam or DS4Windows can show a controller a second time. That one does the same in the same moment or a little later, and it is not the live one.
         const bool tilted = farther(device.now.left) > 64 || farther(device.now.right) > 64;
-        if (device.now.buttons & ~(before | pad_.buttons) || (tilted && !tilted_ && !was_tilted)) live_ = device.id;
-        pad_.buttons |= device.now.buttons;
+        const auto fresh = held & ~(before | buttons_);
+        if ((fresh & ~(opened_ ? FacePress::buttons : 0u)) || (tilted && !tilted_ && !was_tilted)) live_ = device.id;
+        buttons_ |= held;
         tilted_ |= tilted;
+    }
+    devices_ = input.devices;
+    auto pressed = buttons_ & ~before;
+    if (opened_) { // binding capture also needs the actual physical face position
+        constexpr auto resolved = FacePress::buttons | button::left;
+        used_buttons_ |= pressed & resolved;
+        pressed = (pressed & ~resolved) | face_.take(&live_);
+        if (face_.left_pressed()) pressed |= button::left;
     }
     auto live = std::ranges::find(devices_, live_, &platform::Device::id);
     if (live == devices_.end()) live = std::ranges::find(devices_, 1u, &platform::Device::player);
     if (live == devices_.end()) live = devices_.begin();
-    if (live != devices_.end()) pad_.left = live->now.left, pad_.right = live->now.right, live_model_ = live->model;
+    travel_ = live != devices_.end() && !live->silent ? live->travel : std::nullopt;
+    if (live != devices_.end()) pad_ = live->now, live_model_ = live->model;
+    else {
+        pad_ = {};
+        live_.clear();
+        live_model_.clear();
+        with_controller_ = false;
+    }
     // A stick that has moved the choice has to come back a good way before it does it again.
     const int x = pad_.left.x - 128, y = pad_.left.y - 128;
     const auto direction = std::abs(x) > std::abs(y) ? (x < 0 ? button::left : button::right) : y < 0 ? button::up : button::down;
@@ -624,7 +665,7 @@ std::uint32_t Menu::look_at(const Input& input)
         say("Your chosen controller is not there. Any other one works too.");
     }
     look_for_player();
-    return pad_.buttons & ~before;
+    return pressed;
 }
 
 // An empty battery, or a cable that comes out: nobody can play on then, so the game stands still. Somebody who has not touched the controller for a while
@@ -682,17 +723,18 @@ void Menu::listen(const Input& input, std::uint32_t pressed)
 
 void Menu::navigate(const Input& input, std::uint32_t pressed, std::uint32_t tilted)
 {
-    used_buttons_ |= pressed & (arrows | button::cross | button::circle);
+    used_buttons_ |= pressed & arrows; // face buttons are held back as soon as they arrive
     if (input.back || (pressed & button::circle) || (!input.repeated && (input.key == "Escape" || input.key == "Backspace"))) return back();
 
     // There the player tries the sticks, and that must not change anything.
     if (page_ == Page::controls || page_ == Page::buttons) tilted &= button::up | button::down;
     std::uint32_t go = (pressed & arrows) | tilted;
-    repeating_ = (repeating_ | go) & (pad_.buttons | stick_);
+    repeating_ = (repeating_ | go) & (buttons_ | stick_);
     bool again = input.repeated;
     if (go) repeat_at_ = now_ + 0.4;
     else if (repeating_ && now_ >= repeat_at_) go = repeating_, again = true, repeat_at_ = now_ + 0.095;
-    go |= input.key == "Up" ? button::up : input.key == "Down" ? button::down : input.key == "Left" ? button::left : input.key == "Right" ? button::right : 0;
+    const auto key = input.repeated && (page_ == Page::quit || page_ == Page::restart) ? std::string_view{} : input.key;
+    go |= key == "Up" ? button::up : key == "Down" ? button::down : key == "Left" ? button::left : key == "Right" ? button::right : 0;
 
     const auto list = rows();
     const auto before = selected_, last = list.size() - 1;
@@ -711,13 +753,15 @@ void Menu::navigate(const Input& input, std::uint32_t pressed, std::uint32_t til
     if (go & button::down) move(1, !again);
     for (wheel_ += input.wheel; wheel_ >= 120; wheel_ -= 120) move(-1, false);
     for (; wheel_ <= -120; wheel_ += 120) move(1, false);
-    if (input.key == "Home") selected_ = list[0].task == Task::heading ? 1 : 0;
-    if (input.key == "End") selected_ = last;
+    if (key == "Home") selected_ = list[0].task == Task::heading ? 1 : 0;
+    if (key == "End") selected_ = last;
     int direction = ((go & button::right) != 0) - ((go & button::left) != 0);
     bool chosen = (pressed & button::cross) || (!input.repeated && (input.key == "Enter" || input.key == "Space"));
+    // Holding a direction can move a slider. An on/off switch changes only once per press.
+    if (again && list[selected_].toggle()) direction = 0;
     // Here a slip to the side would take a key away, or ask for one more.
     const auto held = [&](const char* key) { return input.key_down && input.key_down(*platform::key_of(key)); };
-    if (list[selected_].waits_for_press() && (again || (pad_.buttons | stick_) & (button::up | button::down) || held("Up") || held("Down"))) direction = 0;
+    if (list[selected_].waits_for_press() && (again || (buttons_ | stick_) & (button::up | button::down) || held("Up") || held("Down"))) direction = 0;
 
     const auto inside = [x = static_cast<unsigned>(input.x), y = static_cast<unsigned>(input.y)](const renderer::Rectangle& area) {
         return x - area.x < area.width && y - area.y < area.height;
@@ -737,6 +781,8 @@ void Menu::navigate(const Input& input, std::uint32_t pressed, std::uint32_t til
         }
     }
     if (selected_ != before) {
+        if (face_.waiting()) face_.reset(buttons_);
+        if ((pressed & button::cross) && !click) chosen = false; // a delayed Select belonged to the previous row
         answer_.clear();
         alone_ = !by_mouse; // with it the whole page stays: the lines must not go away under it
         alone_at_.reset();
@@ -757,14 +803,18 @@ void Menu::take(const Input& input)
     fast_ = input.fast;
     const bool was_open = opened_;
     const auto stick_before = stick_;
+    if (std::exchange(focused_, input.focused) != input.focused) face_.open(0);
     const auto pressed = look_at(input);
     if (pressed || stick_ & ~stick_before) with_controller_ = true;
     else if (!input.key.empty() || input.click || input.wheel) with_controller_ = false;
-    used_buttons_ &= pad_.buttons;
+    used_buttons_ &= buttons_;
     std::erase_if(used_keys_, [&](std::uint8_t key) { return !input.key_down || !input.key_down(key); });
 
     const bool waits = listening_ != nullptr;
-    if (waits) listen(input, pressed);
+    if (waits) {
+        listen(input, pressed);
+        if (!listening_) face_.reset(buttons_);
+    }
     if (shortcut(input) && !waits) {
         if (opened_) close();
         else open();

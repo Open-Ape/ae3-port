@@ -102,6 +102,12 @@ void Dma::hold(bool held)
             start(i);
 }
 
+bool Dma::scratchpad_idle() const
+{
+    return !held_ && (common_[0] & runs_at_all) &&
+           !(channels_[from_scratchpad].control & running) && !(channels_[to_scratchpad].control & running);
+}
+
 void Dma::start(std::uint32_t channel)
 {
     static bool seen[channel_count];
@@ -156,6 +162,15 @@ void Dma::start(std::uint32_t channel)
     seen[channel] = true;
     if (channel <= gif && (r.control & 1))
         leave_registers(r);
+    if ((channel == from_scratchpad || channel == to_scratchpad) && hardware.extra_scratchpad()) {
+        // The copy has already happened. Complete just this channel, never
+        // advance any other pending transfer to cover a display-only draw.
+        r.ends = Clock::never;
+        r.control &= ~running;
+        r.count = 0;
+        hardware.raise_dma(channel);
+        return;
+    }
     r.ends = console_time.now() + start_time + bytes / 16 * cycles_per_quadword;
 }
 

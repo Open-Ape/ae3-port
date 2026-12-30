@@ -85,8 +85,9 @@ in capitals.
 **Mods that come with the port** lie beside the program. The port takes only those for its own of which `manifest.json` of the release lists files. If a listed file in their `code/` or
 `scripts/` is missing or has another size or SHA-256, the mod is left out. A file there that is not listed is passed over, with a line in the log. Whatever else
 lies there counts as if it were in the player's folder, so nobody runs its code without a question. If `manifest.json` cannot be read, none is the port's own.
-Without a `manifest.json`, as in a build of your own, all of them are, but not if the player's folder is the same one, as it is when the settings lie beside
-the program. The player's choices for them stand in the same `list.json`. If the player's folder has a mod with the same id, the one of the port counts.
+If `manifest.json` is missing, the same permission rules apply to every mod, even when the player keeps settings in a separate folder.
+For a local build, use `--mod` to test your own code or give permission in the settings. The player's choices stay in `list.json`.
+If the player's folder has a mod with the same id as a bundled mod, the bundled one counts.
 
 ---
 

@@ -1,6 +1,7 @@
 #pragma once
 // How long this PC needs for the fields of the game, without the time that it waits for the next one. Goes into the log, so that a report about a slow
 // place has numbers.
+#include "drawing_cost.h"
 #include <cstdint>
 #include <optional>
 
@@ -16,6 +17,8 @@ public:
     // wait for something from the card
     void other_threads(std::int64_t lists, std::int64_t drawing, std::uint64_t read_backs);
     void field_starts();
+    void step(const char *name);
+    void drawing(std::uint64_t field, const renderer::DrawingCost &cost, bool standalone);
 
     double recent() const { return recent_; } // milliseconds for a field, a mean over about a second
     void into_log(bool on) { into_log_ = on; } // otherwise to the standard output: the log of a test has to be the same each time
@@ -26,15 +29,19 @@ private:
         std::uint64_t first = 0, fields = 0, late = 0, left_out = 0, accesses = 0;
         double work = 0, show = 0, longest = 0, lists = 0, beside = 0, drawing = 0; // beside: lists on their own thread
         std::uint64_t read_backs = 0;
-        unsigned overruns = 0;
         std::uint64_t cycles = 0; // of the processor, that the thread really had: less than `work` when other programs take turns with it
     };
     void next_part();
+    void display_times(std::uint64_t picture, const renderer::DrawingCost &cost, bool standalone) const;
     void tell_part(const char *what, const Part &part) const;
 
     Part part_, all_;
+    std::uint64_t picture_ = 0;
+    renderer::DrawingCost cost_;
+    const char *slowest_ = "none";
+    std::int64_t since_ = 0, longest_ = 0;
     std::int64_t began_ = 0, ended_ = 0;
-    std::int64_t paused_ = 0;
+    std::int64_t paused_ = 0, menu_began_ = 0;
     double recent_ = 0, show_ = 0;
     bool has_picture_ = true;
     std::optional<bool> late_;

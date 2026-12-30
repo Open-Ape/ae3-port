@@ -69,6 +69,18 @@ struct Gallery {
     s32 title;
 };
 
+void gallery_frame(void *layouts);
+
+/* The station gallery package also serves the training screens, where
+ * the menu has no items and the names sit on a different panel. */
+AE3_WRAP(void, func_0029AD68, (struct Gallery *menu, s32 file)) /* GalleryMenu_loadLayouts */
+{
+    AE3_NEXT(func_0029AD68)(menu, file);
+    enum { station_gallery = 1 };
+    if (file == station_gallery && menu->items && menu->layout && world_enabled())
+        gallery_frame(menu->layout);
+}
+
 /* ExhibitMenu calls choose only after its own approach dialogue ends.
  * Hold the accepted transition to the book, never a cancellation. */
 AE3_WRAP(void, func_0029B2B4, (struct Gallery *menu))

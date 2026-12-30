@@ -16,6 +16,11 @@ AE3_C void brought_monkey(void);
 AE3_C int has_brought_monkey(void);
 
 /* The original and the extra checks must both see only ordinary monkeys at the gate. */
+struct StageStart {
+    u8 other[0x30];
+    s32 mode;
+};
+AE3_C void carry_stage_start(struct StageStart *scene, void (*next)(struct StageStart *));
 AE3_C void carry_choose(void (*next)(void));
 AE3_C void carry_row(void *row, f32 opacity, void (*next)(void *, f32));
 AE3_C void carry_clear_mark(void *mark, void (*next)(void *));

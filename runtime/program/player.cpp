@@ -35,6 +35,14 @@ std::atomic<DWORD> teller; // the thread that says why the program ends
     std::abort();
 }
 
+// Comes on a thread of its own. If the one that says why has made the mistake, nobody else would end the program.
+void own_fault(const std::string &sentence, unsigned long thread)
+{
+    if (teller == thread)
+        TerminateProcess(GetCurrentProcess(), 4);
+    end_with(sentence);
+}
+
 std::string place_of(const void *address) // module and distance: with the file of symbols this is a line of the source
 {
     HMODULE module = nullptr;
@@ -88,7 +96,7 @@ void no_silent_end(void (*last_words)(const std::string &))
     std::set_terminate([] { terminated("std::terminate"); }); // for this thread only
     std::signal(SIGABRT, [](int) { terminated("abort"); }); // on another thread the exception is still at hand here
     SetUnhandledExceptionFilter(unhandled);
-    on_own_fault(end_with);
+    on_own_fault(own_fault);
 }
 
 Stillness::Verdict Stillness::look(double now, std::uint64_t field, double patience)

@@ -24,6 +24,54 @@ namespace ae3 {
 
 void Start::Close::operator()(void *handle) const { CloseHandle(handle); }
 
+// A second start must not use the same saves, even if one start names the folder for mods directly.
+// Keep the 0.1.3 names too. Until a folder exists, weakly_canonical leaves the spelling of its missing parts up to the caller.
+void Start::protect_cards(const std::filesystem::path &normal)
+{
+    if (!options.plays()) return;
+
+    constexpr auto uncertain = "Windows cannot tell whether another game is using your memory cards. To keep your saves safe, this one cannot start.";
+    decltype(playing) acquired;
+    const auto hold = [&](const std::wstring &cards) {
+        const std::wstring name = L"ae3-port-" + std::to_wstring(std::hash<std::wstring>()(cards));
+        if (playing.contains(name) || acquired.contains(name)) return;
+        HANDLE handle = CreateMutexW(nullptr, FALSE, name.c_str());
+        const DWORD result = GetLastError();
+        if (!handle) throw std::runtime_error(uncertain);
+        std::unique_ptr<void, Close> held(handle);
+        if (result == ERROR_ALREADY_EXISTS) throw std::runtime_error("The game is running already.");
+        acquired.emplace(name, std::move(held));
+    };
+    const auto protect = [&](const std::filesystem::path &path) {
+        std::error_code problem;
+        auto folder = std::filesystem::weakly_canonical(path, problem);
+        if (problem || folder.empty()) throw std::runtime_error(uncertain);
+        if (!folder.has_filename()) folder = folder.parent_path();
+        hold(folder.native());
+        hold((folder / "").native()); // 0.1.3 can keep the trailing slash on a missing folder
+
+        const int size = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, folder.c_str(), -1, nullptr, 0, nullptr, nullptr, 0);
+        if (!size) throw std::runtime_error(uncertain);
+        std::wstring upper(static_cast<std::size_t>(size), L'\0');
+        if (LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, folder.c_str(), -1, upper.data(), size, nullptr, nullptr, 0) != size)
+            throw std::runtime_error(uncertain);
+        upper.pop_back(); // the terminating zero was counted
+        hold(upper);
+        return std::pair(std::move(folder), std::move(upper));
+    };
+
+    if (normal.empty()) {
+        hold(L""); // no card, as in 0.1.3
+    } else {
+        const auto [folder, upper] = protect(normal);
+        protect(mods::cards_with_mods(normal));
+        constexpr std::wstring_view apart = L" WITH MODS";
+        if (upper.ends_with(apart) && folder.filename().native().size() > apart.size())
+            protect(folder.native().substr(0, folder.native().size() - apart.size()));
+    }
+    playing.merge(acquired);
+}
+
 // The folder for the memory cards can lie on a drive that is not there, or where this user may not write. The console starts without a card as well, and the game then says that it cannot
 // save. False: the player does not want that.
 bool Start::have_place_for_cards()
@@ -190,8 +238,9 @@ std::optional<EarlierStart> Start::start_to_go_on_from(const mods::LastStart &la
     }
     const std::string how_long = std::to_string(minutes_to_wait) + (minutes_to_wait == 1 ? " minute" : " minutes");
     const std::string which = std::string(last->mods == wanted.mods ? "" : "the mods, ") + (last->apart == wanted.apart ? "" : "the folder of your saves, ") + "the frame rate, content from another disc or the shorter waiting times. ";
-    if (is_told || questions.ask(stopped + "Do you want to go on from there?\n\nThe program then plays all of it once more by itself, very fast. That takes about " +
-                       how_long + ". Five seconds before the place where it stopped the picture stands still, and you go on by pressing a button." +
+    if (is_told || questions.ask(stopped + "Do you want to go on from there?\n\nChoose Yes to replay your session automatically. This takes about " +
+                       how_long + ". The game will pause up to five seconds before it stopped. Press a button to take over."
+                       "\n\nChoose No to start normally. You may lose unsaved progress." +
                        (choices_of(*last) == wanted ? "" : "\n\nSome settings have been changed since then: " + which +
                                                            "This game goes on with those from last time. The new ones count from the next start."))) {
         list_of_mods = std::move(its_mods);
@@ -249,24 +298,13 @@ void Start::copy_saves(const mods::LastStart &last_time)
 bool Start::prepare()
 {
     const Release &release = *release_of(options.program);
-    // Two programs with the same memory cards would write over each other's saves. First of all, because the last start may be one that still goes.
-    // The folder for saves with mods has its name from this one (mods/cards.h), so this counts for both.
     std::error_code ignored;
-    auto folder = std::filesystem::weakly_canonical(options.cards, ignored); // the same folder has several names
-    if (!folder.has_filename()) folder = folder.parent_path();
-    std::wstring cards = folder.wstring();
-    constexpr std::wstring_view apart = L" with mods";
-    if (cards.ends_with(apart)) cards.resize(cards.size() - apart.size());
-    const std::wstring name = L"ae3-port-" + std::to_wstring(std::hash<std::wstring>()(cards));
-    if (options.plays()) {
-        playing.reset(CreateMutexW(nullptr, FALSE, name.c_str()));
-        if (!playing)
-            throw std::runtime_error("Windows cannot tell whether another game is using your memory cards. To keep your saves safe, this one cannot start.");
-        if (GetLastError() == ERROR_ALREADY_EXISTS)
-            throw std::runtime_error("The game is running already.");
-    }
+    const auto normal_cards = options.cards;
+    protect_cards(normal_cards);
     if (!have_place_for_cards())
         return false;
+    // Once made, the folder can have a different canonical name. Keep both names until the cards are given back.
+    if (!options.cards.empty()) protect_cards(normal_cards);
     if (options.session.empty())
         open_log(options.log);
     // All that can be missing is opened before this start gets its folder. A start that cannot be leaves none.
@@ -330,6 +368,7 @@ bool Start::prepare()
         options.cards = cards_now;
         if (!have_place_for_cards())
             return ending.start_file.ended(), false;
+        if (!options.cards.empty()) protect_cards(normal_cards);
     }
 
     // After Start again now, take the player's own choices if the missing image is back.
@@ -343,7 +382,7 @@ bool Start::prepare()
             return RegionalDisc(disc);
         }
     }());
-    make_session(options, earlier ? earlier->folder : std::filesystem::path());
+    make_session(options, earlier ? earlier->folder : std::filesystem::path(), normal_cards);
     if (!options.session.empty())
         open_log(options.log);
     tell("%s", about_this_program().c_str());

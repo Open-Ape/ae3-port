@@ -225,6 +225,23 @@ constexpr std::uint64_t ad = 0xE;
 
 void packet_forms() {
     Notes notes;
+    {
+        Packets frame(notes);
+        frame.figure_ready(7, 1, true);
+        frame.finish();
+        CHECK(frame.figure_drawn(7, 1));
+        CHECK(!frame.figure_drawn(7, 2) && !frame.figure_drawn(8, 1));
+        Packets replay(notes, frame);
+        CHECK(!replay.figure_drawn(7, 1));
+        replay.resume_figures(frame.figures());
+        CHECK(replay.figure_drawn(7, 1));
+        CHECK(!replay.figure_drawn(8, 1));
+        frame.figure_ready(7, 1, false);
+        CHECK(!frame.figure_drawn(7, 1));
+        frame.figure_ready(8, 2, true);
+        frame.drop();
+        CHECK(!frame.figure_drawn(8, 2));
+    }
     Packets packets(notes);
     feed(packets, {giftag(1, 0, 1), ad, 1, 0x1A}); // PRMODECONT: PRIM holds the switches
     // Packed, PRIM in the tag: a smooth sprite, with ST, RGBA and XYZF.
@@ -358,6 +375,22 @@ void joining() {
     packets.finish();
     const auto& fan = notes.draws.back();
     CHECK(fan.indices.size() == 6 && fan.vertices[fan.indices[0]].x == 0 && fan.vertices[fan.indices[3]].x == 0);
+}
+
+// A copy continues the strip, but must assign its own vertex indices to the two shared corners.
+void a_copy_in_a_strip() {
+    Notes notes, others;
+    Packets packets(notes);
+    feed(packets, {giftag(1, 1, 4), 0x5550, 4, at(0, 0), at(0, 8), at(8, 0)}, Path::program);
+    CHECK(packets.can_fork() && !packets.complete());
+    Packets copy(others, packets);
+    for (auto* const to : {&packets, &copy}) {
+        feed(*to, {giftag(1, 1, 1), 0x5, at(8, 8), 0}, Path::program); // no new PRIM
+        to->finish();
+    }
+    CHECK(notes.draws.size() == 1 && notes.draws[0].vertices.size() == 4 && notes.draws[0].indices.size() == 6);
+    CHECK(others.draws.size() == 1 && others.draws[0].vertices.size() == 3 && others.draws[0].indices.size() == 3);
+    for (const auto index : others.draws[0].indices) CHECK(index < others.draws[0].vertices.size());
 }
 
 // A movie draws every pixel as a point. Together they go to the memory in one transfer; what comes out has to be what single points give.
@@ -700,6 +733,7 @@ int main() {
                         {"smaller pictures", smaller_pictures},
                         {"transfers", transfers},
                         {"joining", joining},
+                        {"a copy in a strip", a_copy_in_a_strip},
                         {"points as a picture", points_as_a_picture},
                         {"pixel layouts", pixel_layouts},
                         {"areas", areas},

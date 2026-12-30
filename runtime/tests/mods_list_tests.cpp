@@ -464,6 +464,7 @@ void two_with_one_id()
     fs::rename(place.folder.path / "mods/one", place.folder.path / "mods/third");
     same("no folder has the name", place.answer(), "; one: broken: Its folder has to have the name of its id, one.");
     place.mod("One", "", "port/mods/"); // capitals of a folder do not matter
+    place.folder.write("port/manifest.json", R"({"files":[{"path":"mods/one/mod.json"}]})");
     place.folder.write("port/mods/One/mod.json", json_for("one"));
     List list = read_list(place.wish);
     CHECK(ids_of(list) == "one" && list.on[0].is_ours); // that of the port
@@ -514,6 +515,7 @@ void first_list()
     for (const char *id : {"one", "two"})
         place.mod(id, "", "port/mods/");
     place.mod("added");
+    place.folder.write("port/manifest.json", R"({ "files": [{ "path": "mods/list.json" }, { "path": "mods/one/mod.json" }, { "path": "mods/two/mod.json" }] })");
     place.folder.write("port/mods/list.json", R"({ "format": 1, "mods": [{ "id": "two", "on": true }, { "id": "one" }] })");
     const auto order = [&] {
         std::string ids;
@@ -525,7 +527,6 @@ void first_list()
     place.on({"removed", "one"});
     CHECK(order() == "one two added " && place.answer() == "one");
     // Unpacked over an older copy. A player can still add a mod beside the program, and its code still has to be allowed.
-    place.folder.write("port/manifest.json", R"({ "files": [{ "path": "mods/list.json" }, { "path": "mods/one/mod.json" }, { "path": "mods/two/mod.json" }] })");
     place.mod("removed", R"(, "author": "Open-Ape")", "port/mods/");
     place.mod("mine", R"(, "changes": "mode")", "port/mods/");
     place.folder.write("port/mods/mine/code/a.o", "abc");
@@ -545,11 +546,11 @@ void whose() // a mod of the port needs no permission, so it matters which ones 
         place.folder.write(std::string("port/mods/") + id + "/code/a.o", "abc");
     }
     place.on({"one", "two"});
-    CHECK(place.answer() == "one, two"); // there is no list of the release: a build of one's own
+    const std::string asks = "It has program code that you have not allowed yet.";
+    same("a missing manifest, separate player folder", place.answer(), "; one: asks: " + asks + "; two: asks: " + asks);
     place.folder.write(
         "port/manifest.json",
         R"({ "format": 1, "files": [{ "path": "ae3-port.exe", "size": 1 }, { "path": "mods/one/mod.json" }, { "path": "mods/one/code/a.o" }, { "path": 5 }] })");
-    const std::string asks = "It has program code that you have not allowed yet.";
     same("a broken list", place.answer(), "; one: asks: " + asks + "; two: asks: " + asks);
     CHECK(read_list(place.wish).remarks.at(0).starts_with("Mods: manifest.json beside the program, line 1, column "));
     place.folder.write(

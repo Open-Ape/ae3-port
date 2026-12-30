@@ -1,6 +1,5 @@
 #include "block.h"
 
-extern void func_0029161C(void *, s32);  /* StatusValues_addChips */
 struct Marks marks, before;
 
 enum { version = 2 };
@@ -20,23 +19,12 @@ _Static_assert(__builtin_offsetof(struct Kept, story) == 520, "story number in v
 void brought_monkey(void) { marks.brought_monkey = 1; }
 int has_brought_monkey(void) { return marks.brought_monkey; }
 
-/* Stage rewards bypass the pickup object, so update both the save and the
- * live counter. The film crew's flying chips already queue this sound. */
-void pay_chips(int coins, int chime)
+/* Version 2 also records completed encounters here. A mark never changes the balance. */
+int grant_mark(int reward)
 {
-    static const _Alignas(16) char sound[32] = "COM2_SYS_Chip_Get";
-    func_0026FAC0(D_00649910, coins);
-    func_0029161C(func_0029157C(), coins);
-    if (chime) func_00362178(sound);
-}
-
-int grant_mark(int reward, int coins)
-{
-    if ((unsigned)reward >= 32 || coins < 0 || !playable() || (marks.rewards & (1u << reward)))
+    if ((unsigned)reward >= 32 || !playable() || (marks.rewards & (1u << reward)))
         return 0;
     marks.rewards |= 1u << reward;
-    if (coins)
-        pay_chips(coins, reward != 0);
     return 1;
 }
 

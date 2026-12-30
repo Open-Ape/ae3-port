@@ -28,6 +28,7 @@ public:
         PixelRect read;           // the part that is read, in the target
         int x = 0, y = 0;         // where the texture begins in it
         std::uint32_t lowest_alpha = 0, highest_alpha = 0;
+        bool reductions = false; // only for complete, unmodified chains
         bool finished = false; // the card's own filter reads it
         bool simple = false;   // and nothing else is to do with the coordinates
         bool repeat_u = false, repeat_v = false;
@@ -44,7 +45,7 @@ public:
         return target ? inside(*target, format, block, width64, read) : Source{};
     }
     [[nodiscard]] Source inside(Target& target, Format format, std::uint32_t block, std::uint32_t width64, const PixelRect& read, Spare spare = {false, false});
-    [[nodiscard]] Source find(const Texture& t, std::span<const Vertex> vertices, std::span<const std::uint32_t> indices, bool sprites, DrawConstants& constants);
+    [[nodiscard]] Source find(const Texture& t, std::span<const Vertex> vertices, std::span<const std::uint32_t> indices, bool sprites, DrawConstants& constants, const SceneryImage* scenery = nullptr);
 
 private:
     [[nodiscard]] Target* target_at(Format format, std::uint32_t block, std::uint32_t width64, const PixelRect& read) const;
@@ -55,6 +56,8 @@ private:
     };
     [[nodiscard]] Smaller smaller_of(const Texture& t, const Loaded& loaded, bool whole);
     [[nodiscard]] bool replace(Source& s, DrawConstants& c, const Texture& t, Loaded& loaded, const CardWrap& across, const CardWrap& down, const PixelRect& read, bool whole);
+    [[nodiscard]] bool replace_figure(Source& s, DrawConstants& c, const Texture& t, const TextureName& name, std::uint32_t top_alpha,
+                                      const CardWrap& across, const CardWrap& down, const PixelRect& read);
     static void take_smaller(DrawConstants& c, const Texture& t, std::size_t count);
 
     const int scale;

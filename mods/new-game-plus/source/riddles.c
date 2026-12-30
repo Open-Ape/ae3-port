@@ -15,14 +15,9 @@ void solve(const struct Place *p, int n)
  * without a name is for the place alone and has no effect on the script. */
 int at_start(const struct Place *p)
 {
+    if (!same(p->area, func_00207F78())) return 1; /* An entrance has no puzzles of its destination. */
     for (unsigned i = 0; i < COUNT(p->riddles); ++i)
         if (p->riddles[i] && solved(p, i) && !area_flag(p->riddles[i]))
             return 0;
     return 1;
-}
-
-int place_open(const struct Place *p)
-{
-    if (!enabled(p) || !playable() || unbuilt(p)) return 0;
-    return p->open_riddle && p->open_riddle();
 }

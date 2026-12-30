@@ -43,6 +43,10 @@ public:
     // itself (chase.h), or write into the game's memory: "<field> text <address> <text>" or "<field> bytes <address> <bytes in hexadecimal>". So the name of
     // a stage that the player may choose already can become that of a later one, to see whether it runs. A pad that is not connected is "-".
     // `going_on`: only the lines that are whole. When the PC dies, the last one can be cut off or full of zeros, and again.h does not count that one either.
+    // Extra draws can change when a sound or a random choice happens.
+    // Follow the setting of the recording until the player takes over.
+    bool farther(std::uint64_t field, bool chosen);
+    void drew_farther(std::uint64_t field, bool active);
     void play(const std::filesystem::path &recorded, bool going_on = false);
     // What that file says about the mods of its run, as for_the_recording() in mods/list.h has given it then. Empty: it says nothing.
     const std::string &recorded_mods() const { return recorded_mods_; }
@@ -87,6 +91,8 @@ private:
     std::uint64_t hands_over_ = 0;
     platform::Pads *pads_ = nullptr;
     std::FILE *record_ = nullptr;
+    std::map<std::uint64_t, bool> farther_;
+    bool written_farther_ = false;
     Both now_;                     // what the pads send in this field: asked once, so that a repeated run gets the same
     std::uint64_t now_field_ = ~0ull;
     std::string written_, recorded_mods_, recorded_fps_ = "original";

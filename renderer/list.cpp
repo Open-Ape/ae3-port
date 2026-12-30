@@ -253,6 +253,7 @@ std::span<const std::uint8_t> payload(std::span<const std::uint8_t> stream, std:
 template<bool noting = false> void collect_all(const Kick& kick, const Source& source) {
     source.to.stream.clear();
     source.to.notes.reset();
+    source.to.scenery.clear();
     source.to.bytes = 0;
     const auto mode = kick.chcr >> 2 & 3;
     if (!(kick.chcr & 1) || mode > 1) fail("not a transfer from memory, CHCR", kick.chcr);
@@ -260,11 +261,17 @@ template<bool noting = false> void collect_all(const Kick& kick, const Source& s
     if (mode == 0) return;
 
     std::uint32_t stack[2]{kick.asr0, kick.asr1};
+    bool extra_call[3]{};
     unsigned depth = kick.chcr >> 4 & 3;
     if (depth > 2) fail("more callers than the channel keeps, CHCR", kick.chcr);
     std::uint32_t at = kick.tadr;
     // The limit only stops a chain that runs in a circle. A picture with much text has several thousand tags.
     for (unsigned tags = 0; tags < 1u << 20; ++tags) {
+        const auto before = source.to.bytes;
+        bool extra = false;
+        if constexpr (noting)
+            extra = extra_call[depth] || (List::extra_packet && !Source::in_scratchpad(at) &&
+                List::extra_packet(static_cast<std::uint32_t>(at & (source.memory.size() - 1))));
         const auto tag = source.tag(at);
         const auto size = bits(tag, 0, 16) * 16;
         const auto address = static_cast<std::uint32_t>(tag >> 32);
@@ -281,6 +288,7 @@ template<bool noting = false> void collect_all(const Kick& kick, const Source& s
         case 5:                                             // call
             if (depth > 1) fail("call too deep at", at);
             stack[depth++] = after + size;
+            if constexpr (noting) extra_call[depth] = extra;
             at = address;
             break;
         case 6:                                             // ret: ends the list if there is no caller
@@ -290,9 +298,13 @@ template<bool noting = false> void collect_all(const Kick& kick, const Source& s
         case 7: last = true; break;                         // end
         }
         source.append(data, size);
-        if constexpr (noting)
-            if (size && !Source::in_scratchpad(data))
+        if constexpr (noting) {
+            if (extra) source.to.bytes = before;
+            if (List::note && size && !Source::in_scratchpad(data))
                 List::note(source.to, static_cast<std::uint32_t>(data & (source.memory.size() - 1)), size);
+            if (List::returned && bits(tag, 28, 3) == 6 && !last && !Source::in_scratchpad(at))
+                List::returned(source.to, static_cast<std::uint32_t>(at & (source.memory.size() - 1)));
+        }
         if (last) return;
     }
     fail("the chain does not end, tag at", at);
@@ -306,10 +318,12 @@ Kick without_commands(Kick kick) {
 } // namespace
 
 thread_local List::Note List::note = nullptr;
+thread_local List::Returned List::returned = nullptr;
+thread_local bool (*List::extra_packet)(std::uint32_t) = nullptr;
 
 void List::collect(const Kick& kick, std::span<const std::uint8_t> memory, std::span<const std::uint8_t> scratchpad, ListData& to,
                    Allowed allowed) {
-    if (note && (kick.chcr & 0x40)) return collect_all<true>(kick, {memory, scratchpad, to, allowed});
+    if ((note || returned || extra_packet) && (kick.chcr & 0x40)) return collect_all<true>(kick, {memory, scratchpad, to, allowed});
     collect_all(kick, {memory, scratchpad, to, allowed});
 }
 void List::collect_packets(const Kick& kick, std::span<const std::uint8_t> memory, std::span<const std::uint8_t> scratchpad, ListData& to,
@@ -339,11 +353,19 @@ std::vector<std::uint32_t> List::run(const ListData& data, Vu1& vu1, Packets& pa
     const std::span<const std::uint8_t> stream = data.stream;
     std::vector<std::uint32_t> noticed;
     std::size_t position = 0;
-    while (position + 4 <= stream.size()) {
-        const auto code = load<std::uint32_t>(stream.data() + position);
-        position = command(code, position + 4, stream, vu1, packets);
-        if (is_noticed(code)) noticed.push_back(code);
+    const auto run_to = [&](std::size_t end) {
+        while (position + 4 <= end) {
+            const auto code = load<std::uint32_t>(stream.data() + position);
+            position = command(code, position + 4, stream, vu1, packets);
+            if (is_noticed(code)) noticed.push_back(code);
+        }
+    };
+    for (const auto& extra : data.scenery) {
+        if (extra->offset > stream.size()) break;
+        run_to(extra->offset);
+        if (position == extra->offset) extra->draw(*this, vu1, packets);
     }
+    run_to(stream.size());
     packets.finish();
     if (data.notes) data.notes->end();
     return noticed;

@@ -10,9 +10,8 @@ void hut_step(u8 *wall) /* after BreakableEntity_update, see hooks.c */
 }
 
 /* The handhold motion puts the hands at the action's origin. Start at
- * the original floor tag, take hold under the roof, then pass through
- * the opening above ball_fall. An ordinary idle can be interrupted by
- * flight from the player when !wait_trigger ends, so use an init route. */
+ * the original floor tag and take hold by the seaward beam. Use an init
+ * route because a regular idle can be interrupted when !wait_trigger ends. */
 void hut_actions(struct VillageActions *scene)
 {
     struct Action *hang=&scene->row[2], *fall=&scene->row[1];
@@ -27,23 +26,32 @@ void hut_actions(struct VillageActions *scene)
     name32(scene->words[3],"ape_nrm_diving_b");
     name32(scene->words[4],"ngp_drop");
     name32(scene->words[6],"ape_nrm_untei_wat1_b");
-    hang->from[1]=88;
+    /* The alert and tuck lift the head above the grip. Keep both under
+     * the eaves. The deck extends 45 units from the hut. Aim between
+     * the posts so the diver clears the lip before reaching y=58. */
+    hang->from[0]=766; hang->from[1]=74; hang->from[2]=-126;
     hang->flags=2; /* no walk to the point before turning */
-    hang->to[0]=-.766f; hang->to[1]=0; hang->to[2]=.643f;
+    hang->to[0]=-.537f; hang->to[1]=0; hang->to[2]=-.844f;
 
     /* A player beside the wall can interrupt the route at release.
      * Give flight the same destination as a quiet release. */
     name32(fall->name,"ape_asi_14_esc");
-    fall->from[0]=772; fall->from[1]=-21.5f; fall->from[2]=-118;
+    fall->from[0]=714; fall->from[1]=-21.5f; fall->from[2]=-208;
     fall->flags=2|8; /* neither walk nor turn */
     scene->lift=*fall;
     name32(scene->lift.name,"ape_asi_14_init");
     copy_bytes(scene->lift.from, hang->from, sizeof hang->from);
-    scene->lift.from[0]-=.766f;
-    scene->lift.from[2]+=.643f;
+    scene->lift.from[0]+=hang->to[0];
+    scene->lift.from[2]+=hang->to[2];
     scene->lift.verbs=1;
     scene->lift.links=1;
     scene->lift.link=6;
+
+    /* Reuse the beach diver's !jump. A forced move ends under the pier
+     * with the land chase still running instead of entering the water. */
+    fall->verb=scene->dive.verb;
+    fall->verbs=1;
+    fall->args=0;
 }
 
 int hut_ready(void)
@@ -77,7 +85,9 @@ const char village_filter[] =
     "  end\n"
     "  for i=1,3 do later('ngp_tip'..i,i*0.5) end\n"
     "  later('ngp_floor',2)\n"
-    "  later('ngp_drop',3)\n"
+    /* The dive begins with a glance, a turn and a crouch. Start those
+     * while the walls tip so the splash fits the original camera shot. */
+    "  later('ngp_drop',0.85)\n"
     "  local marks={'ball_l','ball_m','ball_s'}\n"
     "  for i=1,3 do\n"
     "   local m='a_asi_c_toire_otimono'..i\n"
@@ -86,7 +96,7 @@ const char village_filter[] =
     "  end\n"
     "  new_ent('RangeCamera',{name='ngp_hut_cam',class_name='class_default',box_name='ngp_hut_box',\n"
     "   flg_drag_by_player=false,tag_eye='ngp_hut_eye',tag_target='ngp_hut_at',time_enabled=0,time_disabled=0})\n"
-    "  new_ent('Controller',{name='ngp_peek'},c_order(1,broken(),\n"
+    "  new_ent('Controller',{name='ngp_peek'},c_order(1,broken(),c_ctrl('wait',{time=0.4}),\n"
     "    c_ctrl('message',{target_name='ngp_hut_cam',message='touchin'}),\n"
     "    c_ctrl('wait',{time=3}),c_ctrl('message',{target_name='ngp_hut_cam',message='touchout'})))\n"
     "  new_ent('Monkey',{name='ape_asi_14',tag_name='ape_asi_14'})\n"

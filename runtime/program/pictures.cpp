@@ -23,7 +23,7 @@ public:
     bool draws = false;
     explicit Sometimes(renderer::Memory &memory) : software_(memory) {}
 
-    void draw(const renderer::Draw &d) override { if (draws) software_.draw(d); }
+    void draw(const renderer::Draw &d) override { if (draws && !d.scenery_only) software_.draw(d); }
     void upload(const renderer::Upload &u) override { software_.upload(u); }
     void copy(const renderer::Copy &c) override { software_.copy(c); }
     std::vector<std::uint8_t> download(const renderer::Area &a) override { return software_.download(a); }
@@ -50,21 +50,25 @@ Pictures::Pictures(std::filesystem::path folder, std::uint64_t every) : parts_(s
     graphics.use(parts_->backend, [](std::span<std::uint8_t> data, renderer::Packets &packets) {
         return std::make_unique<renderer::VectorPrograms>(std::span<const std::uint8_t>(), data, packets);
     }, true); // without a thread: field() looks into the memory
-    hardware.on_field([this] { field(); });
 }
-Pictures::~Pictures() { hardware.on_field({}); }
+Pictures::~Pictures() = default;
 
 void Pictures::field()
 {
     graphics.reach(graphics.posted()); // for the messages of vector programs
     hardware.take_messages();
     const std::uint64_t now = hardware.fields();
-    parts_->backend.draws = now % parts_->every >= parts_->every - drawn_before;
+    parts_->backend.draws = parts_->every <= drawn_before || now % parts_->every >= parts_->every - drawn_before;
     if (now % parts_->every)
         return;
     const auto &r = hardware.picture_registers(); // PMODE, SMODE1, SMODE2, SRFSH, SYNCH1, SYNCH2, SYNCV, DISPFB1, DISPLAY1, DISPFB2, DISPLAY2
     try {
         const auto image = renderer::show(parts_->memory, renderer::decode_display({r[0], r[2], r[7], r[8], r[9], r[10], PictureClock::standard() == PictureClock::Standard::pal}), now % 2 == 0);
+        // A capture can be due before the game enables the display.
+        if (!image.width || !image.height) {
+            tell("There is no picture of field %llu yet.", static_cast<unsigned long long>(now));
+            return;
+        }
         const auto file = parts_->folder / ("field-" + std::to_string(1'000'000 + now).substr(1) + ".png");
         write_png(file.string(), image);
         tell("Picture %s: %u x %u", file.filename().string().c_str(), image.width, image.height);

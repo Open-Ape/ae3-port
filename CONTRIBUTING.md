@@ -1,44 +1,74 @@
-# Contributing
+# Contributing to ae3-port
 
-Help is welcome. Say on [Discord](https://discord.gg/NeUzz78wzC) or in an [issue](https://github.com/Open-Ape/ae3-port/issues) what you want to work on before you start with
-something large, so that nobody does the same thing twice. Read [LEGAL.md](LEGAL.md) before you send anything.
+If you're planning a large change, post an [issue](https://github.com/Open-Ape/ae3-port/issues) or ask on
+[Discord](https://discord.gg/NeUzz78wzC) first so people can coordinate. Read [LEGAL.md](LEGAL.md)
+before sharing files or code.
+
+## Reporting a problem
+
+Start with the port version, disc region, stage or menu, enabled mods and the steps that trigger the problem.
+Describe what you expected and what happened. Include the exact error message if you saw one.
+
+One bug made **Mute** switch back off if you held Right too long. To check the fix, open **F1 → Sound**.
+Hold Right on **Volume** for half a second, then try the same on **Mute**. Volume should keep rising.
+Mute should change just once. The [regression test](runtime/tests/menu_tests.cpp) is called `held_switches`.
+
+For visual glitches, press **F9** to save a picture and mark the time in the log. Mention the camera angle
+and whether the problem only appears in motion. For performance or input problems, include your CPU, GPU,
+operating system and controller.
+
+A text report is enough to start. The session folder can include personal paths, saves, screenshots and
+controller inputs. Check any attachment before sharing it. Keep disc images, extracted game files, BIOS
+files, other people's saves and memory captures private.
 
 ## What helps most
 
-1. **Reports.** The European and the Japanese version were played by hand for only half an hour in all so far, so every hour with one of them helps. We know of five PCs on which the port was played so far. That it works on yours is worth a line, too: processor, graphics card, version of Windows, controller, how far you came. If it stopped,
-   attach the folder that the message names; with it the same moment can be played again.
-2. **The decompilation.** Readable names and types in [ae3-decomp](https://github.com/Open-Ape/ae3-decomp) end up here with the next commit in `decomp.lock`.
-3. **What the list says.** [Known not to work, and not tried yet](README.md#tried-and-not-tried-yet).
-4. **What the console really does.** Places that are not certain are named at the end of the README of each part. Results from a real PlayStation 2 settle them.
+- [Playtest gaps](README.md#tried-and-not-tried-yet) include full European and Japanese playthroughs.
+  Even a successful run helps if you tell us which version you played and how far you got.
+- If you have a PS2, check an open question in a component's README. Give the disc region and the steps
+  someone else can follow on the console.
+- Function names and types belong in [ae3-decomp](https://github.com/Open-Ape/ae3-decomp).
+  The port picks them up when [`decomp.lock`](decomp.lock) advances to a revision containing the change.
 
 ## Where a correction belongs
 
-| What is wrong | Where |
+| What you found | Where to start |
 |---|---|
-| The game's code does something else than the original, or passes too few arguments | In [ae3-decomp](https://github.com/Open-Ape/ae3-decomp), if all versions still match there; otherwise in `game/fixes/sources.txt`, with the reason. It counts for all three versions of the game, so compile all three |
-| The compiler for the PC reads a source in another way than the old one | A rule in `tools/gamebuild/`, with a test |
-| Something around the game: picture, sound, disc, controllers, time | The part with that name |
-| The original does it as well | `docs/original-mistakes.md`. The port keeps it |
+| Recovered code behaves differently from the original, including a call with missing arguments | Fix it in [ae3-decomp](https://github.com/Open-Ape/ae3-decomp) if all three versions still match. Otherwise put the fix and its reason in [`game/fixes/sources.txt`](game/fixes/sources.txt). Compile all three versions. |
+| The PC compiler interprets the source differently from the PS2 compiler | Add a rule and a test in [`tools/gamebuild/`](tools/gamebuild/README.md). |
+| Rendering, sound, disc access, input or timing differs on PC | Find the responsible component in the [architecture guide](docs/ARCHITECTURE.md#2-parts). |
+| The same bug occurs on PS2 | Record it in [original game issues](docs/original-mistakes.md). The port preserves that behavior by default. |
 
-What should be another game than the original is a mod and not a correction. [Anybody can make one](docs/mods/README.md), without changing anything here.
+For a deliberate change to gameplay, [make a mod](docs/mods/README.md).
 
 ## Rules
 
-- **No guessing.** What is not known is called unknown, in the code too, and stops with a message instead of inventing a result.
-- **Every correction comes with a test** that fails without it, wherever that is possible. Tests need no file of the game: they bring small programs, archives and lists of their own.
-- **Nothing the game sees may depend on the speed of the PC.** The same buttons, date and memory cards give the same run, to the cycle. Checks and reports rely on that.
-- **Code of others** only with its license and a line in [CREDITS.md](CREDITS.md). Ideas of others get a line there, too.
-- Comments say why, in plain English. Names say what. Each part has a README that says what it promises to the others; change it with the code.
-- C++20 in the parts, C++17 in `game/`, Python without packages from outside in the build. No warnings: they are errors here.
+- Mark unknown behavior explicitly. Stop with a message if the code would have to guess.
+- Whenever possible, add a test that fails without the fix. Use small synthetic programs, archives or
+  lists so the test can run without game files.
+- Keep game timing independent of PC speed. Replays rely on identical inputs, date and memory cards
+  producing the same run down to the cycle.
+- Include the license for any third-party code and credit its author in [CREDITS.md](CREDITS.md).
+  Credit borrowed ideas there too.
+- Use descriptive names and explain decisions in plain English comments. Update the component's README
+  if its behavior or interface changes.
+- Use C++20 for port components, C++17 in `game/` and only the Python standard library for build scripts.
+  The build treats warnings as errors.
 
 ## Before you send a pull request
+
+Run the [tests for the component you changed](docs/BUILDING.md#the-parts-on-their-own-and-all-tests)
+and this command from the repository root.
 
 ```powershell
 python build.py --test
 ```
 
-and the tests of the part that you have changed ([BUILDING.md](docs/BUILDING.md), "The parts on their own"). GitHub runs all of them again. A change of `tools/gamebuild/`, `game/` or `decomp.lock` also has to
-go through the checks in [tools/gamebuild/README.md](tools/gamebuild/README.md), "Is it right?", as far as you can: some need the game's executable or recordings. Say
-which ones you could not run.
+For changes to `tools/gamebuild/`, `game/` or `decomp.lock`, also follow the **Is it right?** checks in
+[the game build guide](tools/gamebuild/README.md#a-new-commit-of-the-decompilation).
+Some checks need a local executable or recordings. Say which checks you couldn't run.
 
-What you send is published under the [license](LICENSE) of this repository, GPL-3.0.
+Explain the cause in your own words and include the test results before and after the fix.
+The same evidence helps reviewers check a patch written with AI assistance.
+
+Contributions are published under this repository's [GPL-3.0 license](LICENSE).

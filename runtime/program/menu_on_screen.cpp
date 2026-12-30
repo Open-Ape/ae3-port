@@ -46,8 +46,13 @@ void Screen::set_speed(unsigned percent)
 void Screen::look_at_menu()
 {
     Parts &p = *parts_;
+    // A stalled controller read is only current as of the start of this poll.
+    const auto sampled = platform::seconds();
     auto input = p.options.menu_input();
-    if (!p.options.hidden) p.window.poll(input, p.game.menu.values);
+    if (!p.options.hidden) {
+        input.now = sampled;
+        p.window.poll(input, p.game.menu.values);
+    }
     if (!p.game.menu.replaying) // otherwise it stays noted until the player has the game
         if (const auto full = p.window.toggled()) p.game.menu.values.full_screen = p.options.player->full_screen = *full;
     p.game.menu.take(input);
@@ -64,8 +69,14 @@ void Screen::menu_hints()
     if (p.both.refuses_slanted.exchange(false)) {
         const auto before = *p.options.player;
         p.game.menu.values.slanted = p.options.player->slanted = false;
+        const bool farther = before.see_farther;
+        // The refusal may predate a change made while F1 was open.
+        // Reset the display copy as well as the menu and saved options.
+        set_scenery(false, false);
+        p.game.menu.values.see_farther = p.options.player->see_farther = false;
         p.game.file.save(before, *p.options.player);
-        p.game.menu.say("\"Smoother ground\" is too much for your graphics card, so it is off now.");
+        p.game.menu.say(farther ? "The graphics card ran out of room. See farther and Smoother ground are off."
+                                            : "\"Smoother ground\" is too much for your graphics card, so it is off now.");
     }
     if (p.game.menu.values.menu_hint && !p.options.menu_file.empty()) {
         const auto before = *p.options.player;
@@ -120,7 +131,8 @@ void Screen::wait_for_menu()
         if (!p.both.paints) p.game.menu.close(); // the player would press buttons for a menu that nobody sees
     }
     if (!p.game.menu.replaying) {
-        if (player.slanted != before.slanted) set_slanted(player.slanted); // the first picture the game draws
+        if (player.slanted != before.slanted || player.see_farther != before.see_farther)
+            set_scenery(player.slanted, player.see_farther);
         p.game.by_player = true;
         p.game.file.save(before, player);
     }

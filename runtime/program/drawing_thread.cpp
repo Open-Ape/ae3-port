@@ -23,14 +23,14 @@ std::int64_t ticks()
 // reader write ordinary drawing commands. The device and all the card's state
 // stay on the drawing thread, including for texture uploads and copies.
 struct DrawingThread::Pass final : renderer::Backend {
-    std::vector<Replay> lists;
+    std::vector<ReplayList> lists;
     float share;
     std::unique_ptr<Batch> commands;
     std::exception_ptr error;
     bool ready = false;
     bool used = false; // drawing thread only
 
-    Pass(const std::vector<Replay> &from, float at) : lists(from), share(at) {}
+    Pass(const std::vector<ReplayList> &from, float at) : lists(from), share(at) {}
 
     void draw(const renderer::Draw &d) override { commands->draw(d); }
     void upload(const renderer::Upload &u) override { commands->upload(u); }
@@ -80,7 +80,7 @@ struct DrawingThread::Preparation {
         worker.join();
     }
 
-    std::shared_ptr<Pass> ask(const std::vector<Replay> &lists, float share)
+    std::shared_ptr<Pass> ask(const std::vector<ReplayList> &lists, float share)
     {
         auto pass = std::make_shared<Pass>(lists, share);
         {
@@ -94,6 +94,7 @@ struct DrawingThread::Preparation {
     void wait(Pass &pass)
     {
         std::unique_lock hold(lock);
+        renderer::DrawingStep timing(renderer::DrawingCost::prepare);
         done.wait(hold, [&] { return pass.ready; });
         if (pass.error) std::rethrow_exception(pass.error);
     }
@@ -122,9 +123,10 @@ struct DrawingThread::Preparation {
             try {
                 if (!pass->commands) pass->commands = std::make_unique<Batch>();
                 auto &b = *pass->commands;
+                renderer::FigureMask figures;
                 for (const auto &list : pass->lists) {
                     const auto first = b.items.size();
-                    list(*pass, pass->share);
+                    list(*pass, pass->share, figures);
                     b.ranges.push_back({first, b.items.size(), {}});
                 }
             } catch (...) {
@@ -139,8 +141,9 @@ struct DrawingThread::Preparation {
 
 void DrawingThread::Batch::clear()
 {
+    cost = nullptr;
     passes.clear(), ranges.clear(), before = {}, extra = {}, keeps = shows = last = false;
-    items.clear(), states.clear(), vertices.clear(), indices.clear(), bytes.clear(), uploads.clear(), copies.clear(), areas.clear(), palettes.clear(), works.clear();
+    items.clear(), images.clear(), states.clear(), vertices.clear(), indices.clear(), bytes.clear(), uploads.clear(), copies.clear(), areas.clear(), palettes.clear(), works.clear();
 }
 
 DrawingThread::DrawingThread() : thread_([this] { go(); }) {}
@@ -158,7 +161,7 @@ DrawingThread::~DrawingThread()
 
 DrawingThread::Item &DrawingThread::Batch::add(Item::What what, std::size_t index)
 {
-    return items.emplace_back(Item{what, {}, {}, static_cast<std::uint32_t>(index), 0, 0, 0, 0});
+    return items.emplace_back(Item{what, {}, {}, false, 0, static_cast<std::uint32_t>(index), 0, 0, 0, 0});
 }
 
 void DrawingThread::hand_over()
@@ -211,9 +214,10 @@ void DrawingThread::look_for_failure()
     }
 }
 
-std::size_t DrawingThread::later(std::function<void()> work)
+std::size_t DrawingThread::later(std::function<void()> work, renderer::DrawingCost *cost)
 {
     interrupted_ = interrupted_ || keeps_; // somebody needs what is drawn in the middle of a picture
+    now_->cost = cost;
     now_->works.push_back(std::move(work));
     now_->add(Item::What::work, now_->works.size() - 1);
     hand_over();
@@ -241,6 +245,11 @@ void DrawingThread::Batch::draw(const renderer::Draw &d)
     Item &i = add(Item::What::draw, states.size() - 1);
     i.kind = d.kind;
     i.path = d.path;
+    i.scenery_only = d.scenery_only;
+    if (d.scenery) {
+        if (images.empty() || images.back() != d.scenery) images.push_back(d.scenery);
+        i.image = static_cast<std::uint32_t>(images.size());
+    }
     i.first = static_cast<std::uint32_t>(vertices.size());
     i.count = static_cast<std::uint32_t>(d.vertices.size());
     i.first_index = static_cast<std::uint32_t>(indices.size());
@@ -326,7 +335,7 @@ void DrawingThread::woven_film()
         now_->add(Item::What::woven_film, 0);
 }
 
-void DrawingThread::begin_list(Replay replay)
+void DrawingThread::begin_list(ReplayList replay)
 {
     if (interrupted_)
         return;
@@ -390,6 +399,7 @@ void DrawingThread::replay(Batch &last, renderer::Backend &target, float share)
     }
     std::size_t list = 0;
     Batch *display = nullptr;
+    renderer::FigureMask figures;
     const auto go_through = [&](Batch &b, std::size_t end) {
         std::size_t i = 0;
         for (const auto &range : b.ranges) {
@@ -399,7 +409,7 @@ void DrawingThread::replay(Batch &last, renderer::Backend &target, float share)
                     Batch &commands = *prepared->commands;
                     const auto &span = commands.ranges[list++];
                     for (auto j = span.first; j < span.end; ++j) send(commands, commands.items[j], &target);
-                } else range.replay(target, share);
+                } else range.replay(target, share, figures);
             }
             i = range.end;
         }
@@ -420,7 +430,8 @@ void DrawingThread::send(Batch &b, const Item &i, renderer::Backend *to)
     using What = Item::What;
     switch (i.what) {
     case What::draw:
-        to->draw({i.kind, i.path, b.states[i.index], std::span(b.vertices).subspan(i.first, i.count), std::span(b.indices).subspan(i.first_index, i.index_count)});
+        to->draw({i.kind, i.path, b.states[i.index], std::span(b.vertices).subspan(i.first, i.count), std::span(b.indices).subspan(i.first_index, i.index_count),
+                  i.scenery_only, i.image ? b.images[i.image - 1] : nullptr});
         break;
     case What::upload: {
         const Upload &u = b.uploads[i.index];
@@ -455,6 +466,7 @@ void DrawingThread::carry_out(Batch &b)
             failed_ = true;
         }
         if (i.what == What::work) {
+            if (b.cost) *b.cost = renderer::DrawingStep::finish();
             {
                 const std::lock_guard hold(lock_);
                 works_done_++;
@@ -477,6 +489,7 @@ void DrawingThread::go()
         std::unique_ptr<Batch> batch = std::move(waiting_.front());
         waiting_.pop_front();
         hold.unlock();
+        renderer::DrawingStep timing(renderer::DrawingCost::submit);
         const std::int64_t began = ticks();
         if (around)
             around(true);

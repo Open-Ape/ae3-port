@@ -1,5 +1,6 @@
 #pragma once
 // The port's own menu: what it says, and what a press does. While it is open the game stands still between two fields. All of it belongs to the game's thread.
+#include "face_press.h"
 #include "mods/list.h"
 #include "platform/pads.h"
 #include "platform/setting_words.h"
@@ -22,6 +23,7 @@ public:
         bool click = false, back = false, moved = false; // the mouse: its left button, its right one, another place
         int x = 0, y = 0, wheel = 0;  // in pixels of the window, and 120 for a notch
         double now = 0;               // seconds, also while the game stands still
+        bool focused = true;          // background controllers can still report while the menu has lost focus
     };
     explicit Menu(const platform::Settings& initial = {}) : values(initial) {}
 
@@ -66,11 +68,14 @@ private:
             return task == Task::setting || task == Task::practice || task == Task::model || task == Task::preset || task == Task::mod_switch || task == Task::mod_value;
         }
         bool waits_for_press() const { return word && (word->kind == "key" || word->kind == "keys" || word->kind == "buttons"); }
+        bool toggle() const
+        {
+            return (word && word->kind == "tick") || task == Task::mod_switch || (setting && setting->kind == mods::Setting::Kind::tick);
+        }
         // Whether a click on its words does something. With all others it only chooses the line, and the arrows change it: a click too many must not.
         bool clickable() const
         {
-            return !adjustable() || waits_for_press() || (word && (word->kind == "tick" || word->name == "button")) ||
-                   task == Task::mod_switch || (setting && setting->kind == mods::Setting::Kind::tick);
+            return !adjustable() || waits_for_press() || toggle() || (word && word->name == "button");
         }
         // The player wants to see what it does to the picture, and a page would lie over it.
         bool needs_picture() const { return word && (word->name == "brightness" || word->name == "contrast" || word->name == "colour" || word->name == "television"); }
@@ -127,7 +132,11 @@ private:
     renderer::Rectangle plate_{}; // of the last picture
 
     std::vector<platform::Device> devices_;
-    platform::Physical pad_;         // the buttons of all controllers, and the sticks of the one that was used last
+    FacePress face_;
+    bool focused_ = true;
+    std::uint32_t buttons_ = 0;      // all controllers can navigate
+    platform::Physical pad_;         // the sticks and buttons shown belong to the last one used
+    std::optional<platform::Device::Travel> travel_; // same report, after the driver's dead zone
     std::string live_, live_model_;  // that one
     bool tilted_ = false;            // a stick of any of them
     std::uint32_t stick_ = 0;        // the direction of its left stick, as the button for it

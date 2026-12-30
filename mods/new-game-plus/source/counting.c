@@ -1,3 +1,5 @@
+#include "village.h"
+#include "harbor.h"
 #include "counts.h"
 #include "carry.h"
 
@@ -13,7 +15,8 @@ AE3_WRAP(s32, func_0050D7B8, (const struct Entry *row, s32 filter, s32 skip)) /*
     if (row->kind == 10) {
         const struct Place *p;
         if (by_number(row->number, &p) && same(row->area, p->area))
-            return !(u8)skip && !hidden && counts(p, row->number) && playable();
+            return !(u8)skip && !hidden && (guest_run() || (story_mode() && playable())) &&
+                   counts(p, row->number);
     }
     return AE3_NEXT(func_0050D7B8)(row, filter, skip);
 }
@@ -32,7 +35,7 @@ AE3_WRAP(s32, func_00236414, (const char *stage)) /* stage_countMonkeysToCatch *
     return AE3_NEXT(func_00236414)(stage);
 }
 
-/* A later visit ends as before with the last ordinary monkey, or with the last one of all. */
+/* Ordinary catches keep their usual goal even when there are extra monkeys. */
 struct Area { u8 other[0x68]; const char *stage; };
 static int ordinary_left, guest_stage;
 void note_ordinary(const char *first)
@@ -51,7 +54,7 @@ void note_ordinary(const char *first)
 AE3_WRAP(s32, func_00236B44, (void)) /* presentStage_isCleared, asked after each catch */
 {
     int cleared = (u8)AE3_NEXT(func_00236B44)();
-    if (!cleared && playable() && ordinary_left > 0) {
+    if (!cleared && playable() && story_mode() && ordinary_left > 0) {
         ++hidden;
         cleared = (u8)AE3_NEXT(func_00236B44)();
         --hidden;
@@ -80,16 +83,16 @@ static const struct Place *guest_target(void *item)
 
 static void rank_net(u8 *action, int all)
 {
-    if (!guest_stage || !playable() || (u8)func_002369F4()) return;
+    if (!guest_stage || !playable() || !story_mode() || (u8)func_002369F4()) return;
     struct Targets *list = *(struct Targets **)(*(u8 **)(action + 0x20) + 0x40c);
     int first = all ? 0 : list->index;
     int count = all ? list->count : 1;
-    int ordinary = count, waiting = 0;
+    int ordinary = count, passage = 0;
     for (int i = first; i < first + count; ++i) {
         const struct Place *p = guest_target(list->items[i]);
         if (p) {
             --ordinary;
-            if (place_open(p)) waiting = 1;
+            if (passage_guest(p)) passage = 1;
         }
     }
     int left;
@@ -98,10 +101,10 @@ static void rank_net(u8 *action, int all)
         left = func_00236508() - ordinary;
         --hidden;
     } else {
-        /* A return with only guests left can still end on the last one. */
+        /* Only a guest outside a passage can finish a return visit. */
         left = func_00236508() - count;
     }
-    if (waiting && !ordinary && left <= 0) left = 1;
+    if (passage && !ordinary && left <= 0) left = 1;
     *(s32 *)(action + 0x180) = left > 0 ? left == 1 : 2;
 }
 
@@ -109,6 +112,30 @@ AE3_WRAP(s32, func_0034D3DC, (u8 *action)) /* CatchAction_stepBeginStrike */
 {
     rank_net(action, 0); /* strike copies the rank and may still choose a parry */
     return AE3_NEXT(func_0034D3DC)(action);
+}
+
+/* The original low angles can put the deck rails or hut posts
+ * between the net and the camera. The theater seats can also hide a
+ * catch. Keep the original actor's shot and all random draws intact. */
+extern const struct Place audience;
+AE3_WRAP(s32, func_0034E318, (u8 *action)) /* CatchAction_stepBeginSuccess */
+{
+    int aisle = 0;
+    if (in_play(&audience)) {
+        struct Targets *list = *(struct Targets **)(*(u8 **)(action + 0x20) + 0x40c);
+        if (list && list->items && (unsigned)list->index < (unsigned)list->count)
+            aisle = guest_target(list->items[list->index]) == &audience;
+    }
+    s32 result = AE3_NEXT(func_0034E318)(action);
+    if (in_play(&palace) || in_play(&harbour)) {
+        f32 *lift = (f32 *)(action + 0x64);
+        if (*lift < 23) *lift = 23;
+    } else if (aisle) {
+        /* Tightest, highest orbit from CatchAction_prepareSuccess. */
+        *(f32 *)(action + 0x60) = 40;
+        *(f32 *)(action + 0x64) = 30;
+    }
+    return result;
 }
 
 AE3_WRAP(void, func_0034CF08, (u8 *action, u8 record)) /* CatchAction_updateRank */
@@ -135,6 +162,16 @@ AE3_WRAP(s32, func_00146F7C, (s32 index)) /* audition_countCaughtMonkeys */
     return n;
 }
 WITHOUT_GUESTS(func_0014704C, (void), AE3_NEXT(func_0014704C)()) /* audition_chooseMonkey */
+/* StageStart still sees the station's mode. Show the original tally
+ * on the way into a race or Free Play, just as the gate does. */
+AE3_WRAP(void, func_004E5E54, (struct StageStart *scene)) /* StageStartScene_begin */
+{
+    int hide = scene->mode != 0;
+    hidden += hide;
+    carry_stage_start(scene, AE3_NEXT(func_004E5E54));
+    hidden -= hide;
+}
+
 /* carry: keep hidden set through the original draw and carry's own completion checks. */
 WITHOUT_GUESTS(func_002B8D34, (void), carry_choose(AE3_NEXT(func_002B8D34)))
 WITHOUT_GUESTS(func_0053D950, (void *row, f32 opacity), carry_row(row, opacity, AE3_NEXT(func_0053D950)))
@@ -161,8 +198,11 @@ AE3_WRAP(void, func_00534188, (void *list)) /* MonkeyList_update */
 AE3_WRAP(s32, func_0025D6A4, (void *packs, s32 number)) /* MonkeyPacks_request */
 {
     const struct Place *p;
-    const struct Guest *m = book ? by_number(number, &p) : NULL;
-    if (m && m->portrait && discovered(p) && playable()) {
+    /* The catch table has seven more slots than either portrait pack.
+     * Those numbers can never name a native archive entry. */
+    int extra = number >= 563 && number < 570;
+    const struct Guest *m = book || extra ? by_number(number, &p) : NULL;
+    if (m && m->portrait > 0 && m->portrait < 563 && (extra || (discovered(p) && playable()))) {
 #ifdef NGP_TEST_BUILD
         ae3_log("Counts portrait %d from %d",number,m->portrait);
 #endif

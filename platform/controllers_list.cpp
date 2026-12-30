@@ -6,6 +6,7 @@
 #include <windows.h>
 
 #include <chrono>
+#include <cmath>
 #include <sstream>
 #include <thread>
 
@@ -65,7 +66,15 @@ std::string controllers_json(std::span<const Device> devices) {
                 comma = ",";
             }
         out << R"(],"left":[)" << +p.left.x << ',' << +p.left.y << R"(],"right":[)" << +p.right.x << ',' << +p.right.y
-            << R"(],"l2":)" << +p.l2 << R"(,"r2":)" << +p.r2 << '}';
+            << R"(],"l2":)" << +p.l2 << R"(,"r2":)" << +p.r2;
+        // A Pro tap can start and finish between lines. Both reports use the
+        // same steady clock, even when the launcher reads them together.
+        if (d.model == "switch2" || d.model == "xbox") {
+            if (d.faces.cross.sequence) out << R"(,"cross_down_ms":)" << std::llround(d.faces.cross.when * 1000);
+            if (d.faces.circle.sequence) out << R"(,"circle_down_ms":)" << std::llround(d.faces.circle.when * 1000);
+            if (d.steam) out << R"(,"steam":true)";
+        }
+        out << '}';
         comma = ",";
     }
     out << "]}";
@@ -79,7 +88,7 @@ int list_controllers() {
     Pads pads(std::move(options));
 
     (void)pads.read_both();
-    auto previous = pads.devices();
+    auto previous = pads.devices(false); // The launcher sees raw coordinates only.
     if (!send_line(previous)) return 1; // even an already closed input gets the first line
 
     // A launcher that closes the page may stop reading before it closes input. A full output pipe
@@ -90,7 +99,7 @@ int list_controllers() {
             std::this_thread::sleep_for(std::chrono::milliseconds(17));
             if (stop.stop_requested()) break;
             (void)pads.read_both();
-            auto devices = pads.devices();
+            auto devices = pads.devices(false);
             if (devices == previous) continue;
             if (!send_line(devices)) {
                 failed = !stop.stop_requested();

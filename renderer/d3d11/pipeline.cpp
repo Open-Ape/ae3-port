@@ -1,3 +1,4 @@
+#include "../drawing_cost.h"
 #include "pipeline.h"
 
 #include "shaders.h"
@@ -21,6 +22,7 @@ void check(HRESULT result, ID3D11Device* device, const char* what) {
 }
 
 Pipeline::Pipeline(ID3D11Device* d) : device(d) {
+    DrawingStep timing(DrawingCost::pipeline);
     if (d->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_0) throw std::runtime_error("Direct3D 11: needs feature level 11_0");
     d->GetImmediateContext(&context);
     check(d->CreateVertexShader(shaders::draw_vertex, sizeof shaders::draw_vertex, nullptr, &draw_vertex_), d, "vertex shader");
@@ -88,10 +90,12 @@ Pipeline::Pipeline(ID3D11Device* d) : device(d) {
 
 void Pipeline::make_slanted() {
     if (slanted) return;
+    DrawingStep timing(DrawingCost::pipeline);
     check(device->CreatePixelShader(shaders::slanted, sizeof shaders::slanted, nullptr, &slanted), device.Get(), "pixel shader");
 }
 
 ComPtr<ID3D11Texture2D> Pipeline::texture(DXGI_FORMAT format, UINT width, UINT height, UINT bind, D3D11_USAGE usage) {
+    DrawingStep timing(DrawingCost::texture);
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = width, desc.Height = height;
     desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
@@ -105,6 +109,7 @@ ComPtr<ID3D11Texture2D> Pipeline::texture(DXGI_FORMAT format, UINT width, UINT h
 }
 
 ComPtr<ID3D11Texture2D> Pipeline::finished_texture(const std::uint32_t* texels, UINT width, UINT height, UINT smaller) {
+    DrawingStep timing(DrawingCost::upload);
     const D3D11_TEXTURE2D_DESC desc{width, height, smaller + 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}, D3D11_USAGE_IMMUTABLE,
                                     D3D11_BIND_SHADER_RESOURCE, 0, 0};
     std::vector<D3D11_SUBRESOURCE_DATA> data;
@@ -229,6 +234,7 @@ void Pipeline::set_blend(const BlendPlan& plan, bool colour, bool alpha, FactorF
         b.DestBlendAlpha = D3D11_BLEND_ZERO;
         b.BlendOpAlpha = D3D11_BLEND_OP_ADD;
         b.RenderTargetWriteMask = static_cast<UINT8>((colour ? 7 : 0) | (alpha ? 8 : 0));
+        DrawingStep timing(DrawingCost::pipeline);
         check(device->CreateBlendState(&desc, &state), device.Get(), "blend state");
     }
     const auto part = from == FactorFrom::written_alpha ? 128.0f / 255 : std::min(static_cast<float>(constant) / 128, 1.0f);

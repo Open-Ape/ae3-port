@@ -2,7 +2,6 @@
  * must not hide the ordinary stage beyond it. */
 #include "way_space_c.h"
 
-static const _Alignas(16) char great_door[32] = "warp_BtoC";
 static const char *asking;
 
 /* Only the radar's synchronous comparison gets an extra signal. Leave the
@@ -16,7 +15,7 @@ static int missed(const char *area)
     if (same(area, hall_door.instead) && door_here(&hall_door, here)) {
         /* The second, unused G door can populate the game's area cache
          * first. Look for the actual replacement in either order. */
-        const u8 *door = func_0020B150(great_door);
+        const u8 *door = func_0020B150(hall_door.redirect);
         if (door && same((const char *)door + 0x110, hall.area))
             place = &hall;
     } else {
@@ -27,7 +26,7 @@ static int missed(const char *area)
             }
         }
     }
-    return place && !unbuilt(place) && !refused(place) && !discovered(place) &&
+    return place && !unbuilt(place) && !discovered(place) &&
            !(u8)func_002374E8(place->stage);
 }
 

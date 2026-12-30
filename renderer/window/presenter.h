@@ -39,7 +39,7 @@ enum class Form { normal, wide }; // 4:3, 16:9
 // The largest rectangle of that form in the middle of a surface.
 [[nodiscard]] Rectangle television(std::uint32_t width, std::uint32_t height, Form form = Form::normal);
 
-// ResizeBuffers and a change of queue depth go together. Growing the queue
+// The number of buffers is capacity. Growing the queue
 // releases another place on the signal. Shrinking it does not take it back. While the screen is switched off nothing gives a signal: then
 // one more is `owed`.
 template <class Chain>
@@ -102,6 +102,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> view_;
     HANDLE room_ = nullptr, timer_ = nullptr, extra_timer_ = nullptr;
     bool has_room_ = false;
+    bool third_buffer_ = false;
     unsigned wanted_ = 1, latency_ = 1;
     double waited_ = 0;
     unsigned owed_ = 0; // waits that ended without a signal: it comes later

@@ -334,6 +334,11 @@ void Replacements::field_ends() {
     if (parts_->field.fetch_add(1) % a_second == 0) parts_->tell(); // for tidy()
 }
 
+bool Replacements::has_picture(const TextureName& name) const {
+    const auto found = parts_->textures.find(without_palette(name));
+    return found != parts_->textures.end() && !found->second.pictures.empty();
+}
+
 Replacements::Texture* Replacements::texture(const TextureName& name, std::span<const std::uint8_t> upload) {
     const auto wanted = without_palette(name);
     auto known = parts_->textures.find(wanted);
@@ -369,7 +374,19 @@ std::uint32_t Replacements::strongest_alpha(Texture& t, const Colours& colours) 
     return t.strongest;
 }
 
+const ReplacementPicture* Replacements::figure(const TextureName& name, std::uint32_t strongest, bool may_request) {
+    // Leave the list of used indices for texture() to fill from a real upload.
+    const auto found = parts_->textures.find(without_palette(name));
+    if (found == parts_->textures.end()) return nullptr;
+    const Colours colours{{}, name.palette, 0};
+    return may_request ? find(found->second, colours, strongest) : shown(found->second, colours);
+}
+
 const ReplacementPicture* Replacements::find(Texture& t, const Colours& colours) {
+    return find(t, colours, 0);
+}
+
+const ReplacementPicture* Replacements::find(Texture& t, const Colours& colours, std::uint32_t known_alpha) {
     if (parts_->stopped) return nullptr;
     Entry* counts = nullptr;
     std::optional<std::size_t> as_the_game_has_it; // a folder that has the texture as it is with these colours. It leaves it to those that count less
@@ -390,7 +407,7 @@ const ReplacementPicture* Replacements::find(Texture& t, const Colours& colours)
         return picture;
     }
     if (!counts->asked.load(std::memory_order_acquire)) {
-        counts->asked.store(strongest_alpha(t, colours), std::memory_order_release);
+        counts->asked.store(known_alpha ? known_alpha : strongest_alpha(t, colours), std::memory_order_release);
         parts_->questions.fetch_add(1, std::memory_order_relaxed);
         parts_->tell();
     }

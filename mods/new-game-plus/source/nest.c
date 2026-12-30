@@ -194,7 +194,7 @@ void nest_step(void *self)
             s->paid = 1;
             orphan(self);
             /* The bath, west factory and east factory each pay once in the story. */
-            if (grant_mark(n->reward[s - states], 0))
+            if (grant_mark(n->reward[s - states]))
                 AE3_NEXT(func_0020A7C8)(SPOT(self), 1, n->treasure, 0);
         }
         return;

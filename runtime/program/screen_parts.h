@@ -11,6 +11,7 @@
 #include "window/pacer.h"
 #include "window/presenter.h"
 #include "extra_pictures.h"
+#include "distance.h"
 
 #include <atomic>
 #include <mutex>
@@ -47,6 +48,7 @@ struct Screen::Parts { // they go in the opposite order
         // The waiting thread holds a reference for one refresh. The card may be replaced after that.
         std::shared_ptr<renderer::Presenter> presenter_now() const;
         Parts &p;
+        bool asked_farther = p.options.see_farther;
         bool show_speed;
         std::function<double()> way_to_player;
         renderer::Pacer pacer;
@@ -65,16 +67,19 @@ struct Screen::Parts { // they go in the opposite order
         renderer::Form form = renderer::Form::normal; // as the game is set
         Graphics::Ticket field_end = 0; // the last list or picture that the field before has posted
         struct Asked { // a picture: its place among the lists, and its number for the drawing thread, which is known when the lists before it are done
+            renderer::DrawingCost cost;
+            std::uint64_t field = 0;
             Graphics::Ticket ticket = 0;
             std::size_t work = 0;
         };
         std::array<Asked, 4> asked; // the last ones
-        std::uint64_t asked_count = 0;
+        std::uint64_t asked_count = 0, collected = 0;
     } game{*this};
 
     // Only work submitted to this thread touches card after startup.
     DrawingThread drawing;
     ExtraPictures extra{*this};
+    Distance distance;
 };
 
 } // namespace ae3

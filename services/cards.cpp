@@ -596,7 +596,17 @@ std::int32_t Cards::open(int port, int slot, const std::string& name, std::uint3
     for (const Handle& other : handles_)
         if (other.used && other.port == port && other.slot == slot && other.place == found.place && other.may_write)
             return card_error::denied;
+    if (entry.name == last_part(name)) remember(it, entry);
     if (remove_entry(port, slot, found.place) != 0) {
+        // This error closes every handle. A later save must not publish any of their unfinished writes.
+        for (Handle& pending : handles_) {
+            if (!pending.used || !pending.changed || pending.port != port || pending.slot != slot) continue;
+            if (pending.previous.is(card_mode::exists)) restore(pending);
+            else {
+                card.files.release(pending.content);
+                card.files.entry(pending.place) = {};
+            }
+        }
         close_all(port, slot);
         return card_error::not_deleted;
     }
@@ -632,13 +642,13 @@ std::int32_t Cards::create(int number, Found found, const std::string& name, std
     if (length == static_cast<std::uint32_t>(found.free)) {
         // After an attempt that found the card full, the directory may have the room already.
         while (files.content(inside).entries.size() <= length)
-            if (files.grow(inside, true) < 0) return card_error::full;
+            if (grow(it.port, inside, nullptr) < 0) return card_error::full;
         ++length;
     }
     int content = -1;
     const bool folder = (flags & open_flag::folder) != 0;
     if (folder) {
-        content = files.grow(-1, true);
+        content = grow(it.port, -1, nullptr);
         if (content < 0) return card_error::full;
     }
     const CardTime now = clock();
@@ -676,7 +686,53 @@ std::int32_t Cards::create(int number, Found found, const std::string& name, std
 
     it.place = place;
     it.used = it.changed = true; // so that the folder of the computer waits for its close
+    {
+        const FilesInUse in_use_now(board_.outside());
+        if (files.defer_index(place)) return number;
+    }
     return save(it.port, number);
+}
+
+void Cards::remember(Handle& it, const CardEntry& entry) {
+    it.previous_place = it.place;
+    it.previous = entry;
+    if (entry.content >= 0) it.previous_content = cards_[static_cast<std::size_t>(it.port)].files.content(entry.content);
+}
+
+// Another open file must leave enough room to put back each unfinished replacement.
+// The replacement itself can use the clusters of its predecessor.
+int Cards::grow(int port, int content, const Handle* writer) {
+    CardFolder& files = cards_[static_cast<std::size_t>(port)].files;
+    std::uint32_t reserved = 0;
+    for (const Handle& other : handles_) {
+        if (!other.used || other.port != port || &other == writer || !other.previous_content.clusters) continue;
+        const auto taken = other.content < 0 ? 0u : files.content(other.content).clusters;
+        if (taken < other.previous_content.clusters) reserved += other.previous_content.clusters - taken;
+    }
+    return files.free_clusters() <= reserved ? -1 : files.grow(content, !writer);
+}
+
+void Cards::restore(Handle& it) {
+    CardFolder& files = cards_[static_cast<std::size_t>(it.port)].files;
+    files.release(it.content);
+    files.restore(it.previous.content, std::move(it.previous_content));
+
+    // Creation may have used an earlier gap. Do not displace a neighbour that has since taken the old slot.
+    CardPlace place = it.place;
+    CardEntry& changed = files.entry(place);
+    it.previous.name = changed.name;
+    it.previous.host = changed.host;
+    if (!files.entry(it.previous_place).is(card_mode::exists)) {
+        changed = {};
+        place = it.previous_place;
+    }
+    files.entry(place) = std::move(it.previous);
+    for (Handle& reader : handles_) {
+        if (!reader.used || reader.port != it.port || reader.place != it.place) continue;
+        reader.place = place;
+        reader.content = files.entry(place).content;
+        reader.size = static_cast<std::int32_t>(files.entry(place).length);
+    }
 }
 
 void Cards::update_entry(Handle& it) {
@@ -699,6 +755,7 @@ std::int32_t Cards::close(int number) {
     if (const std::int32_t error = check(it->port, it->slot); error != 0) return error;
     if (!it->changed) return 0;
     it->changed = false;
+    it->previous_content = {};
     update_entry(*it);
     return save(it->port, 0);
 }
@@ -709,6 +766,8 @@ std::int32_t Cards::flush(int number) {
     if (const std::int32_t error = check(it->port, it->slot); error != 0) return error;
     if (!it->changed) return 0;
     it->changed = false;
+    it->previous = {};
+    it->previous_content = {};
     update_entry(*it);
     return save(it->port, 0);
 }
@@ -746,6 +805,7 @@ std::int32_t Cards::write(int number, View from) {
     if (const std::int32_t error = check(it->port, it->slot); error != 0) return error;
     CardFolder& files = cards_[static_cast<std::size_t>(it->port)].files;
     if (!from.empty() && !it->changed) {
+        remember(*it, files.entry(it->place));
         it->changed = true;
         update_entry(*it);
     }
@@ -753,9 +813,15 @@ std::int32_t Cards::write(int number, View from) {
     while (done < from.size()) {
         const auto position = static_cast<std::uint32_t>(it->position);
         while (it->content < 0 || files.content(it->content).bytes.size() <= position) {
-            const int grown = files.grow(it->content, false);
-            if (grown < 0) { // the handle is gone then, and the entry keeps the size it had before this call
+            const int grown = grow(it->port, it->content, it);
+            if (grown < 0) {
                 it->used = false;
+                if (it->previous.is(card_mode::exists)) {
+                    // The old file is still on disk. Discard every transfer since open or flush.
+                    restore(*it);
+                    return card_error::full;
+                }
+                // A new file keeps the size it had before this call, as on the original card.
                 return save(it->port, card_error::full);
             }
             if (it->content < 0) {

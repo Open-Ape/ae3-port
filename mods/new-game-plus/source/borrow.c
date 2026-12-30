@@ -11,8 +11,10 @@ extern void func_0026DF50(void *);                                   /* PackageR
 extern void func_0026DF68(void *);                                   /* PackageReader_removeResources */
 
 /* In this order they take what is free. In the tank's field a short room costs the phone, never the tank. */
-static const struct Source *const sources[] = {&dance, &plates, &tank_vehicle, &tank_gate, &charger_crank,
+extern const struct Source fishing_raft; /* door_asia_a.c */
+static const struct Source *const sources[] = {&dress, &dance, &film_crew, &audience_clothes, &plates, &tank_vehicle, &tank_gate, &charger_crank,
                                               &blue_phone, &hero_wheel, &hero_crank,
+                                              &captain_signal, &pirate_blade, &director, &shovel, &fishing_raft,
                                               &twins_light, &twins_goods, &bath_machine, &factory_machine};
 struct Loan { void *package, *kept; u32 bytes; };
 static struct Loan loans[COUNT(sources)];

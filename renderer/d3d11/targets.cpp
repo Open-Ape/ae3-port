@@ -1,3 +1,4 @@
+#include "../drawing_cost.h"
 #include "targets.h"
 
 #include <algorithm>
@@ -479,7 +480,10 @@ void Targets::fetch(std::span<const std::uint16_t> pages) {
         });
         store(t, area, words_read_);
         D3D11_MAPPED_SUBRESOURCE mapped;
-        check(pipeline_.context->Map(words_read_.Get(), 0, D3D11_MAP_READ, 0, &mapped), pipeline_.device.Get(), "Map");
+        {
+            DrawingStep timing(DrawingCost::idle);
+            check(pipeline_.context->Map(words_read_.Get(), 0, D3D11_MAP_READ, 0, &mapped), pipeline_.device.Get(), "Map");
+        }
         ++counts_.read_backs;
 
         const auto cells = cells_of(t.format, ph);

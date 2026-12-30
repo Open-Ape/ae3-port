@@ -4,6 +4,7 @@
 #include "keyboard.h"
 
 #include <string>
+#include <string_view>
 
 namespace platform {
 
@@ -44,10 +45,9 @@ struct Settings;
 // The last step before the keyboard is added and the game gets it. With `stick = direct` the first movement already comes to an effect.
 [[nodiscard]] Controls respond(Controls controls, const Settings& settings);
 
-// For the picture of a stick: what the game gets when a controller reports `raw`, and the radius inside which nothing happens. The drivers calculate
-// with finer steps than a Device shows, and Sony's has a smaller place of rest, so the game's position can differ by a step or two.
+// Approximation for scripts that supply only raw bytes. For live reports use the driver's own stick values.
 [[nodiscard]] Stick stick_response(Stick raw, const Settings& settings);
-[[nodiscard]] unsigned dead_zone(const Settings& settings);
+[[nodiscard]] unsigned dead_zone(const Settings& settings, std::string_view model = {});
 
 // The menu shows the sticks as the controller reports them, the game gets them through shape_stick(). That is calculated here, while a driver still has
 // all its steps: XInput has 16 bits for each direction and the Switch 2 controller 12.

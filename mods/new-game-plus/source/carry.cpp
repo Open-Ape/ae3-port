@@ -321,18 +321,14 @@ int carry_skip_write(const void *table)
     return entering && table == D_0073F810;
 }
 
-struct StageStart {
-    u8 other[0x30];
-    s32 mode;
-};
-AE3_WRAP(void, func_004E5E54, (StageStart *scene)) // StageStartScene_begin
+void carry_stage_start(StageStart *scene, void (*next)(StageStart *))
 {
     alignas(16) static const char chosen[32] = "stage_last_chosen"; // the gate writes this one in every picture
     if (isAhead(scene->mode)) {
         func_003714F4(D_0073F810, chosen, D_0073FF50[D_0073FF2C].name);
         entering = true;
     }
-    AE3_NEXT(func_004E5E54)(scene);
+    next(scene);
     entering = false;
 }
 

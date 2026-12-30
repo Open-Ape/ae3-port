@@ -19,6 +19,11 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#elif defined(__linux__)
+#include <fcntl.h>
+#include <linux/fs.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #endif
 
 namespace services {
@@ -192,10 +197,30 @@ std::error_code remove_file(const fs::path& path) {
     }
 }
 
+bool missing(const fs::path& path) {
+    std::error_code error;
+    return fs::symlink_status(path, error).type() == fs::file_type::not_found;
+}
+
+// The destination might have appeared after the check.
+bool move_new(const fs::path& from, const fs::path& to) {
+#ifdef _WIN32
+    return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH) != 0;
+#elif defined(__linux__) && defined(SYS_renameat2)
+    return syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0;
+#else
+    if (!missing(to)) {
+        errno = EEXIST;
+        return false;
+    }
+    return std::rename(from.c_str(), to.c_str()) == 0;
+#endif
+}
+
 // Writes beside the real file first. Only when everything is there, the new file takes the place of the old one. With
 // `to_the_disk` it is on the disk itself by then and not only in memory: without that, the new name can outlive a power
 // cut with zeros in place of its contents, and the old file is gone.
-bool replace_file(const fs::path& path, const char* data, std::size_t size, bool to_the_disk) {
+bool replace_file(const fs::path& path, const char* data, std::size_t size, bool to_the_disk, bool replace) {
     fs::path unfinished = path;
     unfinished += CardFolder::unfinished_ending;
 #ifdef _WIN32
@@ -215,7 +240,8 @@ bool replace_file(const fs::path& path, const char* data, std::size_t size, bool
         }
         if (!patience.again()) return false;
     }
-    while (!MoveFileExW(unfinished.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | (to_the_disk ? MOVEFILE_WRITE_THROUGH : 0))) {
+    const DWORD flags = (replace ? MOVEFILE_REPLACE_EXISTING : 0) | (to_the_disk ? MOVEFILE_WRITE_THROUGH : 0);
+    while (!MoveFileExW(unfinished.c_str(), path.c_str(), flags)) {
         if (patience.again()) continue;
         const DWORD reason = GetLastError();
         DeleteFileW(unfinished.c_str());
@@ -236,9 +262,10 @@ bool replace_file(const fs::path& path, const char* data, std::size_t size, bool
             return false;
         }
     }
-    fs::rename(unfinished, path, error);
-    if (!error) return true;
+    if (replace ? std::rename(unfinished.c_str(), path.c_str()) == 0 : move_new(unfinished, path)) return true;
+    const int reason = errno;
     fs::remove(unfinished, error);
+    errno = reason;
     return false;
 #endif
 }
@@ -317,6 +344,12 @@ void CardFolder::release(int number) {
     else found->second.clusters = 0;
 }
 
+void CardFolder::restore(int number, CardContent content) {
+    if (number < 0) return;
+    used_ += content.clusters;
+    contents_[number] = std::move(content);
+}
+
 void CardFolder::format(const CardTime& now) {
     contents_.clear();
     renamed_.clear();
@@ -373,6 +406,13 @@ std::string CardFolder::path_of(CardPlace place) {
         path = entry(place).host + '/' + path;
     }
     return path;
+}
+
+bool CardFolder::defer_index(CardPlace place) {
+    const std::string name = path_of(place);
+    // An imported file has no index entry yet. Do not create a partial index for it on open.
+    // A newly occupied name must also keep its owner's index until close reports the conflict.
+    return saved_.contains(name) ? !index_bytes_ : !missing(folder_ / host_path(name));
 }
 
 void CardFolder::rename(CardPlace place, const std::string& name) {
@@ -491,6 +531,7 @@ bool CardFolder::read_folder(const fs::path& folder, CardPlace self, const std::
             if (content >= 0) std::ranges::copy(bytes, contents_.at(content).bytes.begin());
             CardEntry& here = entry({number, at});
             here.content = saved.content = content;
+            saved.bytes = std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes));
             here.length = static_cast<std::uint32_t>(size); // the file is right, whatever the index says
             saved.line = line == index.end() ? std::string() : line->second.line;
             saved_[path + name] = saved;
@@ -536,6 +577,7 @@ bool CardFolder::load(const fs::path& folder, const CardTime& now) {
     folder_ = folder;
     problem_.clear();
     seen_.clear();
+    index_bytes_.reset();
     contents_.clear();
     saved_.clear();
     renamed_.clear();
@@ -568,11 +610,10 @@ bool CardFolder::load(const fs::path& folder, const CardTime& now) {
 
     Tree index;
     bool said_formatted = false;
-    std::vector<std::uint8_t> written;
-    if (fs::exists(folder / index_name, error) && !read_whole(folder / index_name, written, Patience()))
+    if (!missing(folder / index_name) && !read_whole(folder / index_name, index_bytes_.emplace(), Patience()))
         return fails("the file " + host_text(folder / index_name) + " cannot be read: " + reason_now());
-    if (!written.empty()) {
-        std::istringstream file(std::string(written.begin(), written.end()));
+    if (index_bytes_ && !index_bytes_->empty()) {
+        std::istringstream file(std::string(index_bytes_->begin(), index_bytes_->end()));
         std::string line, path;
         std::getline(file, line);
         const bool readable = line == index_title;
@@ -602,7 +643,7 @@ bool CardFolder::load(const fs::path& folder, const CardTime& now) {
 }
 
 void CardFolder::collect(int folder, const std::string& path, const std::vector<CardPlace>& unfinished, Tree& tree,
-        Tree& kept) const {
+        Tree& kept, const Tree& previous) const {
     const std::vector<CardEntry>& entries = contents_.at(folder).entries;
     for (int i = 2; i < static_cast<int>(entries.size()); ++i) {
         const CardEntry& entry = entries[static_cast<std::size_t>(i)];
@@ -610,20 +651,24 @@ void CardFolder::collect(int folder, const std::string& path, const std::vector<
         const std::string here = path + entry.host;
         if (std::ranges::find(unfinished, CardPlace{folder, i}) != unfinished.end()) {
             // Whatever the folder has under this name stays as it is.
-            if (const auto old = saved_.find(here); old != saved_.end()) kept.insert(*old);
+            if (const auto old = previous.find(here); old != previous.end()) kept.insert(*old);
             continue;
         }
+        // When a new file runs out of clusters its handle is gone. Keep the partial entry on the virtual card only.
+        if (entry.is(card_mode::file) && !entry.is(card_mode::closed) && !previous.contains(here)) continue;
         Saved saved{entry.is(card_mode::folder), entry.content, 0, line_of(i, entry)};
         if (!saved.folder && entry.content >= 0) saved.version = contents_.at(entry.content).version;
         tree[here] = saved;
-        if (saved.folder) collect(entry.content, here + '/', unfinished, tree, kept);
+        if (saved.folder) collect(entry.content, here + '/', unfinished, tree, kept, previous);
     }
 }
 
-bool CardFolder::write_index(const Tree& tree, bool to_the_disk) const {
+bool CardFolder::write_index(const Tree& tree, bool to_the_disk) {
     std::string text = std::string(index_title) + (formatted_ ? "\nformatted\n" : "\nunformatted\n");
     for (const auto& [path, saved] : tree) text += path + '\n' + saved.line + '\n';
-    return replace_file(folder_ / index_name, text.data(), text.size(), to_the_disk);
+    if (!replace_file(folder_ / index_name, text.data(), text.size(), to_the_disk, index_bytes_.has_value())) return false;
+    index_bytes_.emplace(text.begin(), text.end());
+    return true;
 }
 
 bool CardFolder::save(const std::vector<CardPlace>& unfinished) {
@@ -636,40 +681,95 @@ bool CardFolder::save(const std::vector<CardPlace>& unfinished) {
 
 bool CardFolder::save_all(const std::vector<CardPlace>& unfinished) {
     std::error_code error;
-    fs::create_directories(folder_, error);
-    if (error) return fails("the folder " + host_text(folder_) + " cannot be made: " + error.message());
-
-    for (const auto& [before, after] : std::exchange(renamed_, {})) {
-        if (!saved_.contains(before)) continue;
-        fs::rename(folder_ / host_path(before), folder_ / host_path(after), error);
-        if (error) return fails(before + " cannot be renamed: " + error.message());
-        Tree moved;
-        for (auto& [path, saved] : saved_) {
-            const bool inside = path == before || path.starts_with(before + '/');
-            moved[inside ? after + path.substr(before.size()) : path] = saved;
-        }
-        saved_ = std::move(moved);
-        index_is_old_ = true;
+    // Work out where the old files would be after each rename, without touching the folder.
+    std::vector<std::pair<std::string, std::string>> moves;
+    const auto moved_path = [&](std::string path) {
+        for (const auto& [before, after] : moves)
+            if (path == before || path.starts_with(before + '/')) path.replace(0, before.size(), after);
+        return path;
+    };
+    for (const auto& change : renamed_) {
+        // A queued source may itself be a previous destination. Unpublished files move in memory only.
+        if (std::ranges::any_of(saved_, [&](const auto& file) { return moved_path(file.first) == change.first; }))
+            moves.push_back(change);
     }
+    Tree moved;
+    if (!moves.empty()) {
+        for (const auto& [path, old] : saved_)
+            if (!moved.emplace(moved_path(path), old).second) return fails(path + " is already taken");
+    }
+    const Tree& previous = moves.empty() ? saved_ : moved;
 
     Tree tree, kept;
     if (formatted_) {
         tree["/"] = {true, root, 0, line_of(0, contents_.at(root).entries[0])};
-        collect(root, "", unfinished, tree, kept);
+        collect(root, "", unfinished, tree, kept, previous);
         tree.insert(kept.begin(), kept.end());
     }
 
-    for (const auto& [path, saved] : tree) {
+    // Check the whole change before the first rename, write or removal. Equal lengths and
+    // timestamps do not tell us that the bytes still belong to the card we loaded.
+    const auto unchanged = [&](const fs::path& place, const std::vector<std::uint8_t>& bytes) {
+        std::vector<std::uint8_t> now;
+        if (fs::file_size(place, error) == bytes.size() && read_whole(place, now, Patience()) && now == bytes) return true;
+        return fails(host_text(place) + " has changed or cannot be read, and it is left alone");
+    };
+    const auto available = [&](const fs::path& place) {
+        return missing(place) || fails(host_text(place) + " is already taken or cannot be checked");
+    };
+    const auto index = folder_ / index_name;
+    if (index_bytes_ ? !unchanged(index, *index_bytes_) : !available(index)) return false;
+    for (const auto& place : unfinished) {
+        const auto name = path_of(place);
+        if (!previous.contains(name) && !available(folder_ / host_path(name))) return false;
+    }
+    for (const auto& [before, after] : moves) {
+        const auto destination = folder_ / host_path(after);
+#ifdef _WIN32
+        if (lower(before) == lower(after) && fs::equivalent(folder_ / host_path(before), destination, error)) continue;
+#endif
+        if (!available(destination)) return false;
+    }
+    for (const auto& [path, saved] : tree)
+        if (path != "/" && !previous.contains(path) && !available(folder_ / host_path(path))) return false;
+    for (const auto& [path, old] : saved_) {
+        if (path == "/") continue;
+        const auto next = tree.find(moved_path(path));
+        const auto place = folder_ / host_path(path);
+        const bool leaving = next == tree.end() || next->first != path;
+        if (old.folder) {
+            if (!fs::is_directory(place, error)) return fails(host_text(place) + " is no longer a folder");
+            if (!leaving) continue;
+            // A directory rename must not carry an unknown save with it.
+            for (fs::directory_iterator it(place, error), end; !error && it != end; it.increment(error)) {
+                if (!is_foreign(*it) && !saved_.contains(path + '/' + host_text(it->path().filename())))
+                    return fails(host_text(it->path()) + " has come from somewhere else");
+            }
+            if (error) return fails(host_text(place) + " cannot be read");
+        } else if (leaving || old.content != next->second.content || old.version != next->second.version ||
+                   old.line != next->second.line) {
+            if (!unchanged(place, *old.bytes)) return false;
+        }
+    }
+
+    fs::create_directories(folder_, error);
+    if (error) return fails("the folder " + host_text(folder_) + " cannot be made: " + error.message());
+    for (const auto& [before, after] : moves) {
+        if (!move_new(folder_ / host_path(before), folder_ / host_path(after)))
+            return fails(before + " cannot be renamed: " + reason_now());
+        index_is_old_ = true;
+    }
+    if (!moves.empty()) saved_ = std::move(moved);
+    renamed_.clear();
+
+    for (auto& [path, saved] : tree) {
         if (path == "/") continue;
         const auto old = saved_.find(path);
         const fs::path place = folder_ / host_path(path);
-        // Somebody has put it there while the game was running. The game does not know it, and takes the place for a free one.
-        if (old == saved_.end() && fs::exists(place, error))
-            return fails(host_text(place) + " has come from somewhere else, and it is not written over");
         if (saved.folder) {
             if (old != saved_.end()) continue;
-            fs::create_directory(place, error);
-            if (error) return fails("the folder " + host_text(place) + " cannot be made: " + error.message());
+            if (!fs::create_directory(place, error))
+                return fails("the folder " + host_text(place) + " cannot be made: " + (error ? error.message() : "already exists"));
         } else if (old == saved_.end() || old->second.content != saved.content ||
                 old->second.version != saved.version ||
                    old->second.folder) {
@@ -682,7 +782,13 @@ bool CardFolder::save_all(const std::vector<CardPlace>& unfinished) {
                 data = reinterpret_cast<const char*>(content.bytes.data());
                 size = std::min<std::size_t>(known.entry.length, content.bytes.size());
             }
-            if (!replace_file(place, data, size, true)) return fails("the file " + host_text(place) + " cannot be written: " + reason_now());
+            if (!replace_file(place, data, size, true, old != saved_.end()))
+                return fails("the file " + host_text(place) + " cannot be written: " + reason_now());
+            auto bytes = std::make_shared<std::vector<std::uint8_t>>();
+            if (size) bytes->assign(data, data + size);
+            saved.bytes = std::move(bytes);
+        } else {
+            saved.bytes = old->second.bytes;
         }
     }
     // What is in a directory stands behind it in the order of the names, so backwards.

@@ -12,8 +12,9 @@ public:
     Pictures(std::filesystem::path folder, std::uint64_t every);
     ~Pictures();
 
-private:
     void field();
+
+private:
 
     struct Parts;
     std::unique_ptr<Parts> parts_;

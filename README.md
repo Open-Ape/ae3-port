@@ -21,10 +21,10 @@ Use an ISO of your own American (SCUS-97501), European (SCES-53642) or Japanese 
 ## What's in it
 
 - Play with a keyboard or controller. [getchuman](https://github.com/getchuman) added USB support for the Switch 2 Pro Controller.
-- Press **F1** to pause, remap controls or change the game speed.
+- Press **F1** to pause and change controls, picture, volume or game speed, or choose a mod.
 - Choose the original PS2 frame rate, 60 fps or a higher rate up to your screen's refresh rate.
 - Adjust picture detail, drawing distance and ground smoothing.
-- Choose **New Game Plus**, **Modern camera** or **Cheats**. All three start off.
+- Choose **New Game Plus**, **Modern camera** or **Cheats**. All three start off. In v0.1.4, New Game Plus adds encounters and unlocks Survival; four restored rooms use data from a Japanese disc image.
 - With the American and Japanese discs, choose Japanese films, the title screen, voices or dialogue. [rekkuson](https://github.com/rekkuson) added the film and title choices and expanded the voice and dialogue options.
 
 You'll need 64-bit Windows 11 or Windows 10 version 1909 or later and a graphics card with Direct3D 11. On Linux, try the Windows build with Proton 10 or newer; see the testing notes below.

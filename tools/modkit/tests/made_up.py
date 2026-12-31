@@ -124,7 +124,7 @@ def files_of_discs(contents):
 
 def make_kit(folder):
     """The kit of the made-up game, in a folder with letters that make trouble. Its programs are those of tools/modkit."""
-    top = pathlib.Path(folder) / "a kit für mich"
+    top = pathlib.Path(folder).resolve() / "a kit für mich"  # the kit prints whole paths, and Windows can name the temporary folder in its short form
     inside, config = top / "modkit", top / "modkit/decompilation/config"
     for path in ("include", "facts", "decompilation/include", "decompilation/config"):
         (inside / path).mkdir(parents=True)

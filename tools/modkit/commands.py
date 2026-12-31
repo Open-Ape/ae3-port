@@ -16,7 +16,7 @@ def run(arguments, about):
     at = arguments.index("--") if "--" in arguments else len(arguments)
     arguments, for_the_port = arguments[:at], arguments[at + 1:]
     parser = argparse.ArgumentParser(prog="python modkit", description=about, formatter_class=argparse.RawDescriptionHelpFormatter, usage=argparse.SUPPRESS)
-    commands = parser.add_subparsers(dest="command", metavar="<command>")
+    commands = parser.add_subparsers(prog=parser.prog, dest="command", metavar="<command>")  # Python 3.12 would leave it empty, as usage is
 
     places = argparse.ArgumentParser(add_help=False)
     places.add_argument("--port", metavar="<folder>", help=f"where {port.PROGRAM} is. The kit remembers it")

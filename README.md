@@ -27,7 +27,7 @@ Use an ISO of your own American (SCUS-97501), European (SCES-53642) or Japanese 
 - Choose **New Game Plus**, **Modern camera** or **Cheats**. All three start off.
 - With the American and Japanese discs, choose Japanese films, the title screen, voices or dialogue. [rekkuson](https://github.com/rekkuson) added the film and title choices and expanded the voice and dialogue options.
 
-You'll need 64-bit Windows 11 or Windows 10 version 1909 or later and a graphics card with Direct3D 11.
+You'll need 64-bit Windows 11 or Windows 10 version 1909 or later and a graphics card with Direct3D 11. On Linux, try the Windows build with Proton 10 or newer; see the testing notes below.
 
 The player's guide is `README.txt` in the Windows archive. [View the source template](docs/README-for-players.txt).
 
@@ -61,7 +61,7 @@ where to find them.
 | New Game Plus, 0.1.4 | A player visited all four restored rooms. Assisted tests covered routes, catches and saves. We haven't finished the story with all three bundled mods enabled together. |
 | Controllers | Players used a DualSense and a PS4 controller. [getchuman](https://github.com/getchuman) added and tested the Switch 2 Pro Controller over USB on Windows 11. The startup prompts have only been tested with simulated controllers. |
 | Graphics | Some sprites can be off by one pixel, rain in part of Bootown has hard edges, and some menu backgrounds look soft. Integrated graphics results vary. See [hardware tests](docs/TESTED.md#integrated-graphics). |
-| Linux | [One player](https://github.com/Open-Ape/ae3-port/issues/2) reported that 0.1.3 launched. Automated Proton runs used a virtual machine. We have no extended Steam Deck playthrough. |
+| Linux | [One player](https://github.com/Open-Ape/ae3-port/issues/2) reported that 0.1.3 launched. Automated Proton runs used a virtual machine. We have no extended Steam Deck playthrough. Two RecompLauncher player reports rated v0.1.3 Plays Great through Proton: one on Bazzite and one on SteamOS (Steam Deck). These are not v0.1.4 results. |
 
 Other gaps include Windows 10, AMD graphics, two people playing together and finishing the
 minigames by hand. [Detailed results](docs/TESTED.md) distinguish controller play, input replays

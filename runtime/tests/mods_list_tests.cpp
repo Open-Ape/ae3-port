@@ -4,6 +4,7 @@
 #include "log.h"
 #include "mods/list.h"
 #include "mods/mod_json.h"
+#include "mods/patience.h"
 #include "mods/start.h"
 #include "mods/sums.h"
 #include "mods_tests.h"
@@ -1411,6 +1412,16 @@ void start_file() // what else happens to it
     sixth.bad_starts = 6;
     start = StartFile(file, sixth, list, "0.1.4"); // once more in the same start, because it goes on with the mods of another one
     CHECK(state() == LastStart::State::begins && read_last_start(file).bad_starts == 7);
+
+    // Every name for a new one is taken, by starts that were killed while they wrote. What somebody else has put there stays
+    for (unsigned i = 0; i < pending_names; i++)
+        place.folder.write(pending_name("mods/start.txt", i), i == 3 ? "somebody else's" : i % 2 ? "bad starts 0\nport 0.1.4, 20" : "");
+    sixth.bad_starts = 7;
+    start = StartFile(file, sixth, list, "0.1.4");
+    CHECK(state() == LastStart::State::begins && read_last_start(file).bad_starts == 8 && content(pending_name(file, 3)) == "somebody else's");
+    for (unsigned i = 0; i < pending_names; i++)
+        CHECK(fs::exists(pending_name(file, i)) == (i == 3));
+    fs::remove(pending_name(file, 3));
 
     // Somebody else reads it at this moment, as the launcher does, and it is read-only, as on a disc
     std::thread reader([&, handle = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr)] {

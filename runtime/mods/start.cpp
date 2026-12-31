@@ -177,6 +177,22 @@ StartFile::StartFile(const fs::path &file, const LastStart &last, const List &li
     const auto remove_old = [&] {
         with_patience([&] { return DeleteFileW(file.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND; });
     };
+    // Whoever kills a start while it writes this file leaves its new one beside it.
+    const auto remove_interrupted = [&] {
+        for (unsigned attempt = 0; attempt < pending_names; ++attempt) {
+            const fs::path interrupted = pending_name(file, attempt);
+            const DWORD old = GetFileAttributesW(interrupted.c_str());
+            if (old == INVALID_FILE_ATTRIBUTES || (old & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+                continue;
+            try {
+                const std::string begun = read_whole(interrupted, largest);
+                if (begun.empty() || begun.starts_with("bad starts "))
+                    DeleteFileW(interrupted.c_str());
+            } catch (const std::exception &) {
+                // Leave an unknown partial file alone.
+            }
+        }
+    };
     const DWORD flags = GetFileAttributesW(file.c_str());
     if (flags != INVALID_FILE_ATTRIBUTES && (flags & FILE_ATTRIBUTE_READONLY) && !(flags & FILE_ATTRIBUTE_REPARSE_POINT)) {
         std::error_code error;
@@ -185,16 +201,7 @@ StartFile::StartFile(const fs::path &file, const LastStart &last, const List &li
     }
     if (list.on.empty()) {
         remove_old();
-        fs::path interrupted = file;
-        interrupted += ".new";
-        try {
-            const DWORD old = GetFileAttributesW(interrupted.c_str());
-            if (old != INVALID_FILE_ATTRIBUTES && !(old & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
-                read_whole(interrupted, largest).starts_with("bad starts "))
-                DeleteFileW(interrupted.c_str());
-        } catch (const std::exception &) {
-            // Leave an unknown partial file alone.
-        }
+        remove_interrupted();
         return;
     }
     parts_ = std::make_shared<Parts>();
@@ -209,6 +216,10 @@ StartFile::StartFile(const fs::path &file, const LastStart &last, const List &li
     text += "\nbegins\n";
     fs::path fresh;
     DWORD problem = write_through(file, parts_->record, text, &fresh);
+    if (problem == ERROR_FILE_EXISTS) { // those have taken every name there is for a new one. Without this nobody could write the file any more
+        remove_interrupted();
+        problem = write_through(file, parts_->record, text, &fresh);
+    }
     if (!problem)
         problem = with_patience([&] { return MoveFileExW(fresh.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH); });
     if (problem) {

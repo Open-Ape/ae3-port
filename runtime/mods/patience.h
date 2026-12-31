@@ -26,12 +26,19 @@ template <class Action> DWORD with_patience(Action action)
     }
 }
 
+// The names for a file that is written beside the one whose place it takes
+constexpr unsigned pending_names = 16;
+inline std::filesystem::path pending_name(std::filesystem::path file, unsigned attempt)
+{
+    file += attempt ? ".new." + std::to_string(attempt) : ".new";
+    return file;
+}
+
 // Never truncate a file left by another writer, even when the two names lead to the same file.
 inline DWORD make_pending(const std::filesystem::path &file, std::filesystem::path &fresh, HANDLE &out)
 {
-    for (unsigned attempt = 0; attempt < 16; ++attempt) {
-        fresh = file;
-        fresh += attempt ? ".new." + std::to_string(attempt) : ".new";
+    for (unsigned attempt = 0; attempt < pending_names; ++attempt) {
+        fresh = pending_name(file, attempt);
         const DWORD problem = with_patience([&] {
             out = CreateFileW(fresh.c_str(), GENERIC_WRITE | FILE_READ_ATTRIBUTES, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
             return out != INVALID_HANDLE_VALUE;
